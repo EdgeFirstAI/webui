@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Extended upload modal now supports two dataset modes:
+  - **New Dataset:** Create new dataset from snapshot with auto-labeling classes
+  - **Existing Dataset:** Restore snapshot into existing dataset via cascading dropdown selection
+- Dynamic project/dataset/annotation-set dropdown population driven by new backend API endpoints
+- "Dataset Destination" section with "New Dataset" checkbox (default checked) to switch modes
+- XSS protection for all API-sourced dropdown values via escapeHtml() helper
+
+### Changed
+
+- Restructured "Extended (Studio Dataset)" upload modal to follow mcap-importer layout pattern
+- Modal now has clear visual separation between new and existing dataset modes
+- Event handling improved with checkbox toggle for mode switching
+- Upload submission JSON structure extends to support ExtendingExisting mode type
+
 ## [4.8.1] - 2026-10-21
 
 ### Changed

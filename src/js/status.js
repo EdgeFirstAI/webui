@@ -2123,28 +2123,74 @@ window.showUploadOptionsDialog = async function(fileName, dirName) {
                         </label>
                         <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer;">
                             <input type="radio" name="uploadMode" value="extended">
-                            <span>Extended (with AGTG)</span>
+                            <span>Extended (Studio Dataset)</span>
                         </label>
                     </div>
                 </div>
 
-                <div id="extendedOptions" style="display: none; margin-bottom: 1.5rem; padding: 1rem; background: #f9fafb; border-radius: 0.5rem;">
-                    <div style="margin-bottom: 1rem;">
-                        <label style="display: block; font-weight: 500; margin-bottom: 0.25rem;">Project</label>
-                        <select id="uploadProject" style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem;">
-                            <option value="">Loading projects...</option>
-                        </select>
-                    </div>
-                    <div style="margin-bottom: 1rem;">
-                        <label style="display: block; font-weight: 500; margin-bottom: 0.25rem;">Dataset Name (optional)</label>
-                        <input type="text" id="uploadDatasetName"
-                            style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem;"
-                            placeholder="Auto-generated if empty">
-                    </div>
-                    <div>
-                        <label style="display: block; font-weight: 500; margin-bottom: 0.25rem;">Labels</label>
-                        <div id="uploadLabels" style="max-height: 150px; overflow-y: auto; border: 1px solid #d1d5db; border-radius: 0.375rem; padding: 0.5rem;">
-                            <em>Select a project to load labels</em>
+                <div id="extendedOptions" style="display: none; margin-bottom: 1.5rem;">
+                    <div style="margin-bottom: 1.5rem; padding-bottom: 1rem; border-bottom: 1px solid #d1d5db;">
+                        <h3 style="font-weight: 600; margin-bottom: 0.75rem; color: #1e40af;">Dataset Destination</h3>
+                        
+                        <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer; margin-bottom: 1rem;">
+                            <input type="checkbox" id="newDatasetCheckbox" checked style="width: 1rem; height: 1rem;">
+                            <span style="font-weight: 500;">New Dataset</span>
+                            <span style="color: #6b7280; font-size: 0.875rem;" title="Create a new dataset from this MCAP">ℹ️</span>
+                        </label>
+
+                        <!-- New Dataset Section -->
+                        <div id="newDatasetSection" style="border: 1px solid #d1d5db; border-radius: 0.5rem; padding: 1rem; background: #fff;">
+                            <div style="margin-bottom: 1rem;">
+                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Select Project<span style="color: #6b7280; font-size: 0.875rem; margin-left: 0.25rem;">ℹ️</span></label>
+                                <select id="uploadProjectNew" style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; font-size: 1rem;">
+                                    <option value="">Loading projects...</option>
+                                </select>
+                            </div>
+
+                            <div style="margin-bottom: 1rem;">
+                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Dataset Name (Optional)<span style="color: #6b7280; font-size: 0.875rem; margin-left: 0.25rem;">ℹ️</span></label>
+                                <input type="text" id="uploadDatasetNameNew"
+                                    style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem;"
+                                    placeholder="Auto-generated if empty">
+                            </div>
+
+                            <div style="margin-bottom: 1rem;">
+                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Dataset Description (Optional)<span style="color: #6b7280; font-size: 0.875rem; margin-left: 0.25rem;">ℹ️</span></label>
+                                <textarea id="uploadDatasetDescriptionNew"
+                                    style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; min-height: 80px; resize: vertical;"
+                                    placeholder=""></textarea>
+                            </div>
+
+                            <div>
+                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Annotation Set Name (Optional)<span style="color: #6b7280; font-size: 0.875rem; margin-left: 0.25rem;">ℹ️</span></label>
+                                <input type="text" id="uploadAnnotationSetNameNew"
+                                    style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem;"
+                                    placeholder="">
+                            </div>
+                        </div>
+
+                        <!-- Existing Dataset Section -->
+                        <div id="existingDatasetSection" style="display: none; border: 1px solid #d1d5db; border-radius: 0.5rem; padding: 1rem; background: #fff;">
+                            <div style="margin-bottom: 1rem;">
+                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Project<span style="color: #6b7280; font-size: 0.875rem; margin-left: 0.25rem;">ℹ️</span></label>
+                                <select id="uploadProjectExisting" style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; font-size: 1rem;">
+                                    <option value="">Loading projects...</option>
+                                </select>
+                            </div>
+
+                            <div style="margin-bottom: 1rem;">
+                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Dataset<span style="color: #6b7280; font-size: 0.875rem; margin-left: 0.25rem;">ℹ️</span></label>
+                                <select id="uploadDatasetExisting" style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; font-size: 1rem;">
+                                    <option value="">Select a project first</option>
+                                </select>
+                            </div>
+
+                            <div>
+                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Annotation Set<span style="color: #6b7280; font-size: 0.875rem; margin-left: 0.25rem;">ℹ️</span></label>
+                                <select id="uploadAnnotationSetExisting" style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; font-size: 1rem;">
+                                    <option value="">Select a dataset first</option>
+                                </select>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -2168,24 +2214,66 @@ window.showUploadOptionsDialog = async function(fileName, dirName) {
                 const extendedOpts = dialog.querySelector('#extendedOptions');
                 if (e.target.value === 'extended') {
                     extendedOpts.style.display = 'block';
-                    loadProjects();
+                    loadProjectsForExtended(dialog);
                 } else {
                     extendedOpts.style.display = 'none';
                 }
             });
         });
 
-        // Project change handler - disable during label loading to prevent race conditions
-        dialog.querySelector('#uploadProject').addEventListener('change', async (e) => {
+        // New Dataset checkbox handler
+        const newDatasetCheckbox = dialog.querySelector('#newDatasetCheckbox');
+        newDatasetCheckbox.addEventListener('change', (e) => {
+            const newDatasetSection = dialog.querySelector('#newDatasetSection');
+            const existingDatasetSection = dialog.querySelector('#existingDatasetSection');
+            if (e.target.checked) {
+                newDatasetSection.style.display = 'block';
+                existingDatasetSection.style.display = 'none';
+            } else {
+                newDatasetSection.style.display = 'none';
+                existingDatasetSection.style.display = 'block';
+                loadExistingDatasets(dialog);
+            }
+        });
+
+        // Project change handler for new dataset
+        dialog.querySelector('#uploadProjectNew').addEventListener('change', async (e) => {
             const projectSelect = e.target;
             const projectId = projectSelect.value;
             if (projectId) {
-                projectSelect.disabled = true;
+                // Could load annotation sets if needed in future
+            }
+        });
+
+        // Project change handler for existing dataset
+        dialog.querySelector('#uploadProjectExisting').addEventListener('change', async (e) => {
+            const projectId = e.target.value;
+            const datasetSelect = dialog.querySelector('#uploadDatasetExisting');
+            if (projectId) {
+                datasetSelect.disabled = true;
                 try {
-                    await loadProjectLabels(projectId);
+                    await loadExistingDatasetsList(dialog, projectId);
                 } finally {
-                    projectSelect.disabled = false;
+                    datasetSelect.disabled = false;
                 }
+            } else {
+                datasetSelect.innerHTML = '<option value="">Select a project first</option>';
+            }
+        });
+
+        // Dataset change handler for existing dataset
+        dialog.querySelector('#uploadDatasetExisting').addEventListener('change', async (e) => {
+            const datasetId = e.target.value;
+            const annotationSetSelect = dialog.querySelector('#uploadAnnotationSetExisting');
+            if (datasetId) {
+                annotationSetSelect.disabled = true;
+                try {
+                    await loadExistingAnnotationSets(dialog, datasetId);
+                } finally {
+                    annotationSetSelect.disabled = false;
+                }
+            } else {
+                annotationSetSelect.innerHTML = '<option value="">Select a dataset first</option>';
             }
         });
     }
@@ -2198,6 +2286,9 @@ window.showUploadOptionsDialog = async function(fileName, dirName) {
     // Reset form
     dialog.querySelector('input[name="uploadMode"][value="basic"]').checked = true;
     dialog.querySelector('#extendedOptions').style.display = 'none';
+    dialog.querySelector('#newDatasetCheckbox').checked = true;
+    dialog.querySelector('#newDatasetSection').style.display = 'block';
+    dialog.querySelector('#existingDatasetSection').style.display = 'none';
     dialog.querySelector('#uploadError').style.display = 'none';
 
     // Set up upload button handler
@@ -2212,6 +2303,120 @@ window.showUploadOptionsDialog = async function(fileName, dirName) {
 /**
  * Load projects from Studio
  */
+async function loadProjectsForExtended(dialog) {
+    const selectNew = dialog.querySelector('#uploadProjectNew');
+    const selectExisting = dialog.querySelector('#uploadProjectExisting');
+    
+    selectNew.innerHTML = '<option value="">Loading...</option>';
+    selectExisting.innerHTML = '<option value="">Loading...</option>';
+
+    try {
+        const response = await fetch('/api/studio/projects');
+        if (response.ok) {
+            const projects = await response.json();
+            const optionsHtml = '<option value="">Select a project</option>' + 
+                projects.map(p => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join('');
+            selectNew.innerHTML = optionsHtml;
+            selectExisting.innerHTML = optionsHtml;
+        } else {
+            const errorHtml = '<option value="">Error loading projects</option>';
+            selectNew.innerHTML = errorHtml;
+            selectExisting.innerHTML = errorHtml;
+        }
+    } catch (error) {
+        console.error('Error loading projects:', error);
+        const errorHtml = '<option value="">Error loading projects</option>';
+        selectNew.innerHTML = errorHtml;
+        selectExisting.innerHTML = errorHtml;
+    }
+}
+
+/**
+ * Load existing datasets for a project
+ */
+async function loadExistingDatasetsList(dialog, projectId) {
+    const select = dialog.querySelector('#uploadDatasetExisting');
+    select.innerHTML = '<option value="">Loading datasets...</option>';
+
+    try {
+        const response = await fetch(`/api/studio/projects/${projectId}/datasets`);
+        if (response.ok) {
+            const datasets = await response.json();
+            if (datasets.length === 0) {
+                select.innerHTML = '<option value="">No datasets available</option>';
+            } else {
+                select.innerHTML = '<option value="">Select a dataset</option>';
+                datasets.forEach(ds => {
+                    const option = document.createElement('option');
+                    option.value = ds.id;
+                    option.textContent = escapeHtml(ds.name);
+                    select.appendChild(option);
+                });
+            }
+        } else {
+            select.innerHTML = '<option value="">Error loading datasets</option>';
+        }
+    } catch (error) {
+        console.error('Error loading datasets:', error);
+        select.innerHTML = '<option value="">Error loading datasets</option>';
+    }
+}
+
+/**
+ * Load existing annotation sets for a dataset
+ */
+async function loadExistingAnnotationSets(dialog, datasetId) {
+    const select = dialog.querySelector('#uploadAnnotationSetExisting');
+    select.innerHTML = '<option value="">Loading annotation sets...</option>';
+
+    try {
+        const response = await fetch(`/api/studio/datasets/${datasetId}/annotation-sets`);
+        if (response.ok) {
+            const annotationSets = await response.json();
+            if (annotationSets.length === 0) {
+                select.innerHTML = '<option value="">No annotation sets available</option>';
+            } else {
+                select.innerHTML = '<option value="">Select an annotation set</option>';
+                annotationSets.forEach(as => {
+                    const option = document.createElement('option');
+                    option.value = as.id;
+                    option.textContent = escapeHtml(as.name);
+                    select.appendChild(option);
+                });
+            }
+        } else {
+            select.innerHTML = '<option value="">Error loading annotation sets</option>';
+        }
+    } catch (error) {
+        console.error('Error loading annotation sets:', error);
+        select.innerHTML = '<option value="">Error loading annotation sets</option>';
+    }
+}
+
+/**
+ * Load existing datasets (top-level call)
+ */
+async function loadExistingDatasets(dialog) {
+    const projectSelect = dialog.querySelector('#uploadProjectExisting');
+    if (projectSelect.value) {
+        await loadExistingDatasetsList(dialog, projectSelect.value);
+    }
+}
+
+/**
+ * HTML escape helper for XSS protection
+ */
+function escapeHtml(text) {
+    const map = {
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#039;'
+    };
+    return text.replace(/[&<>"']/g, m => map[m]);
+}
+
 async function loadProjects() {
     const select = document.getElementById('uploadProject');
     select.innerHTML = '<option value="">Loading...</option>';
@@ -2299,31 +2504,72 @@ async function startUpload(dialog) {
     };
 
     if (mode === 'extended') {
-        const projectIdStr = dialog.querySelector('#uploadProject').value;
-        if (!projectIdStr) {
-            errorDiv.textContent = 'Please select a project for extended mode';
-            errorDiv.style.display = 'block';
-            return;
+        const isNewDataset = dialog.querySelector('#newDatasetCheckbox').checked;
+        
+        if (isNewDataset) {
+            // New Dataset Mode
+            const projectIdStr = dialog.querySelector('#uploadProjectNew').value;
+            if (!projectIdStr) {
+                errorDiv.textContent = 'Please select a project for new dataset';
+                errorDiv.style.display = 'block';
+                return;
+            }
+
+            const projectId = parseInt(projectIdStr, 10);
+            if (isNaN(projectId)) {
+                errorDiv.textContent = 'Invalid project ID';
+                errorDiv.style.display = 'block';
+                return;
+            }
+
+            requestBody.mode = {
+                type: 'Extended',
+                project_id: projectId,
+                dataset_name: dialog.querySelector('#uploadDatasetNameNew').value || null,
+                dataset_description: dialog.querySelector('#uploadDatasetDescriptionNew').value || null,
+                annotation_set_name: dialog.querySelector('#uploadAnnotationSetNameNew').value || null
+            };
+        } else {
+            // Existing Dataset Mode
+            const projectIdStr = dialog.querySelector('#uploadProjectExisting').value;
+            const datasetIdStr = dialog.querySelector('#uploadDatasetExisting').value;
+            const annotationSetIdStr = dialog.querySelector('#uploadAnnotationSetExisting').value;
+
+            if (!projectIdStr) {
+                errorDiv.textContent = 'Please select a project for existing dataset';
+                errorDiv.style.display = 'block';
+                return;
+            }
+
+            if (!datasetIdStr) {
+                errorDiv.textContent = 'Please select a dataset';
+                errorDiv.style.display = 'block';
+                return;
+            }
+
+            if (!annotationSetIdStr) {
+                errorDiv.textContent = 'Please select an annotation set';
+                errorDiv.style.display = 'block';
+                return;
+            }
+
+            const projectId = parseInt(projectIdStr, 10);
+            const datasetId = parseInt(datasetIdStr, 10);
+            const annotationSetId = parseInt(annotationSetIdStr, 10);
+
+            if (isNaN(projectId) || isNaN(datasetId) || isNaN(annotationSetId)) {
+                errorDiv.textContent = 'Invalid project, dataset, or annotation set ID';
+                errorDiv.style.display = 'block';
+                return;
+            }
+
+            requestBody.mode = {
+                type: 'ExtendingExisting',
+                project_id: projectId,
+                dataset_id: datasetId,
+                annotation_set_id: annotationSetId
+            };
         }
-
-        // Convert project_id to number (backend expects u64)
-        const projectId = parseInt(projectIdStr, 10);
-        if (isNaN(projectId)) {
-            errorDiv.textContent = 'Invalid project ID';
-            errorDiv.style.display = 'block';
-            return;
-        }
-
-        const selectedLabels = Array.from(dialog.querySelectorAll('input[name="uploadLabel"]:checked'))
-            .map(cb => cb.value);
-
-        requestBody.mode = {
-            type: 'Extended',
-            project_id: projectId,
-            labels: selectedLabels,
-            dataset_name: dialog.querySelector('#uploadDatasetName').value || null,
-            dataset_description: null
-        };
     }
 
     uploadBtn.disabled = true;
