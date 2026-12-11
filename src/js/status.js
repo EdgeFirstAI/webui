@@ -1788,7 +1788,47 @@ function showModal(topics, fileInfo = {}) {
     const durationStr = totalDuration > 0 ? `${totalDuration.toLocaleString(undefined, { maximumFractionDigits: 2 })} s` : '--';
     modalDetails.innerHTML = `
 <style>
+    /* Tooltip styling */
+    .tooltip-icon {
+        display: inline-block;
+        cursor: help;
+        position: relative;
+        margin-left: 0.25rem;
+        vertical-align: middle;
+        font-size: 0.9rem;
+        color: #6b7280;
+    }
+    
+    .tooltip-icon:hover::after {
+        content: attr(data-tooltip);
+        position: absolute;
+        bottom: 125%;
+        left: 50%;
+        transform: translateX(-50%);
+        background: #1f2937;
+        color: #fff;
+        padding: 0.5rem 0.75rem;
+        border-radius: 0.375rem;
+        font-size: 0.875rem;
+        white-space: nowrap;
+        z-index: 1000;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+        font-weight: 400;
+    }
+    
+    .tooltip-icon:hover::before {
+        content: '';
+        position: absolute;
+        bottom: 115%;
+        left: 50%;
+        transform: translateX(-50%);
+        border: 5px solid transparent;
+        border-top-color: #1f2937;
+        z-index: 1000;
+    }
+    
     .fd-header { font-size: 2rem; font-weight: 700; color: #1a237e; margin-bottom: 0.5rem; letter-spacing: -1px; }
+
     .fd-subheader { font-size: 1.1rem; color: #374151; margin-bottom: 1.5rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 90vw; }
     .fd-summary-card { background: #e9f1fb; border-radius: 1rem; padding: 1.5rem 2rem; margin-bottom: 2rem; display: flex; flex-wrap: wrap; gap: 2.5rem 2.5rem; align-items: center; justify-content: flex-start; box-shadow: 0 2px 8px rgba(0,0,0,0.06); }
     .fd-summary-item { display: flex; align-items: center; gap: 0.5rem; min-width: 160px; }
@@ -2193,6 +2233,67 @@ window.showUploadOptionsDialog = async function(fileName, dirName) {
                             </div>
                         </div>
                     </div>
+
+                    <!-- Dataset Annotations Section -->
+                    <div style="margin-bottom: 1.5rem; padding-bottom: 1rem; border-bottom: 1px solid #d1d5db;">
+                        <h3 style="font-weight: 600; margin-bottom: 0.75rem; color: #1e40af;">Dataset Annotations</h3>
+                        
+                        <div style="margin-bottom: 1rem;">
+                            <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Annotation Source</label>
+                            <select id="uploadAnnotationSource" style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; font-size: 1rem;">
+                                <option value="mcap-reserved">MCAP Reserved Detections (device model)</option>
+                                <option value="yolox-coco">YOLOx COCO Model</option>
+                                <option value="custom-model">Custom Model (Studio *.onnx model)</option>
+                                <option value="no-annotations">No Annotations</option>
+                            </select>
+                        </div>
+
+                        <!-- Custom Model Section -->
+                        <div id="customModelSection" style="display: none; border: 1px solid #d1d5db; border-radius: 0.5rem; padding: 1rem; background: #fff; margin-bottom: 1rem;">
+                            <div style="margin-bottom: 1rem;">
+                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Project</label>
+                                <select id="uploadModelProject" style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; font-size: 1rem;">
+                                    <option value="">Loading projects...</option>
+                                </select>
+                            </div>
+
+                            <div style="margin-bottom: 1rem;">
+                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Experiment</label>
+                                <select id="uploadModelExperiment" style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; font-size: 1rem;">
+                                    <option value="">Select a project first</option>
+                                </select>
+                            </div>
+
+                            <div style="margin-bottom: 1rem;">
+                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Training Session</label>
+                                <select id="uploadModelTrainingSession" style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; font-size: 1rem;">
+                                    <option value="">Select an experiment first</option>
+                                </select>
+                            </div>
+
+                            <div>
+                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Artifacts</label>
+                                <select id="uploadModelArtifact" style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; font-size: 1rem;">
+                                    <option value="">Select a training session first</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <!-- YOLOx COCO Section -->
+                        <div id="yoloxCocoSection" style="display: none; border: 1px solid #d1d5db; border-radius: 0.5rem; padding: 1rem; background: #fff; margin-bottom: 1rem;">
+                            <label style="display: block; font-weight: 500; margin-bottom: 0.75rem;">Select classes to auto-label:</label>
+                            <div id="yoloxClassesList" style="max-height: 200px; overflow-y: auto; border: 1px solid #e5e7eb; border-radius: 0.375rem; padding: 0.5rem;">
+                                <div style="text-align: center; color: #6b7280; padding: 1rem;">Loading COCO classes...</div>
+                            </div>
+                        </div>
+
+                        <!-- Depth Generation Checkbox -->
+                        <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer;">
+                            <input type="checkbox" id="uploadDepthGeneration" style="width: 1rem; height: 1rem;">
+                            <span style="font-weight: 500;">Depth Generation</span>
+                            <span class="tooltip-icon" data-tooltip="Generate depth maps during import">ℹ️</span>
+                        </label>
+                    </div>
                 </div>
 
                 <div id="uploadError" style="color: #dc3545; margin-bottom: 1rem; display: none;"></div>
@@ -2276,6 +2377,76 @@ window.showUploadOptionsDialog = async function(fileName, dirName) {
                 annotationSetSelect.innerHTML = '<option value="">Select a dataset first</option>';
             }
         });
+
+        // Annotation source dropdown handler
+        dialog.querySelector('#uploadAnnotationSource').addEventListener('change', async (e) => {
+            const source = e.target.value;
+            const customModelSection = dialog.querySelector('#customModelSection');
+            const yoloxCocoSection = dialog.querySelector('#yoloxCocoSection');
+
+            if (source === 'custom-model') {
+                customModelSection.style.display = 'block';
+                yoloxCocoSection.style.display = 'none';
+                // Load projects for custom model
+                await loadModelProjects(dialog);
+            } else if (source === 'yolox-coco') {
+                customModelSection.style.display = 'none';
+                yoloxCocoSection.style.display = 'block';
+                // Load COCO classes
+                await loadYOLOxCocoClasses(dialog);
+            } else {
+                customModelSection.style.display = 'none';
+                yoloxCocoSection.style.display = 'none';
+            }
+        });
+
+        // Model project change handler
+        dialog.querySelector('#uploadModelProject').addEventListener('change', async (e) => {
+            const projectId = e.target.value;
+            const experimentSelect = dialog.querySelector('#uploadModelExperiment');
+            if (projectId) {
+                experimentSelect.disabled = true;
+                try {
+                    await loadModelExperiments(dialog, projectId);
+                } finally {
+                    experimentSelect.disabled = false;
+                }
+            } else {
+                experimentSelect.innerHTML = '<option value="">Select a project first</option>';
+            }
+        });
+
+        // Model experiment change handler
+        dialog.querySelector('#uploadModelExperiment').addEventListener('change', async (e) => {
+            const experimentId = e.target.value;
+            const trainingSessionSelect = dialog.querySelector('#uploadModelTrainingSession');
+            if (experimentId) {
+                trainingSessionSelect.disabled = true;
+                try {
+                    await loadModelTrainingSessions(dialog, experimentId);
+                } finally {
+                    trainingSessionSelect.disabled = false;
+                }
+            } else {
+                trainingSessionSelect.innerHTML = '<option value="">Select an experiment first</option>';
+            }
+        });
+
+        // Model training session change handler
+        dialog.querySelector('#uploadModelTrainingSession').addEventListener('change', async (e) => {
+            const sessionId = e.target.value;
+            const artifactSelect = dialog.querySelector('#uploadModelArtifact');
+            if (sessionId) {
+                artifactSelect.disabled = true;
+                try {
+                    await loadModelArtifacts(dialog, sessionId);
+                } finally {
+                    artifactSelect.disabled = false;
+                }
+            } else {
+                artifactSelect.innerHTML = '<option value="">Select a training session first</option>';
+            }
+        });
     }
 
     // Set file name
@@ -2289,6 +2460,10 @@ window.showUploadOptionsDialog = async function(fileName, dirName) {
     dialog.querySelector('#newDatasetCheckbox').checked = true;
     dialog.querySelector('#newDatasetSection').style.display = 'block';
     dialog.querySelector('#existingDatasetSection').style.display = 'none';
+    dialog.querySelector('#uploadAnnotationSource').value = 'mcap-reserved';
+    dialog.querySelector('#customModelSection').style.display = 'none';
+    dialog.querySelector('#yoloxCocoSection').style.display = 'none';
+    dialog.querySelector('#uploadDepthGeneration').checked = false;
     dialog.querySelector('#uploadError').style.display = 'none';
 
     // Set up upload button handler
@@ -2404,6 +2579,170 @@ async function loadExistingDatasets(dialog) {
 }
 
 /**
+ * Load model projects for custom model selection
+ */
+async function loadModelProjects(dialog) {
+    const select = dialog.querySelector('#uploadModelProject');
+    select.innerHTML = '<option value="">Loading projects...</option>';
+
+    try {
+        const response = await fetch('/api/studio/projects');
+        if (response.ok) {
+            const projects = await response.json();
+            if (projects.length === 0) {
+                select.innerHTML = '<option value="">No projects available</option>';
+            } else {
+                select.innerHTML = '<option value="">Select a project</option>';
+                projects.forEach(p => {
+                    const option = document.createElement('option');
+                    option.value = p.id;
+                    option.textContent = escapeHtml(p.name);
+                    select.appendChild(option);
+                });
+            }
+        } else {
+            select.innerHTML = '<option value="">Error loading projects</option>';
+        }
+    } catch (error) {
+        console.error('Error loading model projects:', error);
+        select.innerHTML = '<option value="">Error loading projects</option>';
+    }
+}
+
+/**
+ * Load experiments for a project
+ */
+async function loadModelExperiments(dialog, projectId) {
+    const select = dialog.querySelector('#uploadModelExperiment');
+    select.innerHTML = '<option value="">Loading experiments...</option>';
+
+    try {
+        console.log('Loading experiments for project:', projectId);
+        const response = await fetch(`/api/studio/projects/${projectId}/experiments`);
+        const data = await response.json();
+        
+        if (response.ok) {
+            const experiments = data;
+            if (experiments.length === 0) {
+                select.innerHTML = '<option value="">No experiments available</option>';
+            } else {
+                select.innerHTML = '<option value="">Select an experiment</option>';
+                experiments.forEach(exp => {
+                    const option = document.createElement('option');
+                    option.value = exp.id;
+                    option.textContent = escapeHtml(exp.name);
+                    select.appendChild(option);
+                });
+            }
+        } else {
+            const errorMsg = data?.error || `HTTP ${response.status}: ${response.statusText}`;
+            console.error('Failed to load experiments:', response.status, data);
+            select.innerHTML = `<option value="">Error: ${escapeHtml(errorMsg.substring(0, 50))}</option>`;
+        }
+    } catch (error) {
+        console.error('Error loading model experiments:', error);
+        select.innerHTML = '<option value="">Error loading experiments</option>';
+    }
+}
+
+/**
+ * Load training sessions for an experiment
+ */
+async function loadModelTrainingSessions(dialog, experimentId) {
+    const select = dialog.querySelector('#uploadModelTrainingSession');
+    select.innerHTML = '<option value="">Loading training sessions...</option>';
+
+    try {
+        const response = await fetch(`/api/studio/experiments/${experimentId}/training-sessions`);
+        if (response.ok) {
+            const sessions = await response.json();
+            if (sessions.length === 0) {
+                select.innerHTML = '<option value="">No training sessions available</option>';
+            } else {
+                select.innerHTML = '<option value="">Select a training session</option>';
+                sessions.forEach(session => {
+                    const option = document.createElement('option');
+                    option.value = session.id;
+                    option.textContent = escapeHtml(session.name);
+                    select.appendChild(option);
+                });
+            }
+        } else {
+            select.innerHTML = '<option value="">Error loading training sessions</option>';
+        }
+    } catch (error) {
+        console.error('Error loading model training sessions:', error);
+        select.innerHTML = '<option value="">Error loading training sessions</option>';
+    }
+}
+
+/**
+ * Load artifacts (models) for a training session
+ */
+async function loadModelArtifacts(dialog, sessionId) {
+    const select = dialog.querySelector('#uploadModelArtifact');
+    select.innerHTML = '<option value="">Loading artifacts...</option>';
+
+    try {
+        const response = await fetch(`/api/studio/training-sessions/${sessionId}/artifacts`);
+        if (response.ok) {
+            const artifacts = await response.json();
+            if (artifacts.length === 0) {
+                select.innerHTML = '<option value="">No artifacts available</option>';
+            } else {
+                select.innerHTML = '<option value="">Select an artifact</option>';
+                artifacts.forEach(artifact => {
+                    const option = document.createElement('option');
+                    option.value = artifact.id;
+                    option.textContent = escapeHtml(artifact.name);
+                    select.appendChild(option);
+                });
+            }
+        } else {
+            select.innerHTML = '<option value="">Error loading artifacts</option>';
+        }
+    } catch (error) {
+        console.error('Error loading model artifacts:', error);
+        select.innerHTML = '<option value="">Error loading artifacts</option>';
+    }
+}
+
+/**
+ * Load COCO classes for YOLOx model
+ */
+async function loadYOLOxCocoClasses(dialog) {
+    const classesList = dialog.querySelector('#yoloxClassesList');
+    classesList.innerHTML = '<div style="text-align: center; color: #6b7280; padding: 1rem;">Loading COCO classes...</div>';
+
+    try {
+        const response = await fetch('/api/studio/coco-classes');
+        if (response.ok) {
+            const classes = await response.json();
+            if (classes.length === 0) {
+                classesList.innerHTML = '<div style="text-align: center; color: #6b7280; padding: 1rem;">No classes available</div>';
+            } else {
+                let html = '';
+                classes.forEach(cls => {
+                    const checkboxId = `coco-class-${cls.id}`;
+                    html += `
+                        <div style="display: flex; align-items: center; padding: 0.5rem 0; border-bottom: 1px solid #f0f0f0;">
+                            <input type="checkbox" id="${checkboxId}" value="${cls.id}" style="width: 1rem; height: 1rem; margin-right: 0.5rem;">
+                            <label for="${checkboxId}" style="cursor: pointer; flex: 1; margin: 0;">${escapeHtml(cls.name)}</label>
+                        </div>
+                    `;
+                });
+                classesList.innerHTML = html;
+            }
+        } else {
+            classesList.innerHTML = '<div style="text-align: center; color: #dc3545; padding: 1rem;">Error loading COCO classes</div>';
+        }
+    } catch (error) {
+        console.error('Error loading COCO classes:', error);
+        classesList.innerHTML = '<div style="text-align: center; color: #dc3545; padding: 1rem;">Error loading COCO classes</div>';
+    }
+}
+
+/**
  * HTML escape helper for XSS protection
  */
 function escapeHtml(text) {
@@ -2505,6 +2844,8 @@ async function startUpload(dialog) {
 
     if (mode === 'extended') {
         const isNewDataset = dialog.querySelector('#newDatasetCheckbox').checked;
+        const annotationSource = dialog.querySelector('#uploadAnnotationSource').value;
+        const depthGeneration = dialog.querySelector('#uploadDepthGeneration').checked;
         
         if (isNewDataset) {
             // New Dataset Mode
@@ -2522,12 +2863,23 @@ async function startUpload(dialog) {
                 return;
             }
 
+            // Build labels array for COCO model
+            let labels = [];
+            if (annotationSource === 'yolox-coco') {
+                const checkedBoxes = dialog.querySelectorAll('#yoloxClassesList input[type="checkbox"]:checked');
+                labels = Array.from(checkedBoxes).map(box => box.value);
+            }
+
             requestBody.mode = {
                 type: 'Extended',
                 project_id: projectId,
                 dataset_name: dialog.querySelector('#uploadDatasetNameNew').value || null,
                 dataset_description: dialog.querySelector('#uploadDatasetDescriptionNew').value || null,
-                annotation_set_name: dialog.querySelector('#uploadAnnotationSetNameNew').value || null
+                annotation_set_name: dialog.querySelector('#uploadAnnotationSetNameNew').value || null,
+                annotation_source: annotationSource,
+                custom_model_artifact_id: annotationSource === 'custom-model' ? (dialog.querySelector('#uploadModelArtifact').value || null) : null,
+                labels: labels,
+                depth_generation: depthGeneration
             };
         } else {
             // Existing Dataset Mode
@@ -2563,11 +2915,22 @@ async function startUpload(dialog) {
                 return;
             }
 
+            // Build labels array for COCO model
+            let labels = [];
+            if (annotationSource === 'yolox-coco') {
+                const checkedBoxes = dialog.querySelectorAll('#yoloxClassesList input[type="checkbox"]:checked');
+                labels = Array.from(checkedBoxes).map(box => box.value);
+            }
+
             requestBody.mode = {
                 type: 'ExtendingExisting',
                 project_id: projectId,
                 dataset_id: datasetId,
-                annotation_set_id: annotationSetId
+                annotation_set_id: annotationSetId,
+                annotation_source: annotationSource,
+                custom_model_artifact_id: annotationSource === 'custom-model' ? (dialog.querySelector('#uploadModelArtifact').value || null) : null,
+                labels: labels,
+                depth_generation: depthGeneration
             };
         }
     }

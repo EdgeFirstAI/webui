@@ -14,14 +14,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Existing Dataset:** Restore snapshot into existing dataset via cascading dropdown selection
 - Dynamic project/dataset/annotation-set dropdown population driven by new backend API endpoints
 - "Dataset Destination" section with "New Dataset" checkbox (default checked) to switch modes
+- **Dataset Annotations** section with four annotation modes:
+  - **MCAP Reserved Detections (device model)** [default] - Upload detections from MCAP without auto-labeling
+  - **YOLOx COCO Model** - Auto-label with 80 COCO classes; user selects which classes to annotate
+  - **Custom Model (Studio *.onnx model)** - Use a custom trained model from EdgeFirst Studio via cascading Project → Experiment → Training Session → Artifact selection
+  - **No Annotations** - Import MCAP without any annotations
+- **Depth Generation** checkbox to enable/disable depth map generation during import
+- New API endpoint `/api/studio/coco-classes` to fetch the 80 COCO classes for YOLOx auto-labeling
+- New API endpoints for cascading model selection:
+  - `GET /api/studio/projects/{id}/experiments` - List experiments in a project
+  - `GET /api/studio/experiments/{id}/training-sessions` - List training sessions in an experiment
+  - `GET /api/studio/training-sessions/{id}/artifacts` - List model artifacts in a training session
 - XSS protection for all API-sourced dropdown values via escapeHtml() helper
 
 ### Changed
 
 - Restructured "Extended (Studio Dataset)" upload modal to follow mcap-importer layout pattern
-- Modal now has clear visual separation between new and existing dataset modes
-- Event handling improved with checkbox toggle for mode switching
-- Upload submission JSON structure extends to support ExtendingExisting mode type
+- Modal now has clear visual separation between new and existing dataset modes and annotation options
+- Event handling improved with dropdown toggles for mode switching and cascading data population
+- Upload submission JSON structure extends to support annotation settings and depth generation options
 
 ## [4.8.1] - 2026-10-21
 
