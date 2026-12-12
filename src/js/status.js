@@ -2133,6 +2133,19 @@ window.showStudioLoginDialog = async function(onSuccess) {
 /**
  * Show upload options dialog
  */
+// Topic kinds for the client's --topics option. These are kinds, not MCAP topic paths.
+const UPLOAD_TOPIC_KINDS = [
+    { value: 'camera_jpeg', label: 'Camera JPEG', tip: 'JPEG-compressed camera frames' },
+    { value: 'camera_h264', label: 'Camera H.264', tip: 'H.264 video from the camera' },
+    { value: 'radar_pcd', label: 'Radar PCD', tip: 'Radar point clouds' },
+    { value: 'radar_cube', label: 'Radar Cube', tip: 'Radar data cubes' },
+    { value: 'lidar_pcd', label: 'LiDAR PCD', tip: 'LiDAR point clouds' },
+    { value: 'lidar_depth_map', label: 'LiDAR Depth Map', tip: 'LiDAR depth maps' },
+    { value: 'lidar_reflect_map', label: 'LiDAR Reflect Map', tip: 'LiDAR reflectance maps' },
+    { value: 'pose', label: 'Pose', tip: 'Pose messages' },
+    { value: 'location', label: 'Location', tip: 'Location messages' }
+];
+
 window.showUploadOptionsDialog = async function(fileName, dirName) {
     // Check auth status first
     const authStatus = await window.checkStudioAuthStatus();
@@ -2169,6 +2182,33 @@ window.showUploadOptionsDialog = async function(fileName, dirName) {
                 </div>
 
                 <div id="extendedOptions" style="display: none; margin-bottom: 1.5rem;">
+                    <div style="margin-bottom: 1.5rem; padding-bottom: 1rem; border-bottom: 1px solid #d1d5db;">
+                        <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer;">
+                            <input type="checkbox" id="uploadUseTopics" data-testid="upload-use-topics" style="width: 1rem; height: 1rem;">
+                            <span style="font-weight: 500;">Use MCAP Selected Topics</span>
+                        </label>
+                        <div id="uploadTopicList" data-testid="upload-topic-list" style="display: none; margin-top: 0.75rem; padding-left: 1.5rem; grid-template-columns: 1fr 1fr; gap: 0.5rem;">
+                            ${UPLOAD_TOPIC_KINDS.map(topic => `
+                            <label style="display: flex; align-items: center; gap: 0.375rem; cursor: pointer;">
+                                <input type="checkbox" class="upload-topic-checkbox" value="${topic.value}" checked data-testid="upload-topic-${topic.value}" style="width: 1rem; height: 1rem;">
+                                <span>${topic.label}</span>
+                                <span class="tooltip-icon" data-tooltip="${topic.tip}">ℹ️</span>
+                            </label>`).join('')}
+                        </div>
+
+                        <div style="margin-top: 1rem;">
+                            <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">MCAP Frame Rate (FPS)<span class="tooltip-icon" data-tooltip="Frames per second to import. Leave empty to use the rate recorded in the MCAP." style="margin-left: 0.25rem;">ℹ️</span></label>
+                            <input type="number" id="uploadFps" data-testid="upload-fps" min="1" step="1" placeholder="Recorded rate"
+                                style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem;">
+                        </div>
+
+                        <div style="margin-top: 1rem;">
+                            <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Preferred Topic<span class="tooltip-icon" data-tooltip="MCAP topic that drives the output, for example /camera/h264. Leave empty to let the client choose." style="margin-left: 0.25rem;">ℹ️</span></label>
+                            <input type="text" id="uploadPreferredTopic" data-testid="upload-preferred-topic" placeholder="Client default"
+                                style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem;">
+                        </div>
+                    </div>
+
                     <div style="margin-bottom: 1.5rem; padding-bottom: 1rem; border-bottom: 1px solid #d1d5db;">
                         <h3 style="font-weight: 600; margin-bottom: 0.75rem; color: #1e40af;">Dataset Destination</h3>
                         
@@ -2322,6 +2362,11 @@ window.showUploadOptionsDialog = async function(fileName, dirName) {
             });
         });
 
+        // Use MCAP Selected Topics checkbox handler
+        dialog.querySelector('#uploadUseTopics').addEventListener('change', (e) => {
+            dialog.querySelector('#uploadTopicList').style.display = e.target.checked ? 'grid' : 'none';
+        });
+
         // New Dataset checkbox handler
         const newDatasetCheckbox = dialog.querySelector('#newDatasetCheckbox');
         newDatasetCheckbox.addEventListener('change', (e) => {
@@ -2464,6 +2509,11 @@ window.showUploadOptionsDialog = async function(fileName, dirName) {
     dialog.querySelector('#customModelSection').style.display = 'none';
     dialog.querySelector('#yoloxCocoSection').style.display = 'none';
     dialog.querySelector('#uploadDepthGeneration').checked = false;
+    dialog.querySelector('#uploadUseTopics').checked = false;
+    dialog.querySelector('#uploadTopicList').style.display = 'none';
+    dialog.querySelectorAll('.upload-topic-checkbox').forEach(box => { box.checked = true; });
+    dialog.querySelector('#uploadFps').value = '';
+    dialog.querySelector('#uploadPreferredTopic').value = '';
     dialog.querySelector('#uploadError').style.display = 'none';
 
     // Set up upload button handler
@@ -2829,6 +2879,33 @@ async function loadProjectLabels(projectId) {
 /**
  * Start the upload
  */
+/**
+ * Reads the topic, FPS and preferred-topic options from the upload dialog.
+ * Returns `{ error }` when a value is invalid. Empty values are sent as null
+ * (or all topics, for `topics`) so the client keeps its default.
+ */
+function readRestoreOptions(dialog) {
+    let topics = [];
+    if (dialog.querySelector('#uploadUseTopics').checked) {
+        topics = Array.from(dialog.querySelectorAll('.upload-topic-checkbox:checked')).map(box => box.value);
+        if (topics.length === 0) {
+            return { error: 'Select at least one topic, or untick "Use MCAP Selected Topics" to import all topics' };
+        }
+    }
+
+    const fpsStr = dialog.querySelector('#uploadFps').value.trim();
+    let fps = null;
+    if (fpsStr) {
+        fps = Number(fpsStr);
+        if (!Number.isInteger(fps) || fps < 1) {
+            return { error: 'MCAP Frame Rate must be a whole number greater than 0' };
+        }
+    }
+
+    const preferredTopic = dialog.querySelector('#uploadPreferredTopic').value.trim();
+    return { topics, fps, preferred_topic: preferredTopic || null };
+}
+
 async function startUpload(dialog) {
     const fileName = dialog._fileName;
     const dirName = dialog._dirName;
@@ -2846,6 +2923,12 @@ async function startUpload(dialog) {
         const isNewDataset = dialog.querySelector('#newDatasetCheckbox').checked;
         const annotationSource = dialog.querySelector('#uploadAnnotationSource').value;
         const depthGeneration = dialog.querySelector('#uploadDepthGeneration').checked;
+        const restoreOptions = readRestoreOptions(dialog);
+        if (restoreOptions.error) {
+            errorDiv.textContent = restoreOptions.error;
+            errorDiv.style.display = 'block';
+            return;
+        }
         
         if (isNewDataset) {
             // New Dataset Mode
@@ -2879,7 +2962,10 @@ async function startUpload(dialog) {
                 annotation_source: annotationSource,
                 custom_model_artifact_id: annotationSource === 'custom-model' ? (dialog.querySelector('#uploadModelArtifact').value || null) : null,
                 labels: labels,
-                depth_generation: depthGeneration
+                depth_generation: depthGeneration,
+                topics: restoreOptions.topics,
+                fps: restoreOptions.fps,
+                preferred_topic: restoreOptions.preferred_topic
             };
         } else {
             // Existing Dataset Mode
@@ -2930,7 +3016,10 @@ async function startUpload(dialog) {
                 annotation_source: annotationSource,
                 custom_model_artifact_id: annotationSource === 'custom-model' ? (dialog.querySelector('#uploadModelArtifact').value || null) : null,
                 labels: labels,
-                depth_generation: depthGeneration
+                depth_generation: depthGeneration,
+                topics: restoreOptions.topics,
+                fps: restoreOptions.fps,
+                preferred_topic: restoreOptions.preferred_topic
             };
         }
     }

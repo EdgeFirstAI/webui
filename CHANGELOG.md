@@ -26,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `GET /api/studio/experiments/{id}/training-sessions` - List training sessions in an experiment
   - `GET /api/studio/training-sessions/{id}/artifacts` - List model artifacts in a training session
 - XSS protection for all API-sourced dropdown values via escapeHtml() helper
+- **Use MCAP Selected Topics** checkbox under Upload Mode in the Extended upload modal (unchecked by default). When checked, it shows the nine topic kinds, all ticked by default, and only the ticked kinds are imported. Unchecked imports all topics.
+- **MCAP Frame Rate (FPS)** input in the Extended upload modal. Blank uses the recorded rate of the MCAP; a positive whole number is passed as the frame rate.
+- **Preferred Topic** input in the Extended upload modal. Blank lets the client choose; otherwise the MCAP topic path is used to drive the output.
 
 ### Changed
 
