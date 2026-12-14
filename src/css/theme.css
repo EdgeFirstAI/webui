@@ -945,3 +945,30 @@
     animation-duration: 0.01ms;
   }
 }
+
+/* Hover tooltip for the ℹ️ help icons (text comes from data-tooltip) */
+.tooltip-icon {
+  display: inline-block;
+  cursor: help;
+  position: relative;
+  margin-left: 0.25rem;
+  vertical-align: middle;
+  font-size: 0.9rem;
+  color: #6b7280;
+}
+
+/* Popover appended to <body> by status.js so modal overflow cannot clip it */
+.tooltip-popover {
+  position: fixed;
+  z-index: 10000;
+  max-width: min(22rem, calc(100vw - 1rem));
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.375rem;
+  background: #1f2937;
+  color: #fff;
+  font-size: 0.875rem;
+  font-weight: 400;
+  line-height: 1.35;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+  pointer-events: none;
+}

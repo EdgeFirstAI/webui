@@ -7,6 +7,39 @@ function escapeHtml(str) {
     return div.innerHTML;
 }
 
+// Shows .tooltip-icon[data-tooltip] text in a body-level popover, so it is not clipped by modal scroll containers.
+(function installTooltipPopover() {
+    if (window.__tooltipPopoverInstalled) return;
+    window.__tooltipPopoverInstalled = true;
+    let popover = null;
+    const hide = () => { if (popover) { popover.remove(); popover = null; } };
+    document.addEventListener('mouseover', (e) => {
+        const icon = e.target.closest && e.target.closest('.tooltip-icon[data-tooltip]');
+        if (!icon) return;
+        hide();
+        popover = document.createElement('div');
+        popover.className = 'tooltip-popover';
+        popover.textContent = icon.getAttribute('data-tooltip');
+        // An open <dialog> is in the top layer, so the popover must live inside it to be visible.
+        const openDialogs = document.querySelectorAll('dialog[open]');
+        (openDialogs.length ? openDialogs[openDialogs.length - 1] : document.body).appendChild(popover);
+        const r = icon.getBoundingClientRect();
+        const p = popover.getBoundingClientRect();
+        const margin = 8;
+        let left = r.left + r.width / 2 - p.width / 2;
+        left = Math.max(margin, Math.min(left, window.innerWidth - p.width - margin));
+        let top = r.top - p.height - margin;
+        if (top < margin) top = r.bottom + margin;
+        popover.style.left = `${left}px`;
+        popover.style.top = `${top}px`;
+    });
+    document.addEventListener('mouseout', (e) => {
+        const icon = e.target.closest && e.target.closest('.tooltip-icon[data-tooltip]');
+        if (icon && !icon.contains(e.relatedTarget)) hide();
+    });
+    window.addEventListener('scroll', hide, true);
+})();
+
 async function checkReplayStatus() {
     try {
         const serviceStatuses = await window.serviceCache.getServiceStatuses();
@@ -1788,45 +1821,6 @@ function showModal(topics, fileInfo = {}) {
     const durationStr = totalDuration > 0 ? `${totalDuration.toLocaleString(undefined, { maximumFractionDigits: 2 })} s` : '--';
     modalDetails.innerHTML = `
 <style>
-    /* Tooltip styling */
-    .tooltip-icon {
-        display: inline-block;
-        cursor: help;
-        position: relative;
-        margin-left: 0.25rem;
-        vertical-align: middle;
-        font-size: 0.9rem;
-        color: #6b7280;
-    }
-    
-    .tooltip-icon:hover::after {
-        content: attr(data-tooltip);
-        position: absolute;
-        bottom: 125%;
-        left: 50%;
-        transform: translateX(-50%);
-        background: #1f2937;
-        color: #fff;
-        padding: 0.5rem 0.75rem;
-        border-radius: 0.375rem;
-        font-size: 0.875rem;
-        white-space: nowrap;
-        z-index: 1000;
-        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
-        font-weight: 400;
-    }
-    
-    .tooltip-icon:hover::before {
-        content: '';
-        position: absolute;
-        bottom: 115%;
-        left: 50%;
-        transform: translateX(-50%);
-        border: 5px solid transparent;
-        border-top-color: #1f2937;
-        z-index: 1000;
-    }
-    
     .fd-header { font-size: 2rem; font-weight: 700; color: #1a237e; margin-bottom: 0.5rem; letter-spacing: -1px; }
 
     .fd-subheader { font-size: 1.1rem; color: #374151; margin-bottom: 1.5rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 90vw; }
