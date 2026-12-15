@@ -2209,34 +2209,34 @@ window.showUploadOptionsDialog = async function(fileName, dirName) {
                         <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer; margin-bottom: 1rem;">
                             <input type="checkbox" id="newDatasetCheckbox" checked style="width: 1rem; height: 1rem;">
                             <span style="font-weight: 500;">New Dataset</span>
-                            <span style="color: #6b7280; font-size: 0.875rem;" title="Create a new dataset from this MCAP">ℹ️</span>
+                            <span class="tooltip-icon" data-tooltip="Create a new dataset from this MCAP">ℹ️</span>
                         </label>
 
                         <!-- New Dataset Section -->
                         <div id="newDatasetSection" style="border: 1px solid #d1d5db; border-radius: 0.5rem; padding: 1rem; background: #fff;">
                             <div style="margin-bottom: 1rem;">
-                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Select Project<span style="color: #6b7280; font-size: 0.875rem; margin-left: 0.25rem;">ℹ️</span></label>
+                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Select Project<span class="tooltip-icon" data-tooltip="Studio project that will contain the new dataset." style="margin-left: 0.25rem;">ℹ️</span></label>
                                 <select id="uploadProjectNew" style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; font-size: 1rem;">
                                     <option value="">Loading projects...</option>
                                 </select>
                             </div>
 
                             <div style="margin-bottom: 1rem;">
-                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Dataset Name (Optional)<span style="color: #6b7280; font-size: 0.875rem; margin-left: 0.25rem;">ℹ️</span></label>
+                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Dataset Name (Optional)<span class="tooltip-icon" data-tooltip="Name for the new dataset. Leave empty to auto-generate one." style="margin-left: 0.25rem;">ℹ️</span></label>
                                 <input type="text" id="uploadDatasetNameNew"
                                     style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem;"
                                     placeholder="Auto-generated if empty">
                             </div>
 
                             <div style="margin-bottom: 1rem;">
-                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Dataset Description (Optional)<span style="color: #6b7280; font-size: 0.875rem; margin-left: 0.25rem;">ℹ️</span></label>
+                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Dataset Description (Optional)<span class="tooltip-icon" data-tooltip="Optional description saved with the new dataset." style="margin-left: 0.25rem;">ℹ️</span></label>
                                 <textarea id="uploadDatasetDescriptionNew"
                                     style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; min-height: 80px; resize: vertical;"
                                     placeholder=""></textarea>
                             </div>
 
                             <div>
-                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Annotation Set Name (Optional)<span style="color: #6b7280; font-size: 0.875rem; margin-left: 0.25rem;">ℹ️</span></label>
+                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Annotation Set Name (Optional)<span class="tooltip-icon" data-tooltip="Optional name for the annotation set that receives the imported annotations." style="margin-left: 0.25rem;">ℹ️</span></label>
                                 <input type="text" id="uploadAnnotationSetNameNew"
                                     style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem;"
                                     placeholder="">
@@ -2246,21 +2246,21 @@ window.showUploadOptionsDialog = async function(fileName, dirName) {
                         <!-- Existing Dataset Section -->
                         <div id="existingDatasetSection" style="display: none; border: 1px solid #d1d5db; border-radius: 0.5rem; padding: 1rem; background: #fff;">
                             <div style="margin-bottom: 1rem;">
-                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Project<span style="color: #6b7280; font-size: 0.875rem; margin-left: 0.25rem;">ℹ️</span></label>
+                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Project<span class="tooltip-icon" data-tooltip="Studio project that contains the existing dataset." style="margin-left: 0.25rem;">ℹ️</span></label>
                                 <select id="uploadProjectExisting" style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; font-size: 1rem;">
                                     <option value="">Loading projects...</option>
                                 </select>
                             </div>
 
                             <div style="margin-bottom: 1rem;">
-                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Dataset<span style="color: #6b7280; font-size: 0.875rem; margin-left: 0.25rem;">ℹ️</span></label>
+                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Dataset<span class="tooltip-icon" data-tooltip="Existing dataset that receives the imported snapshot." style="margin-left: 0.25rem;">ℹ️</span></label>
                                 <select id="uploadDatasetExisting" style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; font-size: 1rem;">
                                     <option value="">Select a project first</option>
                                 </select>
                             </div>
 
                             <div>
-                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Annotation Set<span style="color: #6b7280; font-size: 0.875rem; margin-left: 0.25rem;">ℹ️</span></label>
+                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Annotation Set<span class="tooltip-icon" data-tooltip="Existing annotation set that receives the imported annotations." style="margin-left: 0.25rem;">ℹ️</span></label>
                                 <select id="uploadAnnotationSetExisting" style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; font-size: 1rem;">
                                     <option value="">Select a dataset first</option>
                                 </select>
@@ -2273,7 +2273,10 @@ window.showUploadOptionsDialog = async function(fileName, dirName) {
                         <h3 style="font-weight: 600; margin-bottom: 0.75rem; color: #1e40af;">Dataset Annotations</h3>
                         
                         <div style="margin-bottom: 1rem;">
-                            <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Annotation Source</label>
+                            <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Annotation Source<span class="tooltip-icon" data-tooltip="• MCAP Reserved Detections: import the raw detections recorded in the MCAP.
+• YOLOx COCO Model: run the built-in YOLOx model trained on COCO to annotate on the frames.
+• Custom Model: run the Studio trained *.onnx model you select to annotate the frames.
+• No Annotations: import the frames and sensor topics only." style="margin-left: 0.25rem;">ℹ️</span></label>
                             <select id="uploadAnnotationSource" style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; font-size: 1rem;">
                                 <option value="mcap-reserved">MCAP Reserved Detections (device model)</option>
                                 <option value="yolox-coco">YOLOx COCO Model</option>
