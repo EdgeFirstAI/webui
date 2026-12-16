@@ -2808,9 +2808,10 @@ async function loadModelArtifacts(dialog, sessionId) {
     try {
         const response = await fetch(`/api/studio/training-sessions/${sessionId}/artifacts`);
         if (response.ok) {
-            const artifacts = await response.json();
+            const artifacts = (await response.json())
+                .filter(artifact => artifact.name.toLowerCase().endsWith('.onnx'));
             if (artifacts.length === 0) {
-                select.innerHTML = '<option value="">No artifacts available</option>';
+                select.innerHTML = '<option value="">No .onnx artifacts available</option>';
             } else {
                 select.innerHTML = '<option value="">Select an artifact</option>';
                 artifacts.forEach(artifact => {
