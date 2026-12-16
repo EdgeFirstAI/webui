@@ -2078,7 +2078,7 @@ window.showStudioLoginDialog = async function(onSuccess) {
                     <div style="margin-bottom: 1rem;">
                         <label style="display: block; font-weight: 500; margin-bottom: 0.25rem;">Server</label>
                         <select id="studioServer"
-                            style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; background-color: white;">
+                            style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; background-color: var(--color-card-bg); color: var(--color-primary-text);">
                             <option value="saas" selected>EdgeFirst Studio</option>
                             <option value="stage">Stage</option>
                             <option value="test">Test</option>
@@ -2263,7 +2263,7 @@ window.showUploadOptionsDialog = async function(fileName, dirName) {
                         </label>
 
                         <!-- New Dataset Section -->
-                        <div id="newDatasetSection" style="border: 1px solid #d1d5db; border-radius: 0.5rem; padding: 1rem; background: #fff;">
+                        <div id="newDatasetSection" style="border: 1px solid #d1d5db; border-radius: 0.5rem; padding: 1rem; background: var(--color-card-bg); color: var(--color-primary-text);">
                             <div style="margin-bottom: 1rem;">
                                 <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Select Project<button type="button" class="tooltip-icon" aria-label="Help" data-tooltip="Studio project that will contain the new dataset." style="margin-left: 0.25rem;">ℹ️</button></label>
                                 <select id="uploadProjectNew" style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; font-size: 1rem;">
@@ -2294,7 +2294,7 @@ window.showUploadOptionsDialog = async function(fileName, dirName) {
                         </div>
 
                         <!-- Existing Dataset Section -->
-                        <div id="existingDatasetSection" style="display: none; border: 1px solid #d1d5db; border-radius: 0.5rem; padding: 1rem; background: #fff;">
+                        <div id="existingDatasetSection" style="display: none; border: 1px solid #d1d5db; border-radius: 0.5rem; padding: 1rem; background: var(--color-card-bg); color: var(--color-primary-text);">
                             <div style="margin-bottom: 1rem;">
                                 <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Project<button type="button" class="tooltip-icon" aria-label="Help" data-tooltip="Studio project that contains the existing dataset." style="margin-left: 0.25rem;">ℹ️</button></label>
                                 <select id="uploadProjectExisting" style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; font-size: 1rem;">
@@ -2334,7 +2334,7 @@ window.showUploadOptionsDialog = async function(fileName, dirName) {
                         </div>
 
                         <!-- Custom Model Section -->
-                        <div id="customModelSection" style="display: none; border: 1px solid #d1d5db; border-radius: 0.5rem; padding: 1rem; background: #fff; margin-bottom: 1rem;">
+                        <div id="customModelSection" style="display: none; border: 1px solid #d1d5db; border-radius: 0.5rem; padding: 1rem; background: var(--color-card-bg); color: var(--color-primary-text); margin-bottom: 1rem;">
                             <div style="margin-bottom: 1rem;">
                                 <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Project</label>
                                 <select id="uploadModelProject" style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; font-size: 1rem;">
@@ -2365,7 +2365,7 @@ window.showUploadOptionsDialog = async function(fileName, dirName) {
                         </div>
 
                         <!-- YOLOx COCO Section -->
-                        <div id="yoloxCocoSection" style="display: none; border: 1px solid #d1d5db; border-radius: 0.5rem; padding: 1rem; background: #fff; margin-bottom: 1rem;">
+                        <div id="yoloxCocoSection" style="display: none; border: 1px solid #d1d5db; border-radius: 0.5rem; padding: 1rem; background: var(--color-card-bg); color: var(--color-primary-text); margin-bottom: 1rem;">
                             <label style="display: block; font-weight: 500; margin-bottom: 0.75rem;">Select classes to auto-label:</label>
                             <div id="yoloxClassesList" style="max-height: 200px; overflow-y: auto; border: 1px solid #e5e7eb; border-radius: 0.375rem; padding: 0.5rem;">
                                 <div style="text-align: center; color: #6b7280; padding: 1rem;">Loading COCO classes...</div>

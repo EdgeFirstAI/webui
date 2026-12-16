@@ -42,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Help (ℹ️) icons in the upload modal are keyboard-focusable buttons that show their text on focus as well as hover (Escape dismisses it), and the text is linked to each icon with `aria-describedby` for screen readers
 - Changing the project or dataset in the upload modal while a previous list was loading no longer lets the older response replace the options, and submission rejects a dataset or annotation set that does not belong to the selected parent
 - YOLOx COCO annotation now requires at least one selected class before upload, for both new and existing datasets, so an empty class list no longer imports snapshot detections instead
+- Dataset Destination, Dataset Annotations (YOLOx and Custom Model) fields in the upload modal and the Studio login server selector use the theme card colours, so their labels and options are readable in dark mode
 
 ## [4.8.1] - 2026-10-21
 
