@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Extended upload modal now supports two dataset modes:
+  - **New Dataset:** Create new dataset from snapshot with auto-labeling classes
+  - **Existing Dataset:** Restore snapshot into existing dataset via cascading dropdown selection
+- Dynamic project/dataset/annotation-set dropdown population driven by new backend API endpoints
+- "Dataset Destination" section with "New Dataset" checkbox (default checked) to switch modes
+- **Dataset Annotations** section with three annotation modes:
+  - **MCAP Reserved Detections (device model)** [default] - Upload detections from MCAP without auto-labeling
+  - **YOLOx COCO Model** - Auto-label with 80 COCO classes; user selects which classes to annotate
+  - **Custom Model (Studio *.onnx model)** - Use a custom trained model from EdgeFirst Studio via cascading Project → Experiment → Training Session → Artifact selection
+- **Depth Generation** checkbox to enable/disable depth map generation during import
+- New API endpoint `/api/studio/coco-classes` to fetch the 80 COCO classes for YOLOx auto-labeling
+- New API endpoints for cascading model selection:
+  - `GET /api/studio/projects/{id}/experiments` - List experiments in a project
+  - `GET /api/studio/experiments/{id}/training-sessions` - List training sessions in an experiment
+  - `GET /api/studio/training-sessions/{id}/artifacts` - List model artifacts in a training session
+- XSS protection for all API-sourced dropdown values via escapeHtml() helper
+- **Use MCAP Selected Topics** checkbox under Upload Mode in the Extended upload modal (unchecked by default). When checked, it shows the nine topic kinds, all ticked by default, and only the ticked kinds are imported. Unchecked imports all topics.
+- **MCAP Frame Rate (FPS)** input in the Extended upload modal. Blank uses the recorded rate of the MCAP; a positive whole number is passed as the frame rate.
+- **Preferred Topic** input in the Extended upload modal. Blank lets the client choose; otherwise the MCAP topic path is used to drive the output.
+
+### Changed
+
+- Restructured "Extended (Studio Dataset)" upload modal to follow mcap-importer layout pattern
+- Modal now has clear visual separation between new and existing dataset modes and annotation options
+- Event handling improved with dropdown toggles for mode switching and cascading data population
+- Upload submission JSON structure extends to support annotation settings and depth generation options
+
+### Fixed
+
+- Help (ℹ️) tooltips in the upload modal now show on hover for every option, including the Dataset Destination fields and the New Dataset checkbox, with the same dark style, and are no longer cut off by the modal
+- Help (ℹ️) icons in the upload modal are keyboard-focusable buttons that show their text on focus as well as hover (Escape dismisses it), and the text is linked to each icon with `aria-describedby` for screen readers
+- Changing the project or dataset in the upload modal while a previous list was loading no longer lets the older response replace the options, and submission rejects a dataset or annotation set that does not belong to the selected parent
+- YOLOx COCO annotation now requires at least one selected class before upload, for both new and existing datasets, so an empty class list no longer imports snapshot detections instead
+- Dataset Destination, Dataset Annotations (YOLOx and Custom Model) fields in the upload modal and the Studio login server selector use the theme card colours, so their labels and options are readable in dark mode
+
 ## [4.8.1] - 2026-10-21
 
 ### Changed

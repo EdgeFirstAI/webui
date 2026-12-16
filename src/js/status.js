@@ -7,6 +7,89 @@ function escapeHtml(str) {
     return div.innerHTML;
 }
 
+// Help icons (.tooltip-icon[data-tooltip]) are focusable buttons. Their text is shown in a body-level
+// popover on hover or keyboard focus (Escape dismisses it), and linked to the icon with aria-describedby.
+(function installTooltipPopover() {
+    if (window.__tooltipPopoverInstalled) return;
+    window.__tooltipPopoverInstalled = true;
+    const ICON = '.tooltip-icon[data-tooltip]';
+    let popover = null;
+    let popoverIcon = null;
+    let descriptions = null;
+    let nextDescriptionId = 0;
+
+    const hide = () => {
+        if (popover) popover.remove();
+        popover = null;
+        popoverIcon = null;
+    };
+
+    // Hidden text that aria-describedby points at. It sits in its own container so it does not
+    // change the accessible name of the surrounding <label>.
+    const describe = (icon) => {
+        if (!descriptions) {
+            descriptions = document.createElement('div');
+            descriptions.hidden = true;
+            document.body.appendChild(descriptions);
+        }
+        let text = icon.dataset.tipId ? document.getElementById(icon.dataset.tipId) : null;
+        if (!text) {
+            text = document.createElement('span');
+            text.id = `tooltip-desc-${++nextDescriptionId}`;
+            icon.dataset.tipId = text.id;
+            descriptions.appendChild(text);
+        }
+        text.textContent = icon.getAttribute('data-tooltip');
+        icon.setAttribute('aria-describedby', text.id);
+    };
+
+    const show = (icon) => {
+        if (popoverIcon === icon) return;
+        hide();
+        describe(icon);
+        popoverIcon = icon;
+        popover = document.createElement('div');
+        popover.className = 'tooltip-popover';
+        popover.textContent = icon.getAttribute('data-tooltip');
+        // An open <dialog> is in the top layer, so the popover must live inside it to be visible.
+        const openDialogs = document.querySelectorAll('dialog[open]');
+        (openDialogs.length ? openDialogs[openDialogs.length - 1] : document.body).appendChild(popover);
+        const r = icon.getBoundingClientRect();
+        const p = popover.getBoundingClientRect();
+        const margin = 8;
+        let left = r.left + r.width / 2 - p.width / 2;
+        left = Math.max(margin, Math.min(left, window.innerWidth - p.width - margin));
+        let top = r.top - p.height - margin;
+        if (top < margin) top = r.bottom + margin;
+        popover.style.left = `${left}px`;
+        popover.style.top = `${top}px`;
+    };
+
+    const iconOf = (e) => (e.target.closest && e.target.closest(ICON)) || null;
+
+    document.addEventListener('mouseover', (e) => {
+        const icon = iconOf(e);
+        if (icon) show(icon);
+    });
+    document.addEventListener('mouseout', (e) => {
+        const icon = iconOf(e);
+        // Keep the popover while the icon still has keyboard focus.
+        if (icon && !icon.contains(e.relatedTarget) && icon !== document.activeElement) hide();
+    });
+    document.addEventListener('focusin', (e) => {
+        const icon = iconOf(e);
+        if (icon) show(icon);
+    });
+    document.addEventListener('focusout', (e) => {
+        const icon = iconOf(e);
+        if (icon && !icon.matches(':hover')) hide();
+    });
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') hide();
+    });
+    window.addEventListener('scroll', hide, true);
+})();
+
 async function checkReplayStatus() {
     try {
         const serviceStatuses = await window.serviceCache.getServiceStatuses();
@@ -1789,6 +1872,7 @@ function showModal(topics, fileInfo = {}) {
     modalDetails.innerHTML = `
 <style>
     .fd-header { font-size: 2rem; font-weight: 700; color: #1a237e; margin-bottom: 0.5rem; letter-spacing: -1px; }
+
     .fd-subheader { font-size: 1.1rem; color: #374151; margin-bottom: 1.5rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 90vw; }
     .fd-summary-card { background: #e9f1fb; border-radius: 1rem; padding: 1.5rem 2rem; margin-bottom: 2rem; display: flex; flex-wrap: wrap; gap: 2.5rem 2.5rem; align-items: center; justify-content: flex-start; box-shadow: 0 2px 8px rgba(0,0,0,0.06); }
     .fd-summary-item { display: flex; align-items: center; gap: 0.5rem; min-width: 160px; }
@@ -1994,7 +2078,7 @@ window.showStudioLoginDialog = async function(onSuccess) {
                     <div style="margin-bottom: 1rem;">
                         <label style="display: block; font-weight: 500; margin-bottom: 0.25rem;">Server</label>
                         <select id="studioServer"
-                            style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; background-color: white;">
+                            style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; background-color: var(--color-card-bg); color: var(--color-primary-text);">
                             <option value="saas" selected>EdgeFirst Studio</option>
                             <option value="stage">Stage</option>
                             <option value="test">Test</option>
@@ -2093,6 +2177,19 @@ window.showStudioLoginDialog = async function(onSuccess) {
 /**
  * Show upload options dialog
  */
+// Topic kinds for the client's --topics option. These are kinds, not MCAP topic paths.
+const UPLOAD_TOPIC_KINDS = [
+    { value: 'camera_jpeg', label: 'Camera JPEG', tip: 'JPEG-compressed camera frames' },
+    { value: 'camera_h264', label: 'Camera H.264', tip: 'H.264 video from the camera' },
+    { value: 'radar_pcd', label: 'Radar PCD', tip: 'Radar point clouds' },
+    { value: 'radar_cube', label: 'Radar Cube', tip: 'Radar data cubes' },
+    { value: 'lidar_pcd', label: 'LiDAR PCD', tip: 'LiDAR point clouds' },
+    { value: 'lidar_depth_map', label: 'LiDAR Depth Map', tip: 'LiDAR depth maps' },
+    { value: 'lidar_reflect_map', label: 'LiDAR Reflect Map', tip: 'LiDAR reflectance maps' },
+    { value: 'pose', label: 'Pose', tip: 'Pose messages' },
+    { value: 'location', label: 'Location', tip: 'Location messages' }
+];
+
 window.showUploadOptionsDialog = async function(fileName, dirName) {
     // Check auth status first
     const authStatus = await window.checkStudioAuthStatus();
@@ -2123,29 +2220,164 @@ window.showUploadOptionsDialog = async function(fileName, dirName) {
                         </label>
                         <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer;">
                             <input type="radio" name="uploadMode" value="extended">
-                            <span>Extended (with AGTG)</span>
+                            <span>Extended (Studio Dataset)</span>
                         </label>
                     </div>
                 </div>
 
-                <div id="extendedOptions" style="display: none; margin-bottom: 1.5rem; padding: 1rem; background: #f9fafb; border-radius: 0.5rem;">
-                    <div style="margin-bottom: 1rem;">
-                        <label style="display: block; font-weight: 500; margin-bottom: 0.25rem;">Project</label>
-                        <select id="uploadProject" style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem;">
-                            <option value="">Loading projects...</option>
-                        </select>
-                    </div>
-                    <div style="margin-bottom: 1rem;">
-                        <label style="display: block; font-weight: 500; margin-bottom: 0.25rem;">Dataset Name (optional)</label>
-                        <input type="text" id="uploadDatasetName"
-                            style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem;"
-                            placeholder="Auto-generated if empty">
-                    </div>
-                    <div>
-                        <label style="display: block; font-weight: 500; margin-bottom: 0.25rem;">Labels</label>
-                        <div id="uploadLabels" style="max-height: 150px; overflow-y: auto; border: 1px solid #d1d5db; border-radius: 0.375rem; padding: 0.5rem;">
-                            <em>Select a project to load labels</em>
+                <div id="extendedOptions" style="display: none; margin-bottom: 1.5rem;">
+                    <div style="margin-bottom: 1.5rem; padding-bottom: 1rem; border-bottom: 1px solid #d1d5db;">
+                        <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer;">
+                            <input type="checkbox" id="uploadUseTopics" data-testid="upload-use-topics" style="width: 1rem; height: 1rem;">
+                            <span style="font-weight: 500;">Use MCAP Selected Topics</span>
+                        </label>
+                        <div id="uploadTopicList" data-testid="upload-topic-list" style="display: none; margin-top: 0.75rem; padding-left: 1.5rem; grid-template-columns: 1fr 1fr; gap: 0.5rem;">
+                            ${UPLOAD_TOPIC_KINDS.map(topic => `
+                            <label style="display: flex; align-items: center; gap: 0.375rem; cursor: pointer;">
+                                <input type="checkbox" class="upload-topic-checkbox" value="${topic.value}" checked data-testid="upload-topic-${topic.value}" style="width: 1rem; height: 1rem;">
+                                <span>${topic.label}</span>
+                                <button type="button" class="tooltip-icon" aria-label="Help" data-tooltip="${topic.tip}">ℹ️</button>
+                            </label>`).join('')}
                         </div>
+
+                        <div style="margin-top: 1rem;">
+                            <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">MCAP Frame Rate (FPS)<button type="button" class="tooltip-icon" aria-label="Help" data-tooltip="Frames per second to import. Leave empty to use the rate recorded in the MCAP." style="margin-left: 0.25rem;">ℹ️</button></label>
+                            <input type="number" id="uploadFps" data-testid="upload-fps" min="1" step="1" placeholder="Recorded rate"
+                                style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem;">
+                        </div>
+
+                        <div style="margin-top: 1rem;">
+                            <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Preferred Topic<button type="button" class="tooltip-icon" aria-label="Help" data-tooltip="MCAP topic that drives the output, for example /camera/h264. Leave empty to let the client choose." style="margin-left: 0.25rem;">ℹ️</button></label>
+                            <input type="text" id="uploadPreferredTopic" data-testid="upload-preferred-topic" placeholder="Client default"
+                                style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem;">
+                        </div>
+                    </div>
+
+                    <div style="margin-bottom: 1.5rem; padding-bottom: 1rem; border-bottom: 1px solid #d1d5db;">
+                        <h3 style="font-weight: 600; margin-bottom: 0.75rem; color: #1e40af;">Dataset Destination</h3>
+                        
+                        <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer; margin-bottom: 1rem;">
+                            <input type="checkbox" id="newDatasetCheckbox" checked style="width: 1rem; height: 1rem;">
+                            <span style="font-weight: 500;">New Dataset</span>
+                            <button type="button" class="tooltip-icon" aria-label="Help" data-tooltip="Create a new dataset from this MCAP">ℹ️</button>
+                        </label>
+
+                        <!-- New Dataset Section -->
+                        <div id="newDatasetSection" style="border: 1px solid #d1d5db; border-radius: 0.5rem; padding: 1rem; background: var(--color-card-bg); color: var(--color-primary-text);">
+                            <div style="margin-bottom: 1rem;">
+                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Select Project<button type="button" class="tooltip-icon" aria-label="Help" data-tooltip="Studio project that will contain the new dataset." style="margin-left: 0.25rem;">ℹ️</button></label>
+                                <select id="uploadProjectNew" style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; font-size: 1rem;">
+                                    <option value="">Loading projects...</option>
+                                </select>
+                            </div>
+
+                            <div style="margin-bottom: 1rem;">
+                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Dataset Name (Optional)<button type="button" class="tooltip-icon" aria-label="Help" data-tooltip="Name for the new dataset. Leave empty to auto-generate one." style="margin-left: 0.25rem;">ℹ️</button></label>
+                                <input type="text" id="uploadDatasetNameNew"
+                                    style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem;"
+                                    placeholder="Auto-generated if empty">
+                            </div>
+
+                            <div style="margin-bottom: 1rem;">
+                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Dataset Description (Optional)<button type="button" class="tooltip-icon" aria-label="Help" data-tooltip="Optional description saved with the new dataset." style="margin-left: 0.25rem;">ℹ️</button></label>
+                                <textarea id="uploadDatasetDescriptionNew"
+                                    style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; min-height: 80px; resize: vertical;"
+                                    placeholder=""></textarea>
+                            </div>
+
+                            <div>
+                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Annotation Set Name (Optional)<button type="button" class="tooltip-icon" aria-label="Help" data-tooltip="Optional name for the annotation set that receives the imported annotations." style="margin-left: 0.25rem;">ℹ️</button></label>
+                                <input type="text" id="uploadAnnotationSetNameNew"
+                                    style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem;"
+                                    placeholder="">
+                            </div>
+                        </div>
+
+                        <!-- Existing Dataset Section -->
+                        <div id="existingDatasetSection" style="display: none; border: 1px solid #d1d5db; border-radius: 0.5rem; padding: 1rem; background: var(--color-card-bg); color: var(--color-primary-text);">
+                            <div style="margin-bottom: 1rem;">
+                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Project<button type="button" class="tooltip-icon" aria-label="Help" data-tooltip="Studio project that contains the existing dataset." style="margin-left: 0.25rem;">ℹ️</button></label>
+                                <select id="uploadProjectExisting" style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; font-size: 1rem;">
+                                    <option value="">Loading projects...</option>
+                                </select>
+                            </div>
+
+                            <div style="margin-bottom: 1rem;">
+                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Dataset<button type="button" class="tooltip-icon" aria-label="Help" data-tooltip="Existing dataset that receives the imported snapshot." style="margin-left: 0.25rem;">ℹ️</button></label>
+                                <select id="uploadDatasetExisting" style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; font-size: 1rem;">
+                                    <option value="">Select a project first</option>
+                                </select>
+                            </div>
+
+                            <div>
+                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Annotation Set<button type="button" class="tooltip-icon" aria-label="Help" data-tooltip="Existing annotation set that receives the imported annotations." style="margin-left: 0.25rem;">ℹ️</button></label>
+                                <select id="uploadAnnotationSetExisting" style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; font-size: 1rem;">
+                                    <option value="">Select a dataset first</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Dataset Annotations Section -->
+                    <div style="margin-bottom: 1.5rem; padding-bottom: 1rem; border-bottom: 1px solid #d1d5db;">
+                        <h3 style="font-weight: 600; margin-bottom: 0.75rem; color: #1e40af;">Dataset Annotations</h3>
+                        
+                        <div style="margin-bottom: 1rem;">
+                            <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Annotation Source<button type="button" class="tooltip-icon" aria-label="Help" data-tooltip="• MCAP Reserved Detections: import the raw detections recorded in the MCAP.
+• YOLOx COCO Model: run the built-in YOLOx model trained on COCO to annotate on the frames.
+• Custom Model: run the Studio trained *.onnx model you select to annotate the frames." style="margin-left: 0.25rem;">ℹ️</button></label>
+                            <select id="uploadAnnotationSource" style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; font-size: 1rem;">
+                                <option value="mcap-reserved">MCAP Reserved Detections (device model)</option>
+                                <option value="yolox-coco">YOLOx COCO Model</option>
+                                <option value="custom-model">Custom Model (Studio *.onnx model)</option>
+                            </select>
+                        </div>
+
+                        <!-- Custom Model Section -->
+                        <div id="customModelSection" style="display: none; border: 1px solid #d1d5db; border-radius: 0.5rem; padding: 1rem; background: var(--color-card-bg); color: var(--color-primary-text); margin-bottom: 1rem;">
+                            <div style="margin-bottom: 1rem;">
+                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Project</label>
+                                <select id="uploadModelProject" style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; font-size: 1rem;">
+                                    <option value="">Loading projects...</option>
+                                </select>
+                            </div>
+
+                            <div style="margin-bottom: 1rem;">
+                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Experiment</label>
+                                <select id="uploadModelExperiment" style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; font-size: 1rem;">
+                                    <option value="">Select a project first</option>
+                                </select>
+                            </div>
+
+                            <div style="margin-bottom: 1rem;">
+                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Training Session</label>
+                                <select id="uploadModelTrainingSession" style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; font-size: 1rem;">
+                                    <option value="">Select an experiment first</option>
+                                </select>
+                            </div>
+
+                            <div>
+                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Artifacts</label>
+                                <select id="uploadModelArtifact" style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; font-size: 1rem;">
+                                    <option value="">Select a training session first</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <!-- YOLOx COCO Section -->
+                        <div id="yoloxCocoSection" style="display: none; border: 1px solid #d1d5db; border-radius: 0.5rem; padding: 1rem; background: var(--color-card-bg); color: var(--color-primary-text); margin-bottom: 1rem;">
+                            <label style="display: block; font-weight: 500; margin-bottom: 0.75rem;">Select classes to auto-label:</label>
+                            <div id="yoloxClassesList" style="max-height: 200px; overflow-y: auto; border: 1px solid #e5e7eb; border-radius: 0.375rem; padding: 0.5rem;">
+                                <div style="text-align: center; color: #6b7280; padding: 1rem;">Loading COCO classes...</div>
+                            </div>
+                        </div>
+
+                        <!-- Depth Generation Checkbox -->
+                        <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer;">
+                            <input type="checkbox" id="uploadDepthGeneration" style="width: 1rem; height: 1rem;">
+                            <span style="font-weight: 500;">Depth Generation</span>
+                            <button type="button" class="tooltip-icon" aria-label="Help" data-tooltip="Generate depth maps during import">ℹ️</button>
+                        </label>
                     </div>
                 </div>
 
@@ -2168,24 +2400,133 @@ window.showUploadOptionsDialog = async function(fileName, dirName) {
                 const extendedOpts = dialog.querySelector('#extendedOptions');
                 if (e.target.value === 'extended') {
                     extendedOpts.style.display = 'block';
-                    loadProjects();
+                    loadProjectsForExtended(dialog);
                 } else {
                     extendedOpts.style.display = 'none';
                 }
             });
         });
 
-        // Project change handler - disable during label loading to prevent race conditions
-        dialog.querySelector('#uploadProject').addEventListener('change', async (e) => {
+        // Use MCAP Selected Topics checkbox handler
+        dialog.querySelector('#uploadUseTopics').addEventListener('change', (e) => {
+            dialog.querySelector('#uploadTopicList').style.display = e.target.checked ? 'grid' : 'none';
+        });
+
+        // New Dataset checkbox handler
+        const newDatasetCheckbox = dialog.querySelector('#newDatasetCheckbox');
+        newDatasetCheckbox.addEventListener('change', (e) => {
+            const newDatasetSection = dialog.querySelector('#newDatasetSection');
+            const existingDatasetSection = dialog.querySelector('#existingDatasetSection');
+            if (e.target.checked) {
+                newDatasetSection.style.display = 'block';
+                existingDatasetSection.style.display = 'none';
+            } else {
+                newDatasetSection.style.display = 'none';
+                existingDatasetSection.style.display = 'block';
+                loadExistingDatasets(dialog);
+            }
+        });
+
+        // Project change handler for new dataset
+        dialog.querySelector('#uploadProjectNew').addEventListener('change', async (e) => {
             const projectSelect = e.target;
             const projectId = projectSelect.value;
             if (projectId) {
-                projectSelect.disabled = true;
+                // Could load annotation sets if needed in future
+            }
+        });
+
+        // Project change handler for existing dataset
+        dialog.querySelector('#uploadProjectExisting').addEventListener('change', async (e) => {
+            const projectId = e.target.value;
+            const datasetSelect = dialog.querySelector('#uploadDatasetExisting');
+            const annotationSetSelect = dialog.querySelector('#uploadAnnotationSetExisting');
+            resetDependentSelect(annotationSetSelect, 'Select a dataset first');
+            if (projectId) {
+                await loadExistingDatasetsList(dialog, projectId);
+            } else {
+                resetDependentSelect(datasetSelect, 'Select a project first');
+            }
+        });
+
+        // Dataset change handler for existing dataset
+        dialog.querySelector('#uploadDatasetExisting').addEventListener('change', async (e) => {
+            const datasetId = e.target.value;
+            const annotationSetSelect = dialog.querySelector('#uploadAnnotationSetExisting');
+            if (datasetId) {
+                await loadExistingAnnotationSets(dialog, datasetId);
+            } else {
+                resetDependentSelect(annotationSetSelect, 'Select a dataset first');
+            }
+        });
+
+        // Annotation source dropdown handler
+        dialog.querySelector('#uploadAnnotationSource').addEventListener('change', async (e) => {
+            const source = e.target.value;
+            const customModelSection = dialog.querySelector('#customModelSection');
+            const yoloxCocoSection = dialog.querySelector('#yoloxCocoSection');
+
+            if (source === 'custom-model') {
+                customModelSection.style.display = 'block';
+                yoloxCocoSection.style.display = 'none';
+                // Load projects for custom model
+                await loadModelProjects(dialog);
+            } else if (source === 'yolox-coco') {
+                customModelSection.style.display = 'none';
+                yoloxCocoSection.style.display = 'block';
+                // Load COCO classes
+                await loadYOLOxCocoClasses(dialog);
+            } else {
+                customModelSection.style.display = 'none';
+                yoloxCocoSection.style.display = 'none';
+            }
+        });
+
+        // Model project change handler
+        dialog.querySelector('#uploadModelProject').addEventListener('change', async (e) => {
+            const projectId = e.target.value;
+            const experimentSelect = dialog.querySelector('#uploadModelExperiment');
+            if (projectId) {
+                experimentSelect.disabled = true;
                 try {
-                    await loadProjectLabels(projectId);
+                    await loadModelExperiments(dialog, projectId);
                 } finally {
-                    projectSelect.disabled = false;
+                    experimentSelect.disabled = false;
                 }
+            } else {
+                experimentSelect.innerHTML = '<option value="">Select a project first</option>';
+            }
+        });
+
+        // Model experiment change handler
+        dialog.querySelector('#uploadModelExperiment').addEventListener('change', async (e) => {
+            const experimentId = e.target.value;
+            const trainingSessionSelect = dialog.querySelector('#uploadModelTrainingSession');
+            if (experimentId) {
+                trainingSessionSelect.disabled = true;
+                try {
+                    await loadModelTrainingSessions(dialog, experimentId);
+                } finally {
+                    trainingSessionSelect.disabled = false;
+                }
+            } else {
+                trainingSessionSelect.innerHTML = '<option value="">Select an experiment first</option>';
+            }
+        });
+
+        // Model training session change handler
+        dialog.querySelector('#uploadModelTrainingSession').addEventListener('change', async (e) => {
+            const sessionId = e.target.value;
+            const artifactSelect = dialog.querySelector('#uploadModelArtifact');
+            if (sessionId) {
+                artifactSelect.disabled = true;
+                try {
+                    await loadModelArtifacts(dialog, sessionId);
+                } finally {
+                    artifactSelect.disabled = false;
+                }
+            } else {
+                artifactSelect.innerHTML = '<option value="">Select a training session first</option>';
             }
         });
     }
@@ -2198,6 +2539,18 @@ window.showUploadOptionsDialog = async function(fileName, dirName) {
     // Reset form
     dialog.querySelector('input[name="uploadMode"][value="basic"]').checked = true;
     dialog.querySelector('#extendedOptions').style.display = 'none';
+    dialog.querySelector('#newDatasetCheckbox').checked = true;
+    dialog.querySelector('#newDatasetSection').style.display = 'block';
+    dialog.querySelector('#existingDatasetSection').style.display = 'none';
+    dialog.querySelector('#uploadAnnotationSource').value = 'mcap-reserved';
+    dialog.querySelector('#customModelSection').style.display = 'none';
+    dialog.querySelector('#yoloxCocoSection').style.display = 'none';
+    dialog.querySelector('#uploadDepthGeneration').checked = false;
+    dialog.querySelector('#uploadUseTopics').checked = false;
+    dialog.querySelector('#uploadTopicList').style.display = 'none';
+    dialog.querySelectorAll('.upload-topic-checkbox').forEach(box => { box.checked = true; });
+    dialog.querySelector('#uploadFps').value = '';
+    dialog.querySelector('#uploadPreferredTopic').value = '';
     dialog.querySelector('#uploadError').style.display = 'none';
 
     // Set up upload button handler
@@ -2212,6 +2565,320 @@ window.showUploadOptionsDialog = async function(fileName, dirName) {
 /**
  * Load projects from Studio
  */
+async function loadProjectsForExtended(dialog) {
+    const selectNew = dialog.querySelector('#uploadProjectNew');
+    const selectExisting = dialog.querySelector('#uploadProjectExisting');
+    
+    selectNew.innerHTML = '<option value="">Loading...</option>';
+    selectExisting.innerHTML = '<option value="">Loading...</option>';
+
+    try {
+        const response = await fetch('/api/studio/projects');
+        if (response.ok) {
+            const projects = await response.json();
+            const optionsHtml = '<option value="">Select a project</option>' + 
+                projects.map(p => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join('');
+            selectNew.innerHTML = optionsHtml;
+            selectExisting.innerHTML = optionsHtml;
+        } else {
+            const errorHtml = '<option value="">Error loading projects</option>';
+            selectNew.innerHTML = errorHtml;
+            selectExisting.innerHTML = errorHtml;
+        }
+    } catch (error) {
+        console.error('Error loading projects:', error);
+        const errorHtml = '<option value="">Error loading projects</option>';
+        selectNew.innerHTML = errorHtml;
+        selectExisting.innerHTML = errorHtml;
+    }
+}
+
+// Latest request token per dependent dropdown; responses to older tokens are dropped.
+const dependentRequestTokens = new WeakMap();
+
+/**
+ * Clear a dependent dropdown and invalidate any request still pending for it.
+ */
+function resetDependentSelect(select, placeholder) {
+    dependentRequestTokens.set(select, (dependentRequestTokens.get(select) ?? 0) + 1);
+    delete select.dataset.parentValue;
+    select.disabled = false;
+    select.innerHTML = `<option value="">${placeholder}</option>`;
+}
+
+/**
+ * Fill a dependent dropdown from `url`. The response is applied only if no newer
+ * request or reset started for this dropdown and the parent selection is unchanged.
+ * `select.dataset.parentValue` records which parent value the options belong to.
+ */
+async function loadDependentOptions(select, parentSelect, parentValue, url, labels) {
+    const token = (dependentRequestTokens.get(select) ?? 0) + 1;
+    dependentRequestTokens.set(select, token);
+    delete select.dataset.parentValue;
+    select.disabled = true;
+    select.innerHTML = `<option value="">${labels.loading}</option>`;
+
+    let items = null;
+    try {
+        const response = await fetch(url);
+        if (response.ok) {
+            items = await response.json();
+        } else {
+            console.error(labels.errorLog, response.status);
+        }
+    } catch (error) {
+        console.error(labels.errorLog, error);
+    }
+
+    const isCurrent = dependentRequestTokens.get(select) === token && parentSelect.value === parentValue;
+    if (!isCurrent) {
+        return;
+    }
+
+    select.disabled = false;
+    if (items === null) {
+        select.innerHTML = `<option value="">${labels.error}</option>`;
+    } else if (items.length === 0) {
+        select.innerHTML = `<option value="">${labels.empty}</option>`;
+    } else {
+        select.innerHTML = `<option value="">${labels.placeholder}</option>`;
+        items.forEach(item => {
+            const option = document.createElement('option');
+            option.value = item.id;
+            option.textContent = escapeHtml(item.name);
+            select.appendChild(option);
+        });
+    }
+    select.dataset.parentValue = parentValue;
+}
+
+/**
+ * Load existing datasets for a project
+ */
+async function loadExistingDatasetsList(dialog, projectId) {
+    await loadDependentOptions(
+        dialog.querySelector('#uploadDatasetExisting'),
+        dialog.querySelector('#uploadProjectExisting'),
+        projectId,
+        `/api/studio/projects/${projectId}/datasets`,
+        {
+            loading: 'Loading datasets...',
+            empty: 'No datasets available',
+            placeholder: 'Select a dataset',
+            error: 'Error loading datasets',
+            errorLog: 'Error loading datasets:',
+        }
+    );
+}
+
+/**
+ * Load existing annotation sets for a dataset
+ */
+async function loadExistingAnnotationSets(dialog, datasetId) {
+    await loadDependentOptions(
+        dialog.querySelector('#uploadAnnotationSetExisting'),
+        dialog.querySelector('#uploadDatasetExisting'),
+        datasetId,
+        `/api/studio/datasets/${datasetId}/annotation-sets`,
+        {
+            loading: 'Loading annotation sets...',
+            empty: 'No annotation sets available',
+            placeholder: 'Select an annotation set',
+            error: 'Error loading annotation sets',
+            errorLog: 'Error loading annotation sets:',
+        }
+    );
+}
+
+/**
+ * Load existing datasets (top-level call)
+ */
+async function loadExistingDatasets(dialog) {
+    const projectSelect = dialog.querySelector('#uploadProjectExisting');
+    if (projectSelect.value) {
+        await loadExistingDatasetsList(dialog, projectSelect.value);
+    }
+}
+
+/**
+ * Load model projects for custom model selection
+ */
+async function loadModelProjects(dialog) {
+    const select = dialog.querySelector('#uploadModelProject');
+    select.innerHTML = '<option value="">Loading projects...</option>';
+
+    try {
+        const response = await fetch('/api/studio/projects');
+        if (response.ok) {
+            const projects = await response.json();
+            if (projects.length === 0) {
+                select.innerHTML = '<option value="">No projects available</option>';
+            } else {
+                select.innerHTML = '<option value="">Select a project</option>';
+                projects.forEach(p => {
+                    const option = document.createElement('option');
+                    option.value = p.id;
+                    option.textContent = escapeHtml(p.name);
+                    select.appendChild(option);
+                });
+            }
+        } else {
+            select.innerHTML = '<option value="">Error loading projects</option>';
+        }
+    } catch (error) {
+        console.error('Error loading model projects:', error);
+        select.innerHTML = '<option value="">Error loading projects</option>';
+    }
+}
+
+/**
+ * Load experiments for a project
+ */
+async function loadModelExperiments(dialog, projectId) {
+    const select = dialog.querySelector('#uploadModelExperiment');
+    select.innerHTML = '<option value="">Loading experiments...</option>';
+
+    try {
+        console.log('Loading experiments for project:', projectId);
+        const response = await fetch(`/api/studio/projects/${projectId}/experiments`);
+        const data = await response.json();
+        
+        if (response.ok) {
+            const experiments = data;
+            if (experiments.length === 0) {
+                select.innerHTML = '<option value="">No experiments available</option>';
+            } else {
+                select.innerHTML = '<option value="">Select an experiment</option>';
+                experiments.forEach(exp => {
+                    const option = document.createElement('option');
+                    option.value = exp.id;
+                    option.textContent = escapeHtml(exp.name);
+                    select.appendChild(option);
+                });
+            }
+        } else {
+            const errorMsg = data?.error || `HTTP ${response.status}: ${response.statusText}`;
+            console.error('Failed to load experiments:', response.status, data);
+            select.innerHTML = `<option value="">Error: ${escapeHtml(errorMsg.substring(0, 50))}</option>`;
+        }
+    } catch (error) {
+        console.error('Error loading model experiments:', error);
+        select.innerHTML = '<option value="">Error loading experiments</option>';
+    }
+}
+
+/**
+ * Load training sessions for an experiment
+ */
+async function loadModelTrainingSessions(dialog, experimentId) {
+    const select = dialog.querySelector('#uploadModelTrainingSession');
+    select.innerHTML = '<option value="">Loading training sessions...</option>';
+
+    try {
+        const response = await fetch(`/api/studio/experiments/${experimentId}/training-sessions`);
+        if (response.ok) {
+            const sessions = await response.json();
+            if (sessions.length === 0) {
+                select.innerHTML = '<option value="">No training sessions available</option>';
+            } else {
+                select.innerHTML = '<option value="">Select a training session</option>';
+                sessions.forEach(session => {
+                    const option = document.createElement('option');
+                    option.value = session.id;
+                    option.textContent = escapeHtml(session.name);
+                    select.appendChild(option);
+                });
+            }
+        } else {
+            select.innerHTML = '<option value="">Error loading training sessions</option>';
+        }
+    } catch (error) {
+        console.error('Error loading model training sessions:', error);
+        select.innerHTML = '<option value="">Error loading training sessions</option>';
+    }
+}
+
+/**
+ * Load artifacts (models) for a training session
+ */
+async function loadModelArtifacts(dialog, sessionId) {
+    const select = dialog.querySelector('#uploadModelArtifact');
+    select.innerHTML = '<option value="">Loading artifacts...</option>';
+
+    try {
+        const response = await fetch(`/api/studio/training-sessions/${sessionId}/artifacts`);
+        if (response.ok) {
+            const artifacts = (await response.json())
+                .filter(artifact => artifact.name.toLowerCase().endsWith('.onnx'));
+            if (artifacts.length === 0) {
+                select.innerHTML = '<option value="">No .onnx artifacts available</option>';
+            } else {
+                select.innerHTML = '<option value="">Select an artifact</option>';
+                artifacts.forEach(artifact => {
+                    const option = document.createElement('option');
+                    option.value = artifact.id;
+                    option.textContent = escapeHtml(artifact.name);
+                    select.appendChild(option);
+                });
+            }
+        } else {
+            select.innerHTML = '<option value="">Error loading artifacts</option>';
+        }
+    } catch (error) {
+        console.error('Error loading model artifacts:', error);
+        select.innerHTML = '<option value="">Error loading artifacts</option>';
+    }
+}
+
+/**
+ * Load COCO classes for YOLOx model
+ */
+async function loadYOLOxCocoClasses(dialog) {
+    const classesList = dialog.querySelector('#yoloxClassesList');
+    classesList.innerHTML = '<div style="text-align: center; color: #6b7280; padding: 1rem;">Loading COCO classes...</div>';
+
+    try {
+        const response = await fetch('/api/studio/coco-classes');
+        if (response.ok) {
+            const classes = await response.json();
+            if (classes.length === 0) {
+                classesList.innerHTML = '<div style="text-align: center; color: #6b7280; padding: 1rem;">No classes available</div>';
+            } else {
+                let html = '';
+                classes.forEach(cls => {
+                    const checkboxId = `coco-class-${cls.id}`;
+                    html += `
+                        <div style="display: flex; align-items: center; padding: 0.5rem 0; border-bottom: 1px solid #f0f0f0;">
+                            <input type="checkbox" id="${checkboxId}" value="${cls.id}" style="width: 1rem; height: 1rem; margin-right: 0.5rem;">
+                            <label for="${checkboxId}" style="cursor: pointer; flex: 1; margin: 0;">${escapeHtml(cls.name)}</label>
+                        </div>
+                    `;
+                });
+                classesList.innerHTML = html;
+            }
+        } else {
+            classesList.innerHTML = '<div style="text-align: center; color: #dc3545; padding: 1rem;">Error loading COCO classes</div>';
+        }
+    } catch (error) {
+        console.error('Error loading COCO classes:', error);
+        classesList.innerHTML = '<div style="text-align: center; color: #dc3545; padding: 1rem;">Error loading COCO classes</div>';
+    }
+}
+
+/**
+ * HTML escape helper for XSS protection
+ */
+function escapeHtml(text) {
+    const map = {
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#039;'
+    };
+    return text.replace(/[&<>"']/g, m => map[m]);
+}
+
 async function loadProjects() {
     const select = document.getElementById('uploadProject');
     select.innerHTML = '<option value="">Loading...</option>';
@@ -2285,6 +2952,33 @@ async function loadProjectLabels(projectId) {
 /**
  * Start the upload
  */
+/**
+ * Reads the topic, FPS and preferred-topic options from the upload dialog.
+ * Returns `{ error }` when a value is invalid. Empty values are sent as null
+ * (or all topics, for `topics`) so the client keeps its default.
+ */
+function readRestoreOptions(dialog) {
+    let topics = [];
+    if (dialog.querySelector('#uploadUseTopics').checked) {
+        topics = Array.from(dialog.querySelectorAll('.upload-topic-checkbox:checked')).map(box => box.value);
+        if (topics.length === 0) {
+            return { error: 'Select at least one topic, or untick "Use MCAP Selected Topics" to import all topics' };
+        }
+    }
+
+    const fpsStr = dialog.querySelector('#uploadFps').value.trim();
+    let fps = null;
+    if (fpsStr) {
+        fps = Number(fpsStr);
+        if (!Number.isInteger(fps) || fps < 1) {
+            return { error: 'MCAP Frame Rate must be a whole number greater than 0' };
+        }
+    }
+
+    const preferredTopic = dialog.querySelector('#uploadPreferredTopic').value.trim();
+    return { topics, fps, preferred_topic: preferredTopic || null };
+}
+
 async function startUpload(dialog) {
     const fileName = dialog._fileName;
     const dirName = dialog._dirName;
@@ -2299,31 +2993,123 @@ async function startUpload(dialog) {
     };
 
     if (mode === 'extended') {
-        const projectIdStr = dialog.querySelector('#uploadProject').value;
-        if (!projectIdStr) {
-            errorDiv.textContent = 'Please select a project for extended mode';
+        const isNewDataset = dialog.querySelector('#newDatasetCheckbox').checked;
+        const annotationSource = dialog.querySelector('#uploadAnnotationSource').value;
+        const depthGeneration = dialog.querySelector('#uploadDepthGeneration').checked;
+        const restoreOptions = readRestoreOptions(dialog);
+        if (restoreOptions.error) {
+            errorDiv.textContent = restoreOptions.error;
             errorDiv.style.display = 'block';
             return;
         }
-
-        // Convert project_id to number (backend expects u64)
-        const projectId = parseInt(projectIdStr, 10);
-        if (isNaN(projectId)) {
-            errorDiv.textContent = 'Invalid project ID';
+        if (annotationSource === 'yolox-coco'
+            && dialog.querySelectorAll('#yoloxClassesList input[type="checkbox"]:checked').length === 0) {
+            errorDiv.textContent = 'Please select at least one class for YOLOx auto-labelling';
             errorDiv.style.display = 'block';
             return;
         }
+        
+        if (isNewDataset) {
+            // New Dataset Mode
+            const projectIdStr = dialog.querySelector('#uploadProjectNew').value;
+            if (!projectIdStr) {
+                errorDiv.textContent = 'Please select a project for new dataset';
+                errorDiv.style.display = 'block';
+                return;
+            }
 
-        const selectedLabels = Array.from(dialog.querySelectorAll('input[name="uploadLabel"]:checked'))
-            .map(cb => cb.value);
+            const projectId = parseInt(projectIdStr, 10);
+            if (isNaN(projectId)) {
+                errorDiv.textContent = 'Invalid project ID';
+                errorDiv.style.display = 'block';
+                return;
+            }
 
-        requestBody.mode = {
-            type: 'Extended',
-            project_id: projectId,
-            labels: selectedLabels,
-            dataset_name: dialog.querySelector('#uploadDatasetName').value || null,
-            dataset_description: null
-        };
+            // Build labels array for COCO model
+            let labels = [];
+            if (annotationSource === 'yolox-coco') {
+                const checkedBoxes = dialog.querySelectorAll('#yoloxClassesList input[type="checkbox"]:checked');
+                labels = Array.from(checkedBoxes).map(box => box.value);
+            }
+
+            requestBody.mode = {
+                type: 'Extended',
+                project_id: projectId,
+                dataset_name: dialog.querySelector('#uploadDatasetNameNew').value || null,
+                dataset_description: dialog.querySelector('#uploadDatasetDescriptionNew').value || null,
+                annotation_set_name: dialog.querySelector('#uploadAnnotationSetNameNew').value || null,
+                annotation_source: annotationSource,
+                custom_model_artifact_id: annotationSource === 'custom-model' ? (dialog.querySelector('#uploadModelArtifact').value || null) : null,
+                labels: labels,
+                depth_generation: depthGeneration,
+                topics: restoreOptions.topics,
+                fps: restoreOptions.fps,
+                preferred_topic: restoreOptions.preferred_topic
+            };
+        } else {
+            // Existing Dataset Mode
+            const projectIdStr = dialog.querySelector('#uploadProjectExisting').value;
+            const datasetIdStr = dialog.querySelector('#uploadDatasetExisting').value;
+            const annotationSetIdStr = dialog.querySelector('#uploadAnnotationSetExisting').value;
+
+            if (!projectIdStr) {
+                errorDiv.textContent = 'Please select a project for existing dataset';
+                errorDiv.style.display = 'block';
+                return;
+            }
+
+            if (!datasetIdStr) {
+                errorDiv.textContent = 'Please select a dataset';
+                errorDiv.style.display = 'block';
+                return;
+            }
+
+            const datasetSelect = dialog.querySelector('#uploadDatasetExisting');
+            const annotationSetSelect = dialog.querySelector('#uploadAnnotationSetExisting');
+            if (datasetSelect.dataset.parentValue !== projectIdStr
+                || annotationSetSelect.dataset.parentValue !== datasetIdStr) {
+                errorDiv.textContent = 'The dataset or annotation set list is out of date. Reselect the project, dataset and annotation set.';
+                errorDiv.style.display = 'block';
+                return;
+            }
+
+            if (!annotationSetIdStr) {
+                errorDiv.textContent = 'Please select an annotation set';
+                errorDiv.style.display = 'block';
+                return;
+            }
+
+            const projectId = parseInt(projectIdStr, 10);
+            const datasetId = parseInt(datasetIdStr, 10);
+            const annotationSetId = parseInt(annotationSetIdStr, 10);
+
+            if (isNaN(projectId) || isNaN(datasetId) || isNaN(annotationSetId)) {
+                errorDiv.textContent = 'Invalid project, dataset, or annotation set ID';
+                errorDiv.style.display = 'block';
+                return;
+            }
+
+            // Build labels array for COCO model
+            let labels = [];
+            if (annotationSource === 'yolox-coco') {
+                const checkedBoxes = dialog.querySelectorAll('#yoloxClassesList input[type="checkbox"]:checked');
+                labels = Array.from(checkedBoxes).map(box => box.value);
+            }
+
+            requestBody.mode = {
+                type: 'ExtendingExisting',
+                project_id: projectId,
+                dataset_id: datasetId,
+                annotation_set_id: annotationSetId,
+                annotation_source: annotationSource,
+                custom_model_artifact_id: annotationSource === 'custom-model' ? (dialog.querySelector('#uploadModelArtifact').value || null) : null,
+                labels: labels,
+                depth_generation: depthGeneration,
+                topics: restoreOptions.topics,
+                fps: restoreOptions.fps,
+                preferred_topic: restoreOptions.preferred_topic
+            };
+        }
     }
 
     uploadBtn.disabled = true;
