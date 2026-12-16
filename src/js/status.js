@@ -7,16 +7,47 @@ function escapeHtml(str) {
     return div.innerHTML;
 }
 
-// Shows .tooltip-icon[data-tooltip] text in a body-level popover, so it is not clipped by modal scroll containers.
+// Help icons (.tooltip-icon[data-tooltip]) are focusable buttons. Their text is shown in a body-level
+// popover on hover or keyboard focus (Escape dismisses it), and linked to the icon with aria-describedby.
 (function installTooltipPopover() {
     if (window.__tooltipPopoverInstalled) return;
     window.__tooltipPopoverInstalled = true;
+    const ICON = '.tooltip-icon[data-tooltip]';
     let popover = null;
-    const hide = () => { if (popover) { popover.remove(); popover = null; } };
-    document.addEventListener('mouseover', (e) => {
-        const icon = e.target.closest && e.target.closest('.tooltip-icon[data-tooltip]');
-        if (!icon) return;
+    let popoverIcon = null;
+    let descriptions = null;
+    let nextDescriptionId = 0;
+
+    const hide = () => {
+        if (popover) popover.remove();
+        popover = null;
+        popoverIcon = null;
+    };
+
+    // Hidden text that aria-describedby points at. It sits in its own container so it does not
+    // change the accessible name of the surrounding <label>.
+    const describe = (icon) => {
+        if (!descriptions) {
+            descriptions = document.createElement('div');
+            descriptions.hidden = true;
+            document.body.appendChild(descriptions);
+        }
+        let text = icon.dataset.tipId ? document.getElementById(icon.dataset.tipId) : null;
+        if (!text) {
+            text = document.createElement('span');
+            text.id = `tooltip-desc-${++nextDescriptionId}`;
+            icon.dataset.tipId = text.id;
+            descriptions.appendChild(text);
+        }
+        text.textContent = icon.getAttribute('data-tooltip');
+        icon.setAttribute('aria-describedby', text.id);
+    };
+
+    const show = (icon) => {
+        if (popoverIcon === icon) return;
         hide();
+        describe(icon);
+        popoverIcon = icon;
         popover = document.createElement('div');
         popover.className = 'tooltip-popover';
         popover.textContent = icon.getAttribute('data-tooltip');
@@ -32,10 +63,29 @@ function escapeHtml(str) {
         if (top < margin) top = r.bottom + margin;
         popover.style.left = `${left}px`;
         popover.style.top = `${top}px`;
+    };
+
+    const iconOf = (e) => (e.target.closest && e.target.closest(ICON)) || null;
+
+    document.addEventListener('mouseover', (e) => {
+        const icon = iconOf(e);
+        if (icon) show(icon);
     });
     document.addEventListener('mouseout', (e) => {
-        const icon = e.target.closest && e.target.closest('.tooltip-icon[data-tooltip]');
-        if (icon && !icon.contains(e.relatedTarget)) hide();
+        const icon = iconOf(e);
+        // Keep the popover while the icon still has keyboard focus.
+        if (icon && !icon.contains(e.relatedTarget) && icon !== document.activeElement) hide();
+    });
+    document.addEventListener('focusin', (e) => {
+        const icon = iconOf(e);
+        if (icon) show(icon);
+    });
+    document.addEventListener('focusout', (e) => {
+        const icon = iconOf(e);
+        if (icon && !icon.matches(':hover')) hide();
+    });
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') hide();
     });
     window.addEventListener('scroll', hide, true);
 })();
@@ -2186,18 +2236,18 @@ window.showUploadOptionsDialog = async function(fileName, dirName) {
                             <label style="display: flex; align-items: center; gap: 0.375rem; cursor: pointer;">
                                 <input type="checkbox" class="upload-topic-checkbox" value="${topic.value}" checked data-testid="upload-topic-${topic.value}" style="width: 1rem; height: 1rem;">
                                 <span>${topic.label}</span>
-                                <span class="tooltip-icon" data-tooltip="${topic.tip}">ℹ️</span>
+                                <button type="button" class="tooltip-icon" aria-label="Help" data-tooltip="${topic.tip}">ℹ️</button>
                             </label>`).join('')}
                         </div>
 
                         <div style="margin-top: 1rem;">
-                            <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">MCAP Frame Rate (FPS)<span class="tooltip-icon" data-tooltip="Frames per second to import. Leave empty to use the rate recorded in the MCAP." style="margin-left: 0.25rem;">ℹ️</span></label>
+                            <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">MCAP Frame Rate (FPS)<button type="button" class="tooltip-icon" aria-label="Help" data-tooltip="Frames per second to import. Leave empty to use the rate recorded in the MCAP." style="margin-left: 0.25rem;">ℹ️</button></label>
                             <input type="number" id="uploadFps" data-testid="upload-fps" min="1" step="1" placeholder="Recorded rate"
                                 style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem;">
                         </div>
 
                         <div style="margin-top: 1rem;">
-                            <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Preferred Topic<span class="tooltip-icon" data-tooltip="MCAP topic that drives the output, for example /camera/h264. Leave empty to let the client choose." style="margin-left: 0.25rem;">ℹ️</span></label>
+                            <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Preferred Topic<button type="button" class="tooltip-icon" aria-label="Help" data-tooltip="MCAP topic that drives the output, for example /camera/h264. Leave empty to let the client choose." style="margin-left: 0.25rem;">ℹ️</button></label>
                             <input type="text" id="uploadPreferredTopic" data-testid="upload-preferred-topic" placeholder="Client default"
                                 style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem;">
                         </div>
@@ -2209,34 +2259,34 @@ window.showUploadOptionsDialog = async function(fileName, dirName) {
                         <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer; margin-bottom: 1rem;">
                             <input type="checkbox" id="newDatasetCheckbox" checked style="width: 1rem; height: 1rem;">
                             <span style="font-weight: 500;">New Dataset</span>
-                            <span class="tooltip-icon" data-tooltip="Create a new dataset from this MCAP">ℹ️</span>
+                            <button type="button" class="tooltip-icon" aria-label="Help" data-tooltip="Create a new dataset from this MCAP">ℹ️</button>
                         </label>
 
                         <!-- New Dataset Section -->
                         <div id="newDatasetSection" style="border: 1px solid #d1d5db; border-radius: 0.5rem; padding: 1rem; background: #fff;">
                             <div style="margin-bottom: 1rem;">
-                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Select Project<span class="tooltip-icon" data-tooltip="Studio project that will contain the new dataset." style="margin-left: 0.25rem;">ℹ️</span></label>
+                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Select Project<button type="button" class="tooltip-icon" aria-label="Help" data-tooltip="Studio project that will contain the new dataset." style="margin-left: 0.25rem;">ℹ️</button></label>
                                 <select id="uploadProjectNew" style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; font-size: 1rem;">
                                     <option value="">Loading projects...</option>
                                 </select>
                             </div>
 
                             <div style="margin-bottom: 1rem;">
-                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Dataset Name (Optional)<span class="tooltip-icon" data-tooltip="Name for the new dataset. Leave empty to auto-generate one." style="margin-left: 0.25rem;">ℹ️</span></label>
+                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Dataset Name (Optional)<button type="button" class="tooltip-icon" aria-label="Help" data-tooltip="Name for the new dataset. Leave empty to auto-generate one." style="margin-left: 0.25rem;">ℹ️</button></label>
                                 <input type="text" id="uploadDatasetNameNew"
                                     style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem;"
                                     placeholder="Auto-generated if empty">
                             </div>
 
                             <div style="margin-bottom: 1rem;">
-                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Dataset Description (Optional)<span class="tooltip-icon" data-tooltip="Optional description saved with the new dataset." style="margin-left: 0.25rem;">ℹ️</span></label>
+                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Dataset Description (Optional)<button type="button" class="tooltip-icon" aria-label="Help" data-tooltip="Optional description saved with the new dataset." style="margin-left: 0.25rem;">ℹ️</button></label>
                                 <textarea id="uploadDatasetDescriptionNew"
                                     style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; min-height: 80px; resize: vertical;"
                                     placeholder=""></textarea>
                             </div>
 
                             <div>
-                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Annotation Set Name (Optional)<span class="tooltip-icon" data-tooltip="Optional name for the annotation set that receives the imported annotations." style="margin-left: 0.25rem;">ℹ️</span></label>
+                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Annotation Set Name (Optional)<button type="button" class="tooltip-icon" aria-label="Help" data-tooltip="Optional name for the annotation set that receives the imported annotations." style="margin-left: 0.25rem;">ℹ️</button></label>
                                 <input type="text" id="uploadAnnotationSetNameNew"
                                     style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem;"
                                     placeholder="">
@@ -2246,21 +2296,21 @@ window.showUploadOptionsDialog = async function(fileName, dirName) {
                         <!-- Existing Dataset Section -->
                         <div id="existingDatasetSection" style="display: none; border: 1px solid #d1d5db; border-radius: 0.5rem; padding: 1rem; background: #fff;">
                             <div style="margin-bottom: 1rem;">
-                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Project<span class="tooltip-icon" data-tooltip="Studio project that contains the existing dataset." style="margin-left: 0.25rem;">ℹ️</span></label>
+                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Project<button type="button" class="tooltip-icon" aria-label="Help" data-tooltip="Studio project that contains the existing dataset." style="margin-left: 0.25rem;">ℹ️</button></label>
                                 <select id="uploadProjectExisting" style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; font-size: 1rem;">
                                     <option value="">Loading projects...</option>
                                 </select>
                             </div>
 
                             <div style="margin-bottom: 1rem;">
-                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Dataset<span class="tooltip-icon" data-tooltip="Existing dataset that receives the imported snapshot." style="margin-left: 0.25rem;">ℹ️</span></label>
+                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Dataset<button type="button" class="tooltip-icon" aria-label="Help" data-tooltip="Existing dataset that receives the imported snapshot." style="margin-left: 0.25rem;">ℹ️</button></label>
                                 <select id="uploadDatasetExisting" style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; font-size: 1rem;">
                                     <option value="">Select a project first</option>
                                 </select>
                             </div>
 
                             <div>
-                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Annotation Set<span class="tooltip-icon" data-tooltip="Existing annotation set that receives the imported annotations." style="margin-left: 0.25rem;">ℹ️</span></label>
+                                <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Annotation Set<button type="button" class="tooltip-icon" aria-label="Help" data-tooltip="Existing annotation set that receives the imported annotations." style="margin-left: 0.25rem;">ℹ️</button></label>
                                 <select id="uploadAnnotationSetExisting" style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; font-size: 1rem;">
                                     <option value="">Select a dataset first</option>
                                 </select>
@@ -2273,15 +2323,13 @@ window.showUploadOptionsDialog = async function(fileName, dirName) {
                         <h3 style="font-weight: 600; margin-bottom: 0.75rem; color: #1e40af;">Dataset Annotations</h3>
                         
                         <div style="margin-bottom: 1rem;">
-                            <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Annotation Source<span class="tooltip-icon" data-tooltip="• MCAP Reserved Detections: import the raw detections recorded in the MCAP.
+                            <label style="display: block; font-weight: 500; margin-bottom: 0.5rem;">Annotation Source<button type="button" class="tooltip-icon" aria-label="Help" data-tooltip="• MCAP Reserved Detections: import the raw detections recorded in the MCAP.
 • YOLOx COCO Model: run the built-in YOLOx model trained on COCO to annotate on the frames.
-• Custom Model: run the Studio trained *.onnx model you select to annotate the frames.
-• No Annotations: import the frames and sensor topics only." style="margin-left: 0.25rem;">ℹ️</span></label>
+• Custom Model: run the Studio trained *.onnx model you select to annotate the frames." style="margin-left: 0.25rem;">ℹ️</button></label>
                             <select id="uploadAnnotationSource" style="width: 100%; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; font-size: 1rem;">
                                 <option value="mcap-reserved">MCAP Reserved Detections (device model)</option>
                                 <option value="yolox-coco">YOLOx COCO Model</option>
                                 <option value="custom-model">Custom Model (Studio *.onnx model)</option>
-                                <option value="no-annotations">No Annotations</option>
                             </select>
                         </div>
 
@@ -2328,7 +2376,7 @@ window.showUploadOptionsDialog = async function(fileName, dirName) {
                         <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer;">
                             <input type="checkbox" id="uploadDepthGeneration" style="width: 1rem; height: 1rem;">
                             <span style="font-weight: 500;">Depth Generation</span>
-                            <span class="tooltip-icon" data-tooltip="Generate depth maps during import">ℹ️</span>
+                            <button type="button" class="tooltip-icon" aria-label="Help" data-tooltip="Generate depth maps during import">ℹ️</button>
                         </label>
                     </div>
                 </div>
@@ -2950,6 +2998,12 @@ async function startUpload(dialog) {
         const restoreOptions = readRestoreOptions(dialog);
         if (restoreOptions.error) {
             errorDiv.textContent = restoreOptions.error;
+            errorDiv.style.display = 'block';
+            return;
+        }
+        if (annotationSource === 'yolox-coco'
+            && dialog.querySelectorAll('#yoloxClassesList input[type="checkbox"]:checked').length === 0) {
+            errorDiv.textContent = 'Please select at least one class for YOLOx auto-labelling';
             errorDiv.style.display = 'block';
             return;
         }

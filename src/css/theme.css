@@ -946,15 +946,26 @@
   }
 }
 
-/* Hover tooltip for the ℹ️ help icons (text comes from data-tooltip) */
+/* Hover and keyboard-focus tooltip for the ℹ️ help buttons (text comes from data-tooltip) */
 .tooltip-icon {
   display: inline-block;
   cursor: help;
   position: relative;
   margin-left: 0.25rem;
+  padding: 0;
+  border: 0;
+  background: none;
   vertical-align: middle;
+  font-family: inherit;
   font-size: 0.9rem;
+  line-height: inherit;
   color: #6b7280;
+}
+
+.tooltip-icon:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 2px;
+  border-radius: 0.125rem;
 }
 
 /* Popover appended to <body> by status.js so modal overflow cannot clip it */

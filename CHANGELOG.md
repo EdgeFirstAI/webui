@@ -14,11 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Existing Dataset:** Restore snapshot into existing dataset via cascading dropdown selection
 - Dynamic project/dataset/annotation-set dropdown population driven by new backend API endpoints
 - "Dataset Destination" section with "New Dataset" checkbox (default checked) to switch modes
-- **Dataset Annotations** section with four annotation modes:
+- **Dataset Annotations** section with three annotation modes:
   - **MCAP Reserved Detections (device model)** [default] - Upload detections from MCAP without auto-labeling
   - **YOLOx COCO Model** - Auto-label with 80 COCO classes; user selects which classes to annotate
   - **Custom Model (Studio *.onnx model)** - Use a custom trained model from EdgeFirst Studio via cascading Project → Experiment → Training Session → Artifact selection
-  - **No Annotations** - Import MCAP without any annotations
 - **Depth Generation** checkbox to enable/disable depth map generation during import
 - New API endpoint `/api/studio/coco-classes` to fetch the 80 COCO classes for YOLOx auto-labeling
 - New API endpoints for cascading model selection:
@@ -40,7 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Help (ℹ️) tooltips in the upload modal now show on hover for every option, including the Dataset Destination fields and the New Dataset checkbox, with the same dark style, and are no longer cut off by the modal
+- Help (ℹ️) icons in the upload modal are keyboard-focusable buttons that show their text on focus as well as hover (Escape dismisses it), and the text is linked to each icon with `aria-describedby` for screen readers
 - Changing the project or dataset in the upload modal while a previous list was loading no longer lets the older response replace the options, and submission rejects a dataset or annotation set that does not belong to the selected parent
+- YOLOx COCO annotation now requires at least one selected class before upload, for both new and existing datasets, so an empty class list no longer imports snapshot detections instead
 
 ## [4.8.1] - 2026-10-21
 
