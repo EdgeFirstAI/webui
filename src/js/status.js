@@ -2392,15 +2392,12 @@ window.showUploadOptionsDialog = async function(fileName, dirName) {
         dialog.querySelector('#uploadProjectExisting').addEventListener('change', async (e) => {
             const projectId = e.target.value;
             const datasetSelect = dialog.querySelector('#uploadDatasetExisting');
+            const annotationSetSelect = dialog.querySelector('#uploadAnnotationSetExisting');
+            resetDependentSelect(annotationSetSelect, 'Select a dataset first');
             if (projectId) {
-                datasetSelect.disabled = true;
-                try {
-                    await loadExistingDatasetsList(dialog, projectId);
-                } finally {
-                    datasetSelect.disabled = false;
-                }
+                await loadExistingDatasetsList(dialog, projectId);
             } else {
-                datasetSelect.innerHTML = '<option value="">Select a project first</option>';
+                resetDependentSelect(datasetSelect, 'Select a project first');
             }
         });
 
@@ -2409,14 +2406,9 @@ window.showUploadOptionsDialog = async function(fileName, dirName) {
             const datasetId = e.target.value;
             const annotationSetSelect = dialog.querySelector('#uploadAnnotationSetExisting');
             if (datasetId) {
-                annotationSetSelect.disabled = true;
-                try {
-                    await loadExistingAnnotationSets(dialog, datasetId);
-                } finally {
-                    annotationSetSelect.disabled = false;
-                }
+                await loadExistingAnnotationSets(dialog, datasetId);
             } else {
-                annotationSetSelect.innerHTML = '<option value="">Select a dataset first</option>';
+                resetDependentSelect(annotationSetSelect, 'Select a dataset first');
             }
         });
 
@@ -2553,66 +2545,101 @@ async function loadProjectsForExtended(dialog) {
     }
 }
 
+// Latest request token per dependent dropdown; responses to older tokens are dropped.
+const dependentRequestTokens = new WeakMap();
+
+/**
+ * Clear a dependent dropdown and invalidate any request still pending for it.
+ */
+function resetDependentSelect(select, placeholder) {
+    dependentRequestTokens.set(select, (dependentRequestTokens.get(select) ?? 0) + 1);
+    delete select.dataset.parentValue;
+    select.disabled = false;
+    select.innerHTML = `<option value="">${placeholder}</option>`;
+}
+
+/**
+ * Fill a dependent dropdown from `url`. The response is applied only if no newer
+ * request or reset started for this dropdown and the parent selection is unchanged.
+ * `select.dataset.parentValue` records which parent value the options belong to.
+ */
+async function loadDependentOptions(select, parentSelect, parentValue, url, labels) {
+    const token = (dependentRequestTokens.get(select) ?? 0) + 1;
+    dependentRequestTokens.set(select, token);
+    delete select.dataset.parentValue;
+    select.disabled = true;
+    select.innerHTML = `<option value="">${labels.loading}</option>`;
+
+    let items = null;
+    try {
+        const response = await fetch(url);
+        if (response.ok) {
+            items = await response.json();
+        } else {
+            console.error(labels.errorLog, response.status);
+        }
+    } catch (error) {
+        console.error(labels.errorLog, error);
+    }
+
+    const isCurrent = dependentRequestTokens.get(select) === token && parentSelect.value === parentValue;
+    if (!isCurrent) {
+        return;
+    }
+
+    select.disabled = false;
+    if (items === null) {
+        select.innerHTML = `<option value="">${labels.error}</option>`;
+    } else if (items.length === 0) {
+        select.innerHTML = `<option value="">${labels.empty}</option>`;
+    } else {
+        select.innerHTML = `<option value="">${labels.placeholder}</option>`;
+        items.forEach(item => {
+            const option = document.createElement('option');
+            option.value = item.id;
+            option.textContent = escapeHtml(item.name);
+            select.appendChild(option);
+        });
+    }
+    select.dataset.parentValue = parentValue;
+}
+
 /**
  * Load existing datasets for a project
  */
 async function loadExistingDatasetsList(dialog, projectId) {
-    const select = dialog.querySelector('#uploadDatasetExisting');
-    select.innerHTML = '<option value="">Loading datasets...</option>';
-
-    try {
-        const response = await fetch(`/api/studio/projects/${projectId}/datasets`);
-        if (response.ok) {
-            const datasets = await response.json();
-            if (datasets.length === 0) {
-                select.innerHTML = '<option value="">No datasets available</option>';
-            } else {
-                select.innerHTML = '<option value="">Select a dataset</option>';
-                datasets.forEach(ds => {
-                    const option = document.createElement('option');
-                    option.value = ds.id;
-                    option.textContent = escapeHtml(ds.name);
-                    select.appendChild(option);
-                });
-            }
-        } else {
-            select.innerHTML = '<option value="">Error loading datasets</option>';
+    await loadDependentOptions(
+        dialog.querySelector('#uploadDatasetExisting'),
+        dialog.querySelector('#uploadProjectExisting'),
+        projectId,
+        `/api/studio/projects/${projectId}/datasets`,
+        {
+            loading: 'Loading datasets...',
+            empty: 'No datasets available',
+            placeholder: 'Select a dataset',
+            error: 'Error loading datasets',
+            errorLog: 'Error loading datasets:',
         }
-    } catch (error) {
-        console.error('Error loading datasets:', error);
-        select.innerHTML = '<option value="">Error loading datasets</option>';
-    }
+    );
 }
 
 /**
  * Load existing annotation sets for a dataset
  */
 async function loadExistingAnnotationSets(dialog, datasetId) {
-    const select = dialog.querySelector('#uploadAnnotationSetExisting');
-    select.innerHTML = '<option value="">Loading annotation sets...</option>';
-
-    try {
-        const response = await fetch(`/api/studio/datasets/${datasetId}/annotation-sets`);
-        if (response.ok) {
-            const annotationSets = await response.json();
-            if (annotationSets.length === 0) {
-                select.innerHTML = '<option value="">No annotation sets available</option>';
-            } else {
-                select.innerHTML = '<option value="">Select an annotation set</option>';
-                annotationSets.forEach(as => {
-                    const option = document.createElement('option');
-                    option.value = as.id;
-                    option.textContent = escapeHtml(as.name);
-                    select.appendChild(option);
-                });
-            }
-        } else {
-            select.innerHTML = '<option value="">Error loading annotation sets</option>';
+    await loadDependentOptions(
+        dialog.querySelector('#uploadAnnotationSetExisting'),
+        dialog.querySelector('#uploadDatasetExisting'),
+        datasetId,
+        `/api/studio/datasets/${datasetId}/annotation-sets`,
+        {
+            loading: 'Loading annotation sets...',
+            empty: 'No annotation sets available',
+            placeholder: 'Select an annotation set',
+            error: 'Error loading annotation sets',
+            errorLog: 'Error loading annotation sets:',
         }
-    } catch (error) {
-        console.error('Error loading annotation sets:', error);
-        select.innerHTML = '<option value="">Error loading annotation sets</option>';
-    }
+    );
 }
 
 /**
@@ -2978,6 +3005,15 @@ async function startUpload(dialog) {
 
             if (!datasetIdStr) {
                 errorDiv.textContent = 'Please select a dataset';
+                errorDiv.style.display = 'block';
+                return;
+            }
+
+            const datasetSelect = dialog.querySelector('#uploadDatasetExisting');
+            const annotationSetSelect = dialog.querySelector('#uploadAnnotationSetExisting');
+            if (datasetSelect.dataset.parentValue !== projectIdStr
+                || annotationSetSelect.dataset.parentValue !== datasetIdStr) {
+                errorDiv.textContent = 'The dataset or annotation set list is out of date. Reselect the project, dataset and annotation set.';
                 errorDiv.style.display = 'block';
                 return;
             }

@@ -40,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Help (ℹ️) tooltips in the upload modal now show on hover for every option, including the Dataset Destination fields and the New Dataset checkbox, with the same dark style, and are no longer cut off by the modal
+- Changing the project or dataset in the upload modal while a previous list was loading no longer lets the older response replace the options, and submission rejects a dataset or annotation set that does not belong to the selected parent
 
 ## [4.8.1] - 2026-10-21
 
