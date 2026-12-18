@@ -39,6 +39,8 @@ The WebUI comes pre-installed on EdgeFirst devices at `/usr/share/webui`. Access
 https://<device-hostname>.local
 ```
 
+The WebUI and WebSRV have no sign-in. Anyone who can reach the device on the network can use every page, including recording, service configuration and setting the navigation goal, so keep the device on a closed private network.
+
 ### Development
 
 For local development or customization:
