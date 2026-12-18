@@ -305,6 +305,9 @@
             if (window.serviceCache.isServiceEnabled('navsat')) {
                 cardContainer.appendChild(createCard('/gps', 'GPS', ['Explore Location']));
             }
+
+            // Navigation views
+            cardContainer.appendChild(createCard('/navigation', 'Navigation', ['Costmap & Path Preview']));
         }
 
         window.addEventListener('load', async () => {

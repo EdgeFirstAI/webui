@@ -213,6 +213,73 @@
   }
 }
 
+/* -----------------------------------------------------------------------------
+   Navigation Colors
+   Grid cells, planner layers, obstacle classes, the stand-in camera scene
+   and the state banner on the Navigation page.
+   ----------------------------------------------------------------------------- */
+:root {
+  --color-nav-free: #bfe6bf;
+  --color-nav-remembered: #4f8f5f;
+  --color-nav-occupied: #2b2350;
+  --color-nav-unknown: #9a9cab;
+  --color-nav-plan: #e8b820;
+  --color-nav-corridor: #1fa0a8;
+  --color-nav-goal: #16a34a;
+  --color-nav-wedge: #2563eb;
+  --color-nav-person: #ea580c;
+  --color-nav-other: #7c3aed;
+  --color-nav-sky: #dbe7f3;
+  --color-nav-ground: #b9b4a6;
+  --color-nav-floor-line: #6f6a5e;
+  --color-nav-letterbox: #1a1726;
+  --color-nav-edge: #1a1726;
+  --color-nav-banner-bg: rgba(26, 23, 38, 0.82);
+  --color-nav-banner-text: #ffffff;
+}
+
+[data-theme="dark"] {
+  --color-nav-free: #2f6f48;
+  --color-nav-remembered: #1c4230;
+  --color-nav-occupied: #ece9ff;
+  --color-nav-unknown: #0c0a12;
+  --color-nav-plan: #f5c518;
+  --color-nav-corridor: #2dd4bf;
+  --color-nav-goal: #4ade80;
+  --color-nav-wedge: #60a5fa;
+  --color-nav-person: #fb923c;
+  --color-nav-other: #a78bfa;
+  --color-nav-sky: #1d2433;
+  --color-nav-ground: #3a3644;
+  --color-nav-floor-line: #8a8598;
+  --color-nav-letterbox: #0c0a12;
+  --color-nav-edge: #0c0a12;
+  --color-nav-banner-bg: rgba(12, 10, 18, 0.85);
+  --color-nav-banner-text: #f6f7f8;
+}
+
+@media (prefers-color-scheme: dark) {
+  [data-theme="auto"] {
+    --color-nav-free: #2f6f48;
+    --color-nav-remembered: #1c4230;
+    --color-nav-occupied: #ece9ff;
+    --color-nav-unknown: #0c0a12;
+    --color-nav-plan: #f5c518;
+    --color-nav-corridor: #2dd4bf;
+    --color-nav-goal: #4ade80;
+    --color-nav-wedge: #60a5fa;
+    --color-nav-person: #fb923c;
+    --color-nav-other: #a78bfa;
+    --color-nav-sky: #1d2433;
+    --color-nav-ground: #3a3644;
+    --color-nav-floor-line: #8a8598;
+    --color-nav-letterbox: #0c0a12;
+    --color-nav-edge: #0c0a12;
+    --color-nav-banner-bg: rgba(12, 10, 18, 0.85);
+    --color-nav-banner-text: #f6f7f8;
+  }
+}
+
 /* ===========================================
    Background Styles
    =========================================== */

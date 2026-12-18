@@ -1,0 +1,473 @@
+<!--
+  Copyright (C) 2025 Au-Zone Technologies Inc. All Rights Reserved.
+  SPDX-License-Identifier: Apache-2.0
+-->
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Navigation</title>
+    <link href="./css/styles.css" rel="stylesheet">
+    <link href="./css/full.css" rel="stylesheet" type="text/css" />
+    <script src="./js/tailwind.js"></script>
+    <script src="./js/theme.js"></script>
+    <script src="./js/neuralMesh.js"></script>
+    <script src="./js/serviceCache.js"></script>
+    <script src="./js/toast.js"></script>
+    <script src="./js/navbar.js"></script>
+    <script src="./js/status.js"></script>
+    <style>
+        body {
+            margin: 0;
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+            overflow: hidden;
+        }
+
+        #navigation-root {
+            --nav-path-aspect: 1.7778;
+            flex: 1;
+            min-height: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            padding: 8px;
+        }
+
+        .nav-control {
+            padding: 4px 10px;
+            border-radius: 6px;
+            border: 1px solid var(--color-border);
+            background-color: var(--color-bg-surface);
+            color: var(--color-text-primary);
+            font-size: 13px;
+            font-family: inherit;
+            cursor: pointer;
+        }
+
+        .nav-control:hover:not(:disabled) {
+            border-color: var(--color-border-hover);
+        }
+
+        .nav-control:disabled {
+            opacity: 0.5;
+            cursor: default;
+        }
+
+        .nav-control:focus-visible {
+            outline: 2px solid var(--brand-gold);
+            outline-offset: 2px;
+        }
+
+        #navigation-bar-demo {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 8px 16px;
+            padding: 6px 12px;
+            border: 1px solid var(--color-border);
+            border-radius: 8px;
+            background-color: var(--color-bg-surface);
+            box-shadow: 0 2px 4px var(--color-shadow);
+            color: var(--color-text-primary);
+            font-size: 13px;
+        }
+
+        #navigation-bar-demo:empty {
+            display: none;
+        }
+
+        button.nav-control {
+            min-width: 5rem;
+        }
+
+        #navigation-bar-demo input[type="checkbox"] {
+            accent-color: var(--brand-gold);
+        }
+
+        .nav-demo-field {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            white-space: nowrap;
+            cursor: pointer;
+        }
+
+        .nav-demo-field > span {
+            color: var(--color-text-muted);
+        }
+
+        .nav-demo-tag {
+            margin-left: auto;
+            color: var(--color-text-muted);
+            font-size: 12px;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+        }
+
+        .nav-tabs {
+            display: none;
+            gap: 4px;
+        }
+
+        .nav-tabs button {
+            padding: 4px 14px;
+            border-radius: 6px;
+            border: 1px solid var(--color-border);
+            background-color: var(--color-bg-surface);
+            color: var(--color-text-primary);
+            font-size: 13px;
+            cursor: pointer;
+        }
+
+        .nav-tabs button[aria-selected="true"] {
+            border-color: var(--brand-gold);
+            box-shadow: inset 0 -2px 0 var(--brand-gold);
+            font-weight: 600;
+        }
+
+        .nav-views {
+            flex: 1;
+            min-height: 0;
+            display: grid;
+            gap: 8px;
+            container-type: size;
+        }
+
+        .nav-panel {
+            position: relative;
+            min-width: 0;
+            min-height: 0;
+            border: 1px solid var(--color-border);
+            border-radius: 8px;
+            background-color: var(--color-bg-surface);
+            box-shadow: 0 2px 4px var(--color-shadow);
+            overflow: hidden;
+        }
+
+        .nav-panel canvas {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            display: block;
+        }
+
+        .nav-path {
+            grid-area: path;
+            background-color: var(--color-nav-letterbox);
+        }
+
+        .nav-map { grid-area: map; }
+
+        #navigation-canvas-map,
+        #navigation-canvas-path {
+            cursor: crosshair;
+            touch-action: none;
+        }
+
+        .nav-side {
+            grid-area: side;
+            display: flex;
+            flex-wrap: wrap;
+            align-content: flex-start;
+            gap: 12px 24px;
+            padding: 12px;
+            overflow: auto;
+            color: var(--color-text-primary);
+            font-size: 13px;
+        }
+
+        .nav-side > div {
+            flex: 1 1 14rem;
+            min-width: 0;
+        }
+
+        .nav-side > .nav-layers {
+            flex: 2 1 16rem;
+        }
+
+        .nav-side h2 {
+            font-size: 12px;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--color-text-muted);
+            margin-bottom: 6px;
+        }
+
+        .nav-hint {
+            color: var(--color-text-muted);
+            font-size: 12px;
+            margin-bottom: 6px;
+        }
+
+        .nav-toggles {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
+            gap: 4px 12px;
+        }
+
+        .nav-toggles label {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+
+        .nav-toggles label[hidden] {
+            display: none;
+        }
+
+        .nav-toggles input[type="checkbox"] {
+            accent-color: var(--brand-gold);
+        }
+
+        .nav-table {
+            border-collapse: collapse;
+            width: 100%;
+        }
+
+        .nav-table th,
+        .nav-table td {
+            padding: 1px 0;
+            text-align: left;
+            font-weight: normal;
+        }
+
+        .nav-table thead th {
+            color: var(--color-text-muted);
+            font-size: 11px;
+        }
+
+        .nav-table .nav-num {
+            padding-left: 12px;
+            text-align: right;
+            font-variant-numeric: tabular-nums;
+            white-space: nowrap;
+        }
+
+        .nav-list-none {
+            color: var(--color-text-muted);
+        }
+
+        .nav-notes {
+            position: absolute;
+            top: 16px;
+            left: 16px;
+            right: 16px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 8px;
+            z-index: 5;
+            pointer-events: none;
+        }
+
+        .nav-banner {
+            padding: 10px 28px;
+            border-radius: 10px;
+            background-color: var(--color-nav-banner-bg);
+            color: var(--color-nav-banner-text);
+            font-size: clamp(20px, 2.8vw, 40px);
+            font-weight: 700;
+            line-height: 1.2;
+            text-align: center;
+        }
+
+        .nav-banner-warning {
+            background-color: var(--color-status-warning);
+            color: #1a1726;
+            font-size: clamp(16px, 1.8vw, 26px);
+        }
+
+        .nav-note {
+            padding: 4px 12px;
+            border-radius: 6px;
+            background-color: var(--color-nav-banner-bg);
+            color: var(--color-nav-banner-text);
+            font-size: 13px;
+            text-align: center;
+        }
+
+        .nav-notes [hidden] {
+            display: none;
+        }
+
+        #navigation-root:not([data-layout="tabs"][data-tab="map"]) .nav-map [data-banner="obstructed"] {
+            display: none;
+        }
+
+        #navigation-panel-figures {
+            position: absolute;
+            left: 12px;
+            bottom: 12px;
+            z-index: 5;
+            min-width: 12rem;
+            padding: 6px 10px;
+            border-radius: 8px;
+            background-color: var(--color-nav-banner-bg);
+            color: var(--color-nav-banner-text);
+            font-size: 11px;
+            line-height: 1.3;
+            pointer-events: none;
+        }
+
+        #navigation-panel-figures[hidden],
+        #navigation-panel-figures:empty {
+            display: none;
+        }
+
+        .nav-figures-note {
+            margin-top: 4px;
+            opacity: 0.75;
+        }
+
+        #navigation-root[data-layout="tabs"] .nav-tabs {
+            display: flex;
+        }
+
+        #navigation-root[data-layout="split"] .nav-views {
+            grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+            grid-template-rows: auto minmax(0, 1fr);
+            grid-template-areas: "path map" "side side";
+        }
+
+        #navigation-root[data-layout="split"] .nav-path {
+            width: min(100%, calc((100cqh - 11rem) * var(--nav-path-aspect)));
+            aspect-ratio: var(--nav-path-aspect);
+            justify-self: center;
+        }
+
+        #navigation-root[data-layout="tabs"] .nav-views {
+            grid-template-columns: minmax(0, 1fr) 18rem;
+            grid-template-rows: minmax(0, 1fr);
+            grid-template-areas: "view side";
+        }
+
+        #navigation-root[data-layout="tabs"] .nav-path,
+        #navigation-root[data-layout="tabs"] .nav-map {
+            grid-area: view;
+        }
+
+        #navigation-root[data-layout="tabs"] .nav-path {
+            width: min(100%, calc(100cqh * var(--nav-path-aspect)));
+            aspect-ratio: var(--nav-path-aspect);
+            align-self: start;
+            justify-self: center;
+        }
+
+        #navigation-root[data-layout="tabs"][data-tab="path"] .nav-map,
+        #navigation-root[data-layout="tabs"][data-tab="map"] .nav-path {
+            display: none;
+        }
+
+        #navigation-root[data-layout="inset"] .nav-views {
+            --inset-area-w: calc(100cqw - 18rem - 8px);
+            --inset-path-w: min(var(--inset-area-w), calc(100cqh * var(--nav-path-aspect)));
+            --inset-path-h: calc(var(--inset-path-w) / var(--nav-path-aspect));
+            --inset-map-w: calc(var(--inset-path-w) * 0.3);
+            --inset-map-h: min(var(--inset-map-w), calc(var(--inset-path-h) * 0.6));
+            grid-template-columns: minmax(0, 1fr) 18rem;
+            grid-template-rows: minmax(0, 1fr);
+            grid-template-areas: "path side";
+        }
+
+        #navigation-root[data-layout="inset"] .nav-path {
+            width: var(--inset-path-w);
+            height: var(--inset-path-h);
+            align-self: start;
+            justify-self: center;
+        }
+
+        #navigation-root[data-layout="inset"] .nav-map {
+            grid-area: path;
+            align-self: start;
+            justify-self: start;
+            width: var(--inset-map-w);
+            height: var(--inset-map-h);
+            margin-left: calc((var(--inset-area-w) + var(--inset-path-w)) / 2 - var(--inset-map-w) - 12px);
+            margin-top: calc(var(--inset-path-h) - var(--inset-map-h) - 12px);
+            z-index: 6;
+            box-shadow: 0 4px 12px var(--color-shadow);
+        }
+    </style>
+</head>
+
+<body>
+    <script>
+        window.addEventListener('load', () => {
+            initNavbar('Navigation');
+            NeuralMesh.init();
+        });
+    </script>
+    <main id="navigation-root" data-testid="navigation-root" data-layout="split" data-tab="path" class="bg-neural">
+        <div id="navigation-bar-demo" data-testid="navigation-bar-demo" role="toolbar" aria-label="Simulation"></div>
+        <div class="nav-tabs" role="tablist" aria-label="Views">
+            <button type="button" role="tab" data-tab="path" data-testid="navigation-tab-path">Path view</button>
+            <button type="button" role="tab" data-tab="map" data-testid="navigation-tab-map">Map</button>
+        </div>
+        <div class="nav-views">
+            <section class="nav-panel nav-path" aria-label="Path view">
+                <canvas id="navigation-canvas-path" data-testid="navigation-canvas-path"></canvas>
+                <div class="nav-notes">
+                    <div class="nav-banner nav-banner-warning" data-banner="obstructed" data-testid="navigation-banner-obstructed-path" role="alert" hidden>Sensor obstructed: something close to the module is blocking its view</div>
+                    <div id="navigation-banner-state" class="nav-banner" data-testid="navigation-banner-state" role="status" hidden></div>
+                    <div id="navigation-note-pinhole" class="nav-note" data-testid="navigation-note-pinhole" hidden>Lens distortion not applied: the overlay is approximate toward the image edges</div>
+                    <div id="navigation-note-frames" class="nav-note" data-testid="navigation-note-frames" hidden></div>
+                </div>
+                <div id="navigation-panel-figures" data-testid="navigation-panel-figures"></div>
+            </section>
+            <section class="nav-panel nav-map" aria-label="Map view">
+                <canvas id="navigation-canvas-map" data-testid="navigation-canvas-map"></canvas>
+                <div class="nav-notes">
+                    <div class="nav-banner nav-banner-warning" data-banner="obstructed" data-testid="navigation-banner-obstructed-map" role="alert" hidden>Sensor obstructed: something close to the module is blocking its view</div>
+                    <div id="navigation-note-map" class="nav-note" data-testid="navigation-note-map" role="status" hidden>Map stale</div>
+                </div>
+            </section>
+            <aside class="nav-panel nav-side" aria-label="Goal, layout, layers and obstacles">
+                <div>
+                    <h2>Goal</h2>
+                    <p class="nav-hint">Click the map or the floor in the path view to set a goal.</p>
+                    <button type="button" id="navigation-button-clear-goal" class="nav-control" data-testid="navigation-button-clear-goal">Clear goal</button>
+                </div>
+                <div>
+                    <h2><label for="navigation-select-layout">Layout</label></h2>
+                    <select id="navigation-select-layout" class="nav-control" data-testid="navigation-select-layout">
+                        <option value="split">Side by side</option>
+                        <option value="tabs">Tabs</option>
+                        <option value="inset">Map inset</option>
+                    </select>
+                </div>
+                <div class="nav-layers">
+                    <h2>Layers</h2>
+                    <div class="nav-toggles">
+                        <label><input type="checkbox" data-layer="obstacles" data-testid="navigation-toggle-obstacles"> Obstacles</label>
+                        <label><input type="checkbox" data-layer="points" data-testid="navigation-toggle-points"> Obstacle points</label>
+                        <label><input type="checkbox" data-layer="plan" data-testid="navigation-toggle-plan"> Plan</label>
+                        <label><input type="checkbox" data-layer="corridor" data-testid="navigation-toggle-corridor"> Corridor</label>
+                        <label><input type="checkbox" data-layer="goal" data-testid="navigation-toggle-goal"> Goal</label>
+                        <label><input type="checkbox" data-layer="footprint" data-testid="navigation-toggle-footprint"> Module</label>
+                        <label><input type="checkbox" data-layer="wedge" data-testid="navigation-toggle-wedge"> View wedge</label>
+                        <label><input type="checkbox" data-layer="scale" data-testid="navigation-toggle-scale"> Range scale</label>
+                        <label><input type="checkbox" data-layer="extent" data-testid="navigation-toggle-extent"> Grid extent</label>
+                        <label><input type="checkbox" data-layer="hidden" data-testid="navigation-toggle-hidden"> Hidden now</label>
+                        <label><input type="checkbox" data-layer="figures" data-testid="navigation-toggle-figures"> Figures</label>
+                    </div>
+                </div>
+                <div>
+                    <h2>Dynamic obstacles</h2>
+                    <div id="navigation-list-obstacles" data-testid="navigation-list-obstacles"></div>
+                </div>
+            </aside>
+        </div>
+    </main>
+    <script type="module" src="./js/navigation.js"></script>
+</body>
+
+</html>

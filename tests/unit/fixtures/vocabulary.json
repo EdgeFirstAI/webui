@@ -12,5 +12,18 @@
       "FLOAT32": 7,
       "FLOAT64": 8
     }
+  },
+  "planner_state": {
+    "authority": "edgefirst-schemas edgefirst_msgs/msg/PlannerStatus.msg STATE_*",
+    "source": "https://raw.githubusercontent.com/EdgeFirstAI/schemas/v4.2.0/edgefirst_msgs/msg/PlannerStatus.msg",
+    "codes": {
+      "UNKNOWN": 0,
+      "NO_GOAL": 1,
+      "PLANNING": 2,
+      "FOLLOWING": 3,
+      "REPLANNING": 4,
+      "NO_PATH": 5,
+      "GOAL_BLOCKED": 6
+    }
   }
 }

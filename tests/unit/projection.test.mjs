@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
     tfToMatrix, invertRigidTransform, multiplyMatrices, sensorToCameraMatrix, projectToImage, sameTransform,
+    NEAR_PLANE_M, projectPolygon, projectPolyline, imageToFloor, hasDistortion,
 } from '../../src/js/projection.js'
 
 const close = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`)
@@ -85,4 +86,70 @@ test('sameTransform compares translation and rotation values, not identity', () 
     assert.equal(sameTransform(a, null), false)
     assert.equal(sameTransform(null, a), false)
     assert.equal(sameTransform(null, null), true)
+})
+
+const PITCH_RAD = 20 * Math.PI / 180
+const CAMERA_POSE = multiplyMatrices(
+    tfToMatrix({ x: 0, y: 0, z: 1.5 }, OPTICAL_Q),
+    tfToMatrix(ZERO_T, { x: Math.sin(-PITCH_RAD / 2), y: 0, z: 0, w: Math.cos(PITCH_RAD / 2) }),
+)
+const FRAME_TO_CAMERA = invertRigidTransform(CAMERA_POSE)
+const floorPoint = (x, y) => ({ x, y, z: 0 })
+
+test('a pitched-down camera sees the floor ahead below the image centre', () => {
+    const [p] = projectPolygon(FRAME_TO_CAMERA, K, [floorPoint(3, 0)])
+    assert.ok(p.v > 540, `v = ${p.v}`)
+    close(p.u, 960, 1e-6)
+})
+
+test('image to floor inverts floor projection', () => {
+    for (const [x, y] of [[3, 0], [6, -2], [12, 4]]) {
+        const [p] = projectPolygon(FRAME_TO_CAMERA, K, [floorPoint(x, y)])
+        const f = imageToFloor(CAMERA_POSE, K, p.u, p.v)
+        close(f.x, x, 1e-6)
+        close(f.y, y, 1e-6)
+    }
+})
+
+test('a pixel above the horizon gives no floor point', () => {
+    assert.equal(imageToFloor(CAMERA_POSE, K, 960, 0), null)
+})
+
+test('a ray parallel to the floor gives no floor point', () => {
+    const level = tfToMatrix({ x: 0, y: 0, z: 1.5 }, OPTICAL_Q)
+    assert.equal(imageToFloor(level, K, 960, 540), null)
+})
+
+test('a polygon crossing the camera plane is clipped', () => {
+    const quad = [floorPoint(-1, -1), floorPoint(-1, 1), floorPoint(4, 1), floorPoint(4, -1)]
+    const out = projectPolygon(FRAME_TO_CAMERA, K, quad)
+    assert.ok(out.length >= 3)
+    for (const p of out) assert.ok(Number.isFinite(p.u) && Number.isFinite(p.v))
+})
+
+test('a polygon behind the camera is empty', () => {
+    const quad = [floorPoint(-5, -1), floorPoint(-5, 1), floorPoint(-2, 1), floorPoint(-2, -1)]
+    assert.deepEqual(projectPolygon(FRAME_TO_CAMERA, K, quad), [])
+})
+
+test('a polyline behind then ahead starts at the near plane', () => {
+    const runs = projectPolyline(FRAME_TO_CAMERA, K, [floorPoint(-5, 0), floorPoint(8, 0)])
+    assert.equal(runs.length, 1)
+    assert.equal(runs[0].length, 2)
+    const [x0, y0, z0] = apply(FRAME_TO_CAMERA, -5, 0, 0)
+    const [x1, y1, z1] = apply(FRAME_TO_CAMERA, 8, 0, 0)
+    const t = (NEAR_PLANE_M - z0) / (z1 - z0)
+    const z = NEAR_PLANE_M
+    close(runs[0][0].u, K.fx * ((x0 + t * (x1 - x0)) / z) + K.cx, 1e-6)
+    close(runs[0][0].v, K.fy * ((y0 + t * (y1 - y0)) / z) + K.cy, 1e-6)
+})
+
+test('a polyline that leaves and re-enters the view splits into runs', () => {
+    const pts = [floorPoint(4, 0), floorPoint(-5, 0), floorPoint(-6, 0), floorPoint(6, 0)]
+    assert.equal(projectPolyline(FRAME_TO_CAMERA, K, pts).length, 2)
+})
+
+test('hasDistortion is true only for a non-zero coefficient', () => {
+    assert.equal(hasDistortion([0, 0, 0, 0, 0]), false)
+    assert.equal(hasDistortion([0, -0.1, 0, 0, 0]), true)
 })

@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { POINT_FIELD_DATATYPE } from '../../src/js/vocabulary.js'
+import { PLANNER_STATE, POINT_FIELD_DATATYPE } from '../../src/js/vocabulary.js'
 import { parsePointCloud2, readField } from '../../src/js/pointcloud2.js'
 
 const snapshot = JSON.parse(readFileSync(new URL('./fixtures/vocabulary.json', import.meta.url), 'utf8'))
@@ -70,4 +70,12 @@ test('readField decodes every PointField datatype', () => {
     assert.equal(value('u32'), 4000000000)
     assert.equal(value('f32'), 1.5)
     assert.equal(value('f64'), -2.25)
+})
+
+test('planner states match the edgefirst-schemas snapshot', () => {
+    assert.deepEqual({ ...PLANNER_STATE }, snapshot.planner_state.codes)
+})
+
+test('planner state table is frozen', () => {
+    assert.ok(Object.isFrozen(PLANNER_STATE))
 })

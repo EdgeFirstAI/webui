@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A Navigation page and home tile (EDGEAI-3065). The page shows the camera video with the planned path and goal drawn on the floor, beside a top-down map of the costmap ahead of the module: floor seen as free, floor remembered as free, obstacles, tracked people and the plan. A click on the map or on the floor in the video sets the planner's goal, and banners report the planner state, an incomplete path and an obstructed sensor. The page needs the EdgeFirst costmap and planner services and a websrv with the navigation goal route.
+
 ## [4.8.1] - 2026-10-21
 
 ### Changed
