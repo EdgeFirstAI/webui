@@ -115,7 +115,7 @@ export function drawnLayers(layers, toggles) {
 
 /** Key of every obstacle point. */
 export const OBSTACLE_POINTS_KEY = 'costmap/obstacles'
-/** Key of the obstacle points that carry a class, instance or track, in the same layout. */
+/** Key of the obstacle points that carry a class, in the same layout. */
 export const CLASSED_POINTS_KEY = 'costmap/obstacles/dynamic'
 
 /**

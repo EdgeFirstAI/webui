@@ -50,47 +50,58 @@ function majorityClass(counts) {
 }
 
 /**
- * Dynamic obstacles from obstacle points grouped by `cluster_id`, or by `track_id` in a cloud without it; points
- * with `track_id` 0 belong to no obstacle.
+ * Dynamic obstacles from obstacle points grouped by `cluster_id`, or in a cloud without it by `vision_class`,
+ * `instance_id` and `track_id` together; there, a point with no class belongs to no obstacle.
  * @param {object} parsed Result of parsePointCloud2.
  * @param {string[]} labels Class names indexed by `vision_class`.
  * @param {{x: number, y: number}|null} origin Point distances are measured from, metres in the cloud's frame.
  * @param {Array<{x: number, y: number, classId: number|null}>} [points] readPoints(parsed), when already read.
  * @returns {Array<{id: number, classId: number|null, label: string, position: {x: number, y: number},
- *   size: number, distance: (number|null), speed: null}>} One entry per cluster, nearest first; distance is null
- *   and the order is that of the groups' first points when origin is null. position is the median x and the
+ *   size: number, distance: (number|null), speed: null}>} One entry per group, nearest first; distance is null
+ *   and the order is that of the groups' first points when origin is null. id is the `cluster_id`, or without
+ *   that field the `track_id`, or the `instance_id` when the track is 0. position is the median x and the
  *   median y of the group's points, and size PERSON_SIZE_M for a PERSON_LABEL obstacle, otherwise twice the
  *   distance from position that holds OBSTACLE_SIZE_SHARE of the points, both in metres in the cloud's frame.
  *   classId is the
  *   most frequent class among the cluster's classified points (lowest on a tie), null when none is classified;
- *   label is its name, or 'unknown'. Empty when the cloud has no `x` or `y` field, or neither group field.
+ *   label is its name, or 'unknown'. Empty when the cloud has no `x` or `y` field, or neither a `cluster_id`
+ *   nor a `track_id` field.
  */
 export function obstaclesFromPoints(parsed, labels, origin, points = null) {
-    const { cluster_id: clusterField, track_id: trackField } = parsed.fieldMap
-    const groupField = clusterField ?? trackField
-    if (!groupField) return []
+    const { cluster_id: clusterField, track_id: trackField, instance_id: instanceField } = parsed.fieldMap
+    if (!clusterField && !trackField) return []
     if (points === null) points = readPoints(parsed)
     const clusters = new Map()
     points.forEach((p, i) => {
-        const id = readField(parsed, i, groupField)
-        if (!clusterField && id === 0) return
-        let c = clusters.get(id)
+        let key
+        let id
+        if (clusterField) {
+            id = readField(parsed, i, clusterField)
+            key = id
+        } else {
+            if (p.classId === null) return
+            const track = readField(parsed, i, trackField)
+            const instance = instanceField ? readField(parsed, i, instanceField) : 0
+            id = track || instance
+            key = `${p.classId}:${instance}:${track}`
+        }
+        let c = clusters.get(key)
         if (!c) {
-            c = { xs: [], ys: [], classes: new Map() }
-            clusters.set(id, c)
+            c = { id, xs: [], ys: [], classes: new Map() }
+            clusters.set(key, c)
         }
         c.xs.push(p.x)
         c.ys.push(p.y)
         if (p.classId !== null) c.classes.set(p.classId, (c.classes.get(p.classId) ?? 0) + 1)
     })
     const obstacles = []
-    for (const [id, c] of clusters) {
+    for (const c of clusters.values()) {
         const position = { x: median(c.xs), y: median(c.ys) }
         const reach = Float64Array.from(c.xs, (x, i) => Math.hypot(x - position.x, c.ys[i] - position.y)).sort()
         const classId = majorityClass(c.classes)
         const label = (classId !== null && labels[classId]) || 'unknown'
         obstacles.push({
-            id,
+            id: c.id,
             classId,
             label,
             position,

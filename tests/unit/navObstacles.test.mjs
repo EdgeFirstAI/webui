@@ -117,7 +117,7 @@ test('readPoints gives positions and classes by field name', () => {
 const TRACKED = [['x', FLOAT32], ['y', FLOAT32], ['z', FLOAT32], ['vision_class', UINT16], ['instance_id', UINT16], ['track_id', UINT32]]
 const tracked = (x, y, track, cls) => ({ x, y, z: 0.5, vision_class: cls, instance_id: track ? 1 : 0, track_id: track })
 
-test('groups points by track when the cloud has no cluster field, leaving out track 0', () => {
+test('groups classed points by track when the cloud has no cluster field', () => {
     const parsed = cloud([
         tracked(4, 0, 4272403907, 0), tracked(4, 1, 4272403907, 0),
         tracked(2, -1, 0, NO_CLASS), tracked(6, 2, 0, NO_CLASS),
@@ -126,6 +126,30 @@ test('groups points by track when the cloud has no cluster field, leaving out tr
     const list = obstaclesFromPoints(parsed, LABELS, { x: 0, y: 0 })
     assert.deepEqual(list.map((o) => [o.id, o.label]), [[77, 'box'], [4272403907, 'person']])
     close(list[1].position.y, 0.5)
+})
+
+const object = (x, y, cls, instance, track) => ({ x, y, z: 0.5, vision_class: cls, instance_id: instance, track_id: track })
+
+test('an object with a class and no track is an obstacle, named by its instance', () => {
+    const parsed = cloud([object(4, 0, 0, 3, 0), object(4, 1, 0, 3, 0), object(2, -1, NO_CLASS, 0, 0)], TRACKED)
+    const list = obstaclesFromPoints(parsed, LABELS, { x: 0, y: 0 })
+    assert.deepEqual(list.map((o) => [o.id, o.label]), [[3, 'person']])
+    close(list[0].position.y, 0.5)
+})
+
+test('points that differ in class, instance or track are different obstacles', () => {
+    const parsed = cloud([
+        object(1, 0, 0, 1, 0), object(2, 0, 0, 2, 0),
+        object(3, 0, 0, 2, 9), object(4, 0, 0, 2, 8),
+        object(5, 0, 2, 2, 8),
+    ], TRACKED)
+    const list = obstaclesFromPoints(parsed, LABELS, { x: 0, y: 0 })
+    assert.deepEqual(list.map((o) => [o.id, o.label, o.position.x]), [[1, 'person', 1], [2, 'person', 2], [9, 'person', 3], [8, 'person', 4], [8, 'box', 5]])
+})
+
+test('a point without a class belongs to no obstacle, whatever its track', () => {
+    const parsed = cloud([object(4, 0, NO_CLASS, 1, 7), object(4, 1, NO_CLASS, 1, 7)], TRACKED)
+    assert.deepEqual(obstaclesFromPoints(parsed, LABELS, { x: 0, y: 0 }), [])
 })
 
 test('a cloud with both fields is grouped by cluster, cluster 0 included', () => {
