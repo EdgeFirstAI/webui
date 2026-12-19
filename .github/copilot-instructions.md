@@ -85,7 +85,7 @@ UI elements (home page cards, settings cards, overlay options) are conditionally
 
 The camera page sensor overlay sections (LiDAR, radar) are the exception: they follow whether websrv has seen their topic in its periodic sampling (`GET /api/topics/status`, see `topicGate.js`), so a publisher run by hand or a replay is also offered, and fall back to the service-enabled state on websrv without that endpoint. Home page and settings cards still use the enabled state.
 
-The canonical service list lives in `serviceCache.js` as `ALL_SERVICES`. Don't duplicate it in other files.
+The canonical service list lives in `serviceCache.js` as `ALL_SERVICES`. Don't duplicate it in other files. A service asked about only to show or hide its page, and not listed by the status views, goes in `GATING_ONLY_SERVICES` there instead (the costmap service for the Navigation page).
 
 ### REST API Endpoints (provided by WebSRV)
 

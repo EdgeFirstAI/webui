@@ -307,7 +307,9 @@
             }
 
             // Navigation views
-            cardContainer.appendChild(createCard('/navigation', 'Navigation', ['Costmap & Path Preview']));
+            if (window.serviceCache.isServiceEnabled('costmap')) {
+                cardContainer.appendChild(createCard('/navigation', 'Navigation', ['Costmap & Path Preview']));
+            }
         }
 
         window.addEventListener('load', async () => {
