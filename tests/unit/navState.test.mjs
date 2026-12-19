@@ -839,3 +839,25 @@ test('the floor is at the height of the grid\'s origin', () => {
     feed('costmap/costmap', grid)
     close(state.view(BASE_MS).floorZ, -1.325)
 })
+
+test('the pose of a stale map does not place the module', () => {
+    const { clock, state, feed } = setup()
+    feed('tf_static', staticTf(BASE_MS, 'odom', 'base_link', 5, 5))
+    feed('costmap/pose', poseMessage(BASE_MS, 'odom', 2, 1, 0.5))
+    feed('costmap/costmap', gridMessage(BASE_MS))
+    close(state.view(BASE_MS).module.x, 2)
+    clock.t = STALE_MS + 1
+    const { module, mapStale } = state.view(BASE_MS)
+    assert.equal(mapStale, true)
+    close(module.x, 5)
+    close(module.y, 5)
+    close(module.yaw, 0)
+})
+
+test('a stale map with no transform to the module\'s frame has no module', () => {
+    const { clock, state, feed } = setup()
+    feed('costmap/pose', poseMessage(BASE_MS, 'odom', 2, 1, 0.5))
+    feed('costmap/costmap', gridMessage(BASE_MS))
+    clock.t = STALE_MS + 1
+    assert.equal(state.view(BASE_MS).module, null)
+})

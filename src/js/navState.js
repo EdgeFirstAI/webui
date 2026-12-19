@@ -97,7 +97,8 @@ function infoValues({ resolution, width, height, origin: { position: p, orientat
  *   longer, and null unless the layer has the grid's columns, cell size (within 1e-6 m), frame and origin pose
  *   (within 1e-6) and one value per cell. floorZ is the height of the grid's origin in the grid's frame, metres,
  *   0 without a grid. module `{x, y, yaw}` is the position and heading in the drawing frame, metres and radians,
- *   of the `costmap/pose` that has the grid's stamp and frame, without one of the base frame, or null; obstacle
+ *   of the `costmap/pose` that has the grid's stamp and frame, without one or while mapStale of the base frame, or
+ *   null; obstacle
  *   distances are measured from it, and are null without it. Each parent and child pair on `tf` takes its newest transform at or before the display stamp and is
  *   left out of the frame tree when that is more than TF_HOLD_MS older; `tf_static` transforms stay. Derived values (gridInfoFrame, shares, obstacles, points)
  *   are the same objects while their inputs are unchanged. missingFrames lists [drawing frame, other frame]
@@ -234,7 +235,7 @@ export function createNavState({ now, baseFrame = BASE_FRAME }) {
             }) : []
         }
         const baseMatrix = matrixTo(baseFrame)
-        const gridPose = grid ? buffers['costmap/pose'].exact(msOf(grid.header))?.value : null
+        const gridPose = grid && !mapStale ? buffers['costmap/pose'].exact(msOf(grid.header))?.value : null
         const poseMatrix = gridPose && gridPose.header.frameId === grid.header.frameId ? matrixTo(gridPose.header.frameId) : null
         let module = null
         if (poseMatrix) {

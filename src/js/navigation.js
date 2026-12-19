@@ -92,7 +92,11 @@ for (const key of STATE_KEYS) {
     if (key !== OBSTACLE_POINTS_KEY) source.subscribe(key, (bytes) => state.ingest(key, bytes))
 }
 openPoints()
-if (video) source.subscribe('costmap/costmap', (bytes) => video.observe('costmap', readHeaderStampMs(bytes)))
+if (video) {
+    for (const key of ['costmap/costmap', 'costmap/pose']) {
+        source.subscribe(key, (bytes) => video.observe(key, readHeaderStampMs(bytes)))
+    }
+}
 
 const toggles = layerToggles(params.get('layers'))
 const curveGain = curveGainParam(params.get('curve')) ?? undefined
