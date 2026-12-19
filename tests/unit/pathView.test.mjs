@@ -168,6 +168,41 @@ test('floorAt inverts the projection of a floor point through the image fit', ()
     }
 })
 
+function levelFrames() {
+    const frames = createFrameTree()
+    const pitch = { x: 0, y: Math.sin(PITCH_RAD / 2), z: 0, w: Math.cos(PITCH_RAD / 2) }
+    frames.set('odom', 'base_link', { x: 0, y: 0, z: 0 }, IDENTITY_Q)
+    frames.set('base_link', 'camera_optical', { x: 0, y: 0, z: 0 }, multiplyQuaternions(pitch, LEVEL_OPTICAL))
+    return frames
+}
+
+const belowOrigin = (extra = {}) => viewModel({ grid: { header: { frameId: 'odom' } }, frames: levelFrames(), floorZ: -HEIGHT_M, ...extra })
+
+test('the plan, corridor and goal are drawn on a floor below the frame\'s origin', () => {
+    const settings = { ...SETTINGS, layers: { plan: true, goal: true, corridor: true, points: false } }
+    const scene = { plan: PLAN, goal: GOAL, corridor: [{ x: 2, y: -0.5 }, { x: 8, y: -0.5 }, { x: 8, y: 0.5 }, { x: 2, y: 0.5 }] }
+    const drawn = (vm) => {
+        const { ctx, calls } = recorder()
+        drawPath(ctx, SIZE, vm, settings, COLORS)
+        return calls.filter((c) => c.op === 'moveTo' || c.op === 'lineTo').map((c) => c.args)
+    }
+    const expected = drawn(viewModel(scene))
+    const actual = drawn(belowOrigin(scene))
+    assert.ok(expected.length > 40)
+    assert.equal(actual.length, expected.length)
+    expected.forEach((p, i) => {
+        close(actual[i][0], p[0])
+        close(actual[i][1], p[1])
+    })
+})
+
+test('floorAt meets a floor below the frame\'s origin', () => {
+    const view = drawPath(recorder().ctx, SIZE, belowOrigin(), SETTINGS, COLORS)
+    const p = view.floorAt(960, 540)
+    close(p.x, HEIGHT_M / Math.tan(PITCH_RAD))
+    close(p.y, 0)
+})
+
 test('floorAt is null above the horizon and outside the image', () => {
     const size = { widthPx: 1000, heightPx: 900 }
     const view = drawPath(recorder().ctx, size, viewModel(), SETTINGS, COLORS)

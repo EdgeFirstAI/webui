@@ -378,6 +378,10 @@ export function createWorld(scene, { seed = 1, footprintWidthM } = {}) {
             data[i] = costOf(i)
             remembered[i] = data[i] !== -1 && (unseen[i] * STEP_MS) / 1000 > REMEMBERED_AGE_S ? 1 : 0
         }
+        if (scene.robot) {
+            const floorPose = { position: { x: pose.x, y: pose.y, z: 0 }, orientation: yawQuaternion(pose.yaw) }
+            out.push({ key: 'costmap/pose', message: { header: header(gridFrameId), pose: floorPose } })
+        }
         const grid = { header: header(gridFrameId), info: { ...info, origin: { position: { ...origin.position }, orientation: { ...IDENTITY } } }, data }
         out.push({ key: 'costmap/costmap', message: grid })
 
