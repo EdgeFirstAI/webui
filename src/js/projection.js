@@ -114,3 +114,111 @@ export function sameTransform(a, b) {
     return t.x === u.x && t.y === u.y && t.z === u.z &&
         q.x === r.x && q.y === r.y && q.z === r.z && q.w === r.w
 }
+
+export const NEAR_PLANE_M = 0.1
+
+function toCamera(m, p) {
+    const x = p.x, y = p.y, z = p.z ?? 0
+    return {
+        x: m[0] * x + m[4] * y + m[8] * z + m[12],
+        y: m[1] * x + m[5] * y + m[9] * z + m[13],
+        z: m[2] * x + m[6] * y + m[10] * z + m[14],
+    }
+}
+
+function lerpAtNear(a, b, near) {
+    const t = (near - a.z) / (b.z - a.z)
+    return { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y), z: near }
+}
+
+function pixel(k, p) {
+    return { u: k.fx * (p.x / p.z) + k.cx, v: k.fy * (p.y / p.z) + k.cy }
+}
+
+/**
+ * Project a polygon to image pixels, clipping it against the camera plane
+ * z = near.
+ * @param {Float64Array} m frame to camera optical matrix
+ * @param {{fx:number,fy:number,cx:number,cy:number}} k camera intrinsics
+ * @param {{x:number,y:number,z?:number}[]} points vertices in the frame, z defaults to 0
+ * @param {number} [near] clip distance along the optical axis, metres
+ * @returns {{u:number,v:number}[]} clipped polygon vertices; empty when nothing is in front of the plane
+ */
+export function projectPolygon(m, k, points, near = NEAR_PLANE_M) {
+    const cam = points.map(p => toCamera(m, p))
+    const out = []
+    for (let i = 0; i < cam.length; i++) {
+        const cur = cam[i]
+        const prev = cam[(i + cam.length - 1) % cam.length]
+        const curIn = cur.z >= near
+        const prevIn = prev.z >= near
+        if (curIn !== prevIn) out.push(lerpAtNear(prev, cur, near))
+        if (curIn) out.push(cur)
+    }
+    return out.map(p => pixel(k, p))
+}
+
+/**
+ * Project a polyline to image pixels, clipping each segment against the
+ * camera plane z = near.
+ * @param {Float64Array} m frame to camera optical matrix
+ * @param {{fx:number,fy:number,cx:number,cy:number}} k camera intrinsics
+ * @param {{x:number,y:number,z?:number}[]} points vertices in the frame, z defaults to 0
+ * @param {number} [near] clip distance along the optical axis, metres
+ * @returns {{u:number,v:number}[][]} visible runs of pixel vertices
+ */
+export function projectPolyline(m, k, points, near = NEAR_PLANE_M) {
+    const cam = points.map(p => toCamera(m, p))
+    const runs = []
+    let run = null
+    for (let i = 0; i < cam.length; i++) {
+        const cur = cam[i]
+        const curIn = cur.z >= near
+        if (i > 0) {
+            const prev = cam[i - 1]
+            const prevIn = prev.z >= near
+            if (prevIn && !curIn) {
+                run.push(lerpAtNear(prev, cur, near))
+                runs.push(run)
+                run = null
+            } else if (!prevIn && curIn) {
+                run = [lerpAtNear(prev, cur, near)]
+            }
+        }
+        if (curIn) {
+            if (!run) run = []
+            run.push(cur)
+        }
+    }
+    if (run) runs.push(run)
+    return runs.filter(r => r.length > 1).map(r => r.map(p => pixel(k, p)))
+}
+
+/**
+ * Intersect the ray through a pixel with the plane z = 0 of a frame.
+ * @param {Float64Array} mFrameFromCamera camera optical to frame matrix
+ * @param {{fx:number,fy:number,cx:number,cy:number}} k camera intrinsics
+ * @param {number} u pixel column
+ * @param {number} v pixel row
+ * @returns {{x:number,y:number}|null} floor point in the frame, metres; null when the ray is parallel to the floor or meets it behind the camera
+ */
+export function imageToFloor(mFrameFromCamera, k, u, v) {
+    const m = mFrameFromCamera
+    const dx = (u - k.cx) / k.fx, dy = (v - k.cy) / k.fy
+    const wx = m[0] * dx + m[4] * dy + m[8]
+    const wy = m[1] * dx + m[5] * dy + m[9]
+    const wz = m[2] * dx + m[6] * dy + m[10]
+    if (Math.abs(wz) < 1e-12) return null
+    const s = -m[14] / wz
+    if (!(s > 0)) return null
+    return { x: m[12] + s * wx, y: m[13] + s * wy }
+}
+
+/**
+ * True when any distortion coefficient is non-zero.
+ * @param {ArrayLike<number>} d
+ * @returns {boolean}
+ */
+export function hasDistortion(d) {
+    return Array.from(d).some(c => c !== 0)
+}

@@ -15,10 +15,9 @@ export function parsePointCloud2(arrayBuffer) {
     const view = new DataView(arrayBuffer)
     const reader = new CdrReader(view)
 
-    // Header
-    reader.uint32() // stamp.sec
-    reader.uint32() // stamp.nsec
-    reader.string() // frame_id
+    const sec = reader.uint32()
+    const nanosec = reader.uint32()
+    const frameId = reader.string()
 
     const height = reader.uint32()
     const width = reader.uint32()
@@ -49,7 +48,7 @@ export function parsePointCloud2(arrayBuffer) {
     // Zero-copy DataView over the raw point data
     const dataView = new DataView(rawData.buffer, rawData.byteOffset, rawData.length)
 
-    return { totalPoints, pointStep, littleEndian, fields, fieldMap, dataView }
+    return { header: { stamp: { sec, nanosec }, frameId }, totalPoints, pointStep, littleEndian, fields, fieldMap, dataView }
 }
 
 /**

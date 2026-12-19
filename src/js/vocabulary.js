@@ -23,3 +23,19 @@ export const POINT_FIELD_DATATYPE = Object.freeze({
     FLOAT32: 7,
     FLOAT64: 8,
 })
+
+/**
+ * `edgefirst_msgs/msg/PlannerStatus` state codes.
+ *
+ * Authority: edgefirst-schemas `edgefirst_msgs/msg/PlannerStatus.msg`, the
+ * `STATE_*` constants.
+ */
+export const PLANNER_STATE = Object.freeze({
+    UNKNOWN: 0,
+    NO_GOAL: 1,
+    PLANNING: 2,
+    FOLLOWING: 3,
+    REPLANNING: 4,
+    NO_PATH: 5,
+    GOAL_BLOCKED: 6,
+})

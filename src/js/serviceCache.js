@@ -11,9 +11,13 @@ const ALL_SERVICES = [
     "radarpub", "fusion", "zenohd", "gpsd", "recorder"
 ];
 
+// Services asked about only to show or hide their pages; the status views do not list them.
+const GATING_ONLY_SERVICES = ["costmap"];
+
 // Initialize the cache object immediately
 window.serviceCache = {
     serviceStatuses: null,
+    gatingStatuses: null,
     replayStatus: null,
     lastUpdate: 0,
     isInitialized: false,
@@ -36,8 +40,9 @@ function loadFromStorage() {
     try {
         const cachedData = localStorage.getItem(STORAGE_KEY);
         if (cachedData) {
-            const { serviceStatuses, replayStatus, lastUpdate } = JSON.parse(cachedData);
+            const { serviceStatuses, gatingStatuses, replayStatus, lastUpdate } = JSON.parse(cachedData);
             window.serviceCache.serviceStatuses = serviceStatuses;
+            window.serviceCache.gatingStatuses = gatingStatuses ?? null;
             window.serviceCache.replayStatus = replayStatus;
             window.serviceCache.lastUpdate = lastUpdate;
             return true;
@@ -53,6 +58,7 @@ function saveToStorage() {
     try {
         const dataToStore = {
             serviceStatuses: window.serviceCache.serviceStatuses,
+            gatingStatuses: window.serviceCache.gatingStatuses,
             replayStatus: window.serviceCache.replayStatus,
             lastUpdate: window.serviceCache.lastUpdate
         };
@@ -68,10 +74,13 @@ async function performBackgroundUpdate() {
         const serviceResponse = await fetch('/api/services/status', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ services: ALL_SERVICES })
+            body: JSON.stringify({ services: [...ALL_SERVICES, ...GATING_ONLY_SERVICES] })
         });
         if (!serviceResponse.ok) throw new Error(`HTTP error! status: ${serviceResponse.status}`);
-        const serviceStatuses = await serviceResponse.json();
+        const answered = await serviceResponse.json();
+        const gatingOnly = (s) => GATING_ONLY_SERVICES.includes(s.service);
+        const serviceStatuses = Array.isArray(answered) ? answered.filter(s => !gatingOnly(s)) : answered;
+        const gatingStatuses = Array.isArray(answered) ? answered.filter(gatingOnly) : null;
 
         const replayResponse = await fetch('/api/replay/status');
         if (!replayResponse.ok) throw new Error(`HTTP error! status: ${replayResponse.status}`);
@@ -79,9 +88,11 @@ async function performBackgroundUpdate() {
         const replayStatus = statusText.trim() === "Replay is running";
 
         if (JSON.stringify(window.serviceCache.serviceStatuses) !== JSON.stringify(serviceStatuses) ||
+            JSON.stringify(window.serviceCache.gatingStatuses) !== JSON.stringify(gatingStatuses) ||
             window.serviceCache.replayStatus !== replayStatus) {
 
             window.serviceCache.serviceStatuses = serviceStatuses;
+            window.serviceCache.gatingStatuses = gatingStatuses;
             window.serviceCache.replayStatus = replayStatus;
             window.serviceCache.lastUpdate = Date.now();
             saveToStorage();
@@ -127,19 +138,20 @@ function unregisterUpdateCallback(callback) {
     window.serviceCache.updateCallbacks.delete(callback);
 }
 
+function statusEntry(serviceName) {
+    const { serviceStatuses, gatingStatuses } = window.serviceCache;
+    if (!Array.isArray(serviceStatuses)) return undefined;
+    return [...serviceStatuses, ...(gatingStatuses ?? [])].find(s => s.service === serviceName);
+}
+
 // Function to check if a service is enabled in systemd
 function isServiceEnabled(serviceName) {
-    const statuses = window.serviceCache.serviceStatuses;
-    if (!Array.isArray(statuses)) return false;
-    const entry = statuses.find(s => s.service === serviceName);
-    return entry?.enabled === 'enabled';
+    return statusEntry(serviceName)?.enabled === 'enabled';
 }
 
 // Function to check if a service is currently running
 function isServiceRunning(serviceName) {
-    const statuses = window.serviceCache.serviceStatuses;
-    if (!Array.isArray(statuses)) return false;
-    const entry = statuses.find(s => s.service === serviceName);
+    const entry = statusEntry(serviceName);
     const status = typeof entry?.status === 'string' ? entry.status : entry?.status?.status;
     return status === 'running';
 }
@@ -166,6 +178,7 @@ function clearCache() {
     stopBackgroundUpdates();
     window.serviceCache = {
         serviceStatuses: null,
+        gatingStatuses: null,
         replayStatus: null,
         lastUpdate: 0,
         isInitialized: false,
