@@ -4,7 +4,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { FIELDS, SECTIONS, SERVICES, shownText, formErrors, formWarnings, changedValues, classNames, saveSummary } from '../../src/js/navConfig.js'
+import {
+    FIELDS, SECTIONS, SERVICES, shownText, formErrors, formWarnings, changedValues, classNames, keptTexts, saveSummary,
+} from '../../src/js/navConfig.js'
 
 const STORED = {
     costmap: {
@@ -245,4 +247,73 @@ test('a field with no entered text is not a change', () => {
     const costmapOnly = Object.fromEntries(FIELDS.filter((f) => f.service === 'costmap').map((f) => [f.key, shownText(f, stored)]))
     assert.deepEqual(changedValues(stored, costmapOnly), {})
     assert.deepEqual(formErrors(costmapOnly, stored), {})
+})
+
+const without = (service, ...keys) => {
+    const rest = { ...STORED[service] }
+    for (const key of keys) delete rest[key]
+    return { ...STORED, [service]: rest }
+}
+
+test('a number may be written with an exponent', () => {
+    assert.deepEqual(formErrors(texts({ GRID_AHEAD: '2e1', HEADROOM: '5E-2', RETENTION: '.2e+1' }), STORED), {})
+    assert.deepEqual(changedValues(STORED, texts({ GRID_AHEAD: '2e1' })), {})
+    assert.equal(formErrors(texts({ GRID_AHEAD: '2e' }), STORED).GRID_AHEAD, 'Enter a number.')
+})
+
+test('the cell limit follows a cell size stored with an exponent', () => {
+    const fine = { ...STORED, costmap: { ...STORED.costmap, CELL_SIZE: '1e-2' } }
+    assert.equal(formErrors(texts({ GRID_SIDE: '30' }), fine).GRID_SIDE, 'Must be at most 20.48 m.')
+})
+
+test('a number too large for the services is an error', () => {
+    for (const text of ['9'.repeat(309), '1e39', '-1e39']) {
+        assert.equal(formErrors(texts({ HEADROOM: text }), STORED).HEADROOM, 'The number is too large.', text)
+    }
+    assert.equal(formErrors(texts({ HEADROOM: '3e38' }), STORED).HEADROOM, undefined)
+})
+
+test('a field with nothing stored is checked against the others at the value the service uses', () => {
+    const noBehind = without('costmap', 'GRID_BEHIND')
+    assert.deepEqual(formErrors(texts({ GRID_BEHIND: '' }), noBehind), {})
+    assert.equal(
+        formErrors(texts({ GRID_BEHIND: '', GRID_AHEAD: '409' }), noBehind).GRID_AHEAD,
+        'The reach ahead plus the reach behind must be at most 409.6 m.',
+    )
+    const noClearance = without('planner', 'CLEARANCE_RADIUS')
+    assert.equal(formErrors(texts({ CLEARANCE_RADIUS: '', FOOTPRINT_RADIUS: '1' }), noClearance).CLEARANCE_RADIUS, undefined)
+    assert.equal(
+        formErrors(texts({ CLEARANCE_RADIUS: '', FOOTPRINT_RADIUS: '1.5' }), noClearance).CLEARANCE_RADIUS,
+        'Must be no less than the robot radius.',
+    )
+    const noHeight = without('costmap', 'MOUNTING_HEIGHT')
+    assert.equal(
+        formErrors(texts({ MOUNTING_HEIGHT: '', HEADROOM: '-0.9' }), noHeight).HEADROOM,
+        'The height above the floor plus the headroom must be more than 0.15 m.',
+    )
+})
+
+test('a goal range is compared with the reach the service uses when none is stored', () => {
+    const noAhead = without('costmap', 'GRID_AHEAD')
+    assert.match(formWarnings(texts({ GRID_AHEAD: '', VIEW_RANGE: '25' }), noAhead).VIEW_RANGE, /only 20 m ahead/)
+})
+
+test('every number field has the value the service uses when none is stored', () => {
+    for (const f of FIELDS.filter((f) => f.kind === 'number')) assert.equal(typeof f.fallback, 'number', f.key)
+    assert.deepEqual(formErrors(texts(), { costmap: { CELL_SIZE: '0.1' }, planner: { RATE: '5' } }), {})
+})
+
+test('the text entered for a service whose save failed is kept', () => {
+    const entered = texts({ MOUNTING_HEIGHT: '1.4', FOOTPRINT_RADIUS: '0.4' })
+    const kept = keptTexts(entered, ['planner'])
+    assert.equal(kept.FOOTPRINT_RADIUS, '0.4')
+    assert.equal(kept.VIEW_FOV, '120')
+    assert.equal('MOUNTING_HEIGHT' in kept, false)
+    assert.deepEqual(keptTexts(entered, []), {})
+})
+
+test('a number too small for the services to tell from zero is an error', () => {
+    assert.equal(formErrors(texts({ RETENTION: '1e-50' }), STORED).RETENTION, 'The number is too small.')
+    assert.equal(formErrors(texts({ SHADOW_RETENTION: '0' }), STORED).SHADOW_RETENTION, undefined)
+    assert.equal(formErrors(texts({ RETENTION: '1e-30' }), STORED).RETENTION, undefined)
 })

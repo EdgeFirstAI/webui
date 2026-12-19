@@ -24,60 +24,61 @@ const MAX_CLASS = 65535
 /**
  * Fields of the page, in the order shown. `kind` is 'number', 'flag' or
  * 'classes'. A number's range is `min` to `max`, either of them optional;
- * `above` is a lower bound the value must exceed.
+ * `above` is a lower bound the value must exceed; `fallback` is the value
+ * the service uses when none is stored.
  */
 export const FIELDS = Object.freeze([
     {
-        key: 'MOUNTING_HEIGHT', service: 'costmap', section: 'mounting', kind: 'number', unit: 'm', above: 0,
+        key: 'MOUNTING_HEIGHT', service: 'costmap', section: 'mounting', kind: 'number', fallback: 1, unit: 'm', above: 0,
         label: 'Height above the floor',
         help: 'Height of the sensor above the floor, measured to the middle of the camera lens.',
     },
     {
-        key: 'HEADROOM', service: 'costmap', section: 'mounting', kind: 'number', unit: 'm',
+        key: 'HEADROOM', service: 'costmap', section: 'mounting', kind: 'number', fallback: 1, unit: 'm',
         label: 'Headroom',
         help: 'Clearance needed above the sensor. Anything higher than this above the sensor, such as a ceiling '
             + 'or a door frame, is ignored; anything lower blocks the way. A negative value puts the limit below '
             + 'the sensor.',
     },
     {
-        key: 'FOOTPRINT_RADIUS', service: 'planner', section: 'robot', kind: 'number', unit: 'm', above: 0,
+        key: 'FOOTPRINT_RADIUS', service: 'planner', section: 'robot', kind: 'number', fallback: 0.3, unit: 'm', above: 0,
         label: 'Robot radius',
         help: 'Half the robot\'s width. The path never passes closer than this to an obstacle.',
     },
     {
-        key: 'CLEARANCE_RADIUS', service: 'planner', section: 'robot', kind: 'number', unit: 'm', above: 0,
+        key: 'CLEARANCE_RADIUS', service: 'planner', section: 'robot', kind: 'number', fallback: 1, unit: 'm', above: 0,
         label: 'Preferred distance from obstacles',
         help: 'Measured from the middle of the robot, like the robot radius. The path keeps this far away where '
             + 'there is room and goes closer, down to the robot radius, where there is not.',
     },
     {
-        key: 'START_FREE_RADIUS', service: 'planner', section: 'robot', kind: 'number', unit: 'm', min: 0,
+        key: 'START_FREE_RADIUS', service: 'planner', section: 'robot', kind: 'number', fallback: 1, unit: 'm', min: 0,
         label: 'Free radius round the robot',
         help: 'Radius round the robot where floor the sensor cannot see is treated as free. Obstacles seen inside '
             + 'it still block.',
     },
     {
-        key: 'GRID_AHEAD', service: 'costmap', section: 'map', kind: 'number', unit: 'm', above: 0,
+        key: 'GRID_AHEAD', service: 'costmap', section: 'map', kind: 'number', fallback: 20, unit: 'm', above: 0,
         label: 'Map reach ahead',
         help: 'How far the map reaches in front of the robot.',
     },
     {
-        key: 'GRID_BEHIND', service: 'costmap', section: 'map', kind: 'number', unit: 'm', min: 0,
+        key: 'GRID_BEHIND', service: 'costmap', section: 'map', kind: 'number', fallback: 1, unit: 'm', min: 0,
         label: 'Map reach behind',
         help: 'How far the map reaches behind the robot.',
     },
     {
-        key: 'GRID_SIDE', service: 'costmap', section: 'map', kind: 'number', unit: 'm', above: 0,
+        key: 'GRID_SIDE', service: 'costmap', section: 'map', kind: 'number', fallback: 10, unit: 'm', above: 0,
         label: 'Map reach to each side',
         help: 'How far the map reaches to the left and to the right of the robot.',
     },
     {
-        key: 'RETENTION', service: 'costmap', section: 'map', kind: 'number', unit: 's', above: 0,
+        key: 'RETENTION', service: 'costmap', section: 'map', kind: 'number', fallback: 2, unit: 's', above: 0,
         label: 'Memory of unseen floor',
         help: 'How long the map remembers a spot it can no longer see.',
     },
     {
-        key: 'SHADOW_RETENTION', service: 'costmap', section: 'map', kind: 'number', unit: 's', min: 0,
+        key: 'SHADOW_RETENTION', service: 'costmap', section: 'map', kind: 'number', fallback: 0, unit: 's', min: 0,
         label: 'Memory of floor behind obstacles',
         help: 'How long floor hidden behind an obstacle, such as a person, stays usable before it becomes unknown. '
             + '0 turns this off.',
@@ -89,17 +90,17 @@ export const FIELDS = Object.freeze([
             + 'vision model separated by commas, such as 0 for the first label. Empty keeps every class.',
     },
     {
-        key: 'VIEW_RANGE', service: 'planner', section: 'planning', kind: 'number', unit: 'm', above: 0,
+        key: 'VIEW_RANGE', service: 'planner', section: 'planning', kind: 'number', fallback: 10, unit: 'm', above: 0,
         label: 'Goal range',
         help: 'Farthest distance at which the floor counts as seen. Goals farther away are refused.',
     },
     {
-        key: 'VIEW_FOV', service: 'planner', section: 'planning', kind: 'number', unit: '°', above: 0, max: 360,
+        key: 'VIEW_FOV', service: 'planner', section: 'planning', kind: 'number', fallback: 120, unit: '°', above: 0, max: 360,
         label: 'Field of view',
         help: 'Angle of the wedge of floor the sensor sees, centred straight ahead. Goals outside it are refused.',
     },
     {
-        key: 'HIDDEN_COST', service: 'planner', section: 'planning', kind: 'number', min: 1, max: 4,
+        key: 'HIDDEN_COST', service: 'planner', section: 'planning', kind: 'number', fallback: 4, min: 1, max: 4,
         label: 'Avoidance of hidden floor',
         help: 'How strongly the path avoids floor that has been hidden for a while: 1 treats it like open floor, '
             + '4 avoids it most.',
@@ -117,7 +118,7 @@ export const FIELDS = Object.freeze([
 ])
 
 const TRUE_SPELLINGS = new Set(['true', 'yes', 'on', '1'])
-const NUMBER_TEXT = /^[+-]?(\d+\.?\d*|\.\d+)$/
+const NUMBER_TEXT = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/
 
 function storedText(field, stored) {
     const value = stored?.[field.service]?.[field.key]
@@ -172,6 +173,8 @@ function untouched(field, texts, stored) {
     return String(texts[field.key] ?? '').trim() === '' && storedText(field, stored).trim() === ''
 }
 
+const hasSettings = (service, stored) => Object.keys(stored?.[service] ?? {}).length > 0
+
 function checked(texts, stored) {
     const errors = {}
     const values = {}
@@ -182,10 +185,22 @@ function checked(texts, stored) {
             }
             continue
         }
-        if (field.kind !== 'number' || untouched(field, texts, stored)) continue
+        if (field.kind !== 'number') continue
+        if (untouched(field, texts, stored)) {
+            if (hasSettings(field.service, stored)) values[field.key] = field.fallback
+            continue
+        }
         const value = numberOf(texts[field.key])
         if (value === null) {
             errors[field.key] = 'Enter a number.'
+            continue
+        }
+        if (!Number.isFinite(Math.fround(value))) {
+            errors[field.key] = 'The number is too large.'
+            continue
+        }
+        if (value !== 0 && Math.fround(value) === 0) {
+            errors[field.key] = 'The number is too small.'
             continue
         }
         const error = numberError(field, value)
@@ -204,7 +219,8 @@ function checked(texts, stored) {
  * @param {Object<string, string>} texts - Entered text by field key.
  * @param {Object<string, Object<string, string>>} stored - Settings of each service, by service name.
  * @returns {Object<string, string>} One sentence per field in error, by field key; empty when the
- *   values can be saved. A number field left empty with nothing stored is not an error.
+ *   values can be saved. A number field left empty with nothing stored is not an error, and is
+ *   checked against the other fields at its `fallback` when its service has settings.
  */
 export function formErrors(texts, stored) {
     const { errors, values, cell, tolerance, settled } = checked(texts, stored)
@@ -283,6 +299,20 @@ export function changedValues(stored, texts) {
         changed[field.service][field.key] = entered
     }
     return changed
+}
+
+/**
+ * Entered text to put back after the stored settings are read again.
+ * @param {Object<string, string>} texts - Entered text by field key.
+ * @param {string[]} failed - Names of the services whose save did not succeed.
+ * @returns {Object<string, string>} The entered text of those services' fields, by field key.
+ */
+export function keptTexts(texts, failed) {
+    const kept = {}
+    for (const field of FIELDS) {
+        if (failed.includes(field.service) && texts[field.key] != null) kept[field.key] = texts[field.key]
+    }
+    return kept
 }
 
 /**

@@ -269,7 +269,9 @@
     </div>
 
     <script type="module">
-        import { FIELDS, SECTIONS, SERVICES, shownText, formErrors, formWarnings, changedValues, classNames, saveSummary } from '../js/navConfig.js'
+        import {
+            FIELDS, SECTIONS, SERVICES, shownText, formErrors, formWarnings, changedValues, classNames, keptTexts, saveSummary,
+        } from '../js/navConfig.js'
         import { CODECS } from '../js/navCodec.js'
 
         const sections = document.getElementById('sections')
@@ -280,6 +282,7 @@
 
         let stored = {}
         let labels = []
+        let saving = false
 
         const element = (tag, properties = {}, children = []) => {
             const node = Object.assign(document.createElement(tag), properties)
@@ -296,6 +299,7 @@
             }
             const input = element('input', { id: field.key, type: 'text', autocomplete: 'off', spellcheck: false })
             input.inputMode = field.kind === 'number' ? 'decimal' : 'numeric'
+            if (field.fallback != null) input.placeholder = String(field.fallback)
             return input
         }
 
@@ -347,11 +351,11 @@
             }
             const summary = saveSummary(errors, changedValues(stored, texts))
             saveButton.textContent = summary.button
-            saveButton.disabled = !summary.ready
+            saveButton.disabled = saving || !summary.ready
             saveNote.textContent = summary.note
         }
 
-        async function load() {
+        async function load(kept = {}) {
             const answers = await Promise.all(SERVICES.map(async (service) => {
                 try {
                     const response = await fetch(`/api/config/${service}`)
@@ -370,7 +374,7 @@
             for (const field of FIELDS) {
                 const input = document.getElementById(field.key)
                 input.disabled = !available(field.service)
-                input.value = shownText(field, stored)
+                input.value = kept[field.key] ?? shownText(field, stored)
             }
             refresh()
         }
@@ -379,17 +383,27 @@
         sections.addEventListener('change', refresh)
 
         saveButton.addEventListener('click', async () => {
+            if (saving) return
             const texts = enteredTexts()
             if (Object.keys(formErrors(texts, stored)).length > 0) return
             const changed = changedValues(stored, texts)
+            saving = true
+            saveButton.disabled = true
             loadingOverlay.style.display = 'block'
-            for (const service of SERVICES) {
-                if (!changed[service]) continue
-                const result = await window.saveServiceConfig(service, changed[service])
-                window.showToast(result.message, result.level)
+            const failed = []
+            try {
+                for (const service of SERVICES) {
+                    if (!changed[service]) continue
+                    const result = await window.saveServiceConfig(service, changed[service])
+                    window.showToast(result.message, result.level)
+                    if (!result.ok) failed.push(service)
+                }
+                await load(keptTexts(texts, failed))
+            } finally {
+                saving = false
+                loadingOverlay.style.display = 'none'
+                refresh()
             }
-            await load()
-            loadingOverlay.style.display = 'none'
         })
 
         function readLabels() {
