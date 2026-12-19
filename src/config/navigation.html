@@ -1,0 +1,421 @@
+<!--
+  Copyright (C) 2025 Au-Zone Technologies Inc. All Rights Reserved.
+  SPDX-License-Identifier: Apache-2.0
+-->
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Navigation Settings</title>
+    <link href="../css/styles.css" rel="stylesheet">
+    <link href="../css/full.css" rel="stylesheet" type="text/css" />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap">
+    <script src="../js/tailwind.js"></script>
+    <script src="../js/theme.js"></script>
+    <script src="../js/neuralMesh.js"></script>
+    <script src="../js/toast.js"></script>
+    <script src="../js/navbar.js"></script>
+    <script src="../js/serviceCache.js"></script>
+    <script src="../js/configSave.js"></script>
+    <script src="../js/status.js"></script>
+    <style>
+        body {
+            font-family: 'Roboto', sans-serif;
+            background-color: var(--color-bg-base);
+            margin: 0;
+            display: flex;
+            flex-direction: column;
+            min-height: 100vh;
+        }
+
+        main {
+            flex: 1;
+            padding: 20px;
+            display: flex;
+            justify-content: center;
+            background-color: var(--color-card-bg);
+            overflow-y: auto;
+        }
+
+        .container {
+            width: 100%;
+            max-width: 720px;
+            padding: 20px;
+            padding-bottom: 100px;
+            border-radius: 8px;
+            box-shadow: 0 4px 8px var(--color-shadow);
+            background-color: var(--color-card-bg);
+            margin: auto 0;
+        }
+
+        h2 {
+            text-align: center;
+            margin-bottom: 8px;
+            color: var(--color-text-primary);
+            font-size: 24px;
+        }
+
+        label {
+            font-weight: 500;
+            color: var(--color-text-primary);
+        }
+
+        .comment {
+            font-style: italic;
+            color: var(--color-text-muted);
+            margin-bottom: 16px;
+            font-size: 14px;
+        }
+
+        .form-group {
+            margin-bottom: 16px;
+        }
+
+        .form-group .comment {
+            margin: 6px 0 0;
+        }
+
+        .field-heading {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            gap: 12px;
+            margin-bottom: 8px;
+        }
+
+        .field-key {
+            font-family: monospace;
+            font-size: 12px;
+            color: var(--color-text-muted);
+        }
+
+        .form-group input,
+        .form-group select {
+            width: 100%;
+            padding: 12px;
+            border-radius: 4px;
+            border: 1px solid var(--color-border);
+            font-size: 16px;
+            background-color: var(--color-bg-surface);
+            color: var(--color-text-primary);
+        }
+
+        .form-group input:focus,
+        .form-group select:focus {
+            border-color: var(--brand-gold);
+            outline: none;
+        }
+
+        .form-group input:disabled,
+        .form-group select:disabled {
+            opacity: 0.5;
+        }
+
+        .form-group.invalid input {
+            border-color: #ef4444;
+        }
+
+        .field-error {
+            color: #ef4444;
+            font-size: 14px;
+            margin-top: 6px;
+        }
+
+        .field-error:empty,
+        .field-note:empty {
+            display: none;
+        }
+
+        .field-note {
+            color: var(--color-text-primary);
+            font-size: 14px;
+            margin-top: 6px;
+        }
+
+        .field-note.warning {
+            padding: 6px 10px;
+            border-radius: 6px;
+            background: rgba(234, 179, 8, 0.15);
+            border: 1px solid rgba(234, 179, 8, 0.4);
+        }
+
+        .warning-banner {
+            padding: 12px;
+            margin-bottom: 16px;
+            border-radius: 6px;
+            background: rgba(234, 179, 8, 0.15);
+            border: 1px solid rgba(234, 179, 8, 0.4);
+            color: var(--color-text-primary);
+            font-size: 14px;
+        }
+
+        .warning-banner[hidden] {
+            display: none;
+        }
+
+        details.config-section {
+            margin-bottom: 16px;
+            border: 1px solid var(--color-border);
+            border-radius: 8px;
+            padding: 12px 16px;
+            background: var(--color-bg-surface);
+        }
+
+        details.config-section summary {
+            cursor: pointer;
+            font-weight: 600;
+            color: var(--color-text-primary);
+            list-style-position: outside;
+        }
+
+        details.config-section[open] summary {
+            margin-bottom: 12px;
+        }
+
+        .loading-overlay {
+            display: none;
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.5);
+            z-index: 1000;
+        }
+
+        .loading-content {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: var(--color-card-bg);
+            padding: 20px;
+            border-radius: 8px;
+            text-align: center;
+            color: var(--color-text-primary);
+        }
+
+        .loading-spinner {
+            width: 40px;
+            height: 40px;
+            margin: 0 auto 10px;
+            border: 4px solid var(--color-border);
+            border-top: 4px solid var(--brand-navy);
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+
+        .button-container {
+            position: sticky;
+            bottom: 20px;
+            width: 100%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 8px;
+            padding: 10px;
+            background: linear-gradient(to top, var(--color-card-bg) 60%, transparent);
+        }
+
+        .button-container .comment {
+            margin: 0;
+            text-align: center;
+        }
+
+        button#saveConfig {
+            width: 100%;
+            max-width: 400px;
+        }
+
+        button#saveConfig:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+    </style>
+</head>
+
+<body>
+    <main class="bg-neural">
+        <div class="container">
+            <h2>Navigation Settings</h2>
+            <p class="comment">How the module is mounted, the size of the robot, and how the map and the path are
+                made. Saving restarts the service whose settings changed. A value the service does not accept stops
+                it from starting, so the page checks each value before it saves.</p>
+
+            <div id="missing-warning" class="warning-banner" data-testid="navigation-missing-warning" hidden></div>
+
+            <div id="sections"></div>
+
+            <div class="button-container">
+                <button id="saveConfig" class="btn-primary btn-block" data-testid="navigation-save" disabled>No
+                    changes</button>
+                <div id="saveNote" class="comment" data-testid="navigation-save-note"></div>
+            </div>
+        </div>
+    </main>
+
+    <div class="loading-overlay" id="loadingOverlay">
+        <div class="loading-content">
+            <div class="loading-spinner"></div>
+            <div>Saving configuration...</div>
+        </div>
+    </div>
+
+    <script type="module">
+        import { FIELDS, SECTIONS, SERVICES, shownText, formErrors, formWarnings, changedValues, classNames, saveSummary } from '../js/navConfig.js'
+        import { CODECS } from '../js/navCodec.js'
+
+        const sections = document.getElementById('sections')
+        const saveButton = document.getElementById('saveConfig')
+        const saveNote = document.getElementById('saveNote')
+        const missingWarning = document.getElementById('missing-warning')
+        const loadingOverlay = document.getElementById('loadingOverlay')
+
+        let stored = {}
+        let labels = []
+
+        const element = (tag, properties = {}, children = []) => {
+            const node = Object.assign(document.createElement(tag), properties)
+            node.append(...children)
+            return node
+        }
+
+        function control(field) {
+            if (field.kind === 'flag') {
+                return element('select', { id: field.key }, [
+                    element('option', { value: 'true', textContent: 'Yes' }),
+                    element('option', { value: 'false', textContent: 'No' }),
+                ])
+            }
+            const input = element('input', { id: field.key, type: 'text', autocomplete: 'off', spellcheck: false })
+            input.inputMode = field.kind === 'number' ? 'decimal' : 'numeric'
+            return input
+        }
+
+        function group(field) {
+            const title = field.unit ? `${field.label} (${field.unit})` : field.label
+            const node = element('div', { className: 'form-group' }, [
+                element('div', { className: 'field-heading' }, [
+                    element('label', { htmlFor: field.key, textContent: title }),
+                    element('span', { className: 'field-key', textContent: field.key }),
+                ]),
+                control(field),
+                element('div', { className: 'field-note', id: `${field.key}-note` }),
+                element('div', { className: 'field-error', id: `${field.key}-error` }),
+                element('div', { className: 'comment', textContent: field.help }),
+            ])
+            node.dataset.field = field.key
+            node.dataset.testid = `navigation-field-${field.key}`
+            return node
+        }
+
+        for (const section of SECTIONS) {
+            const fields = FIELDS.filter((field) => field.section === section.id)
+            sections.append(element('details', { className: 'config-section', open: true }, [
+                element('summary', { textContent: section.title }),
+                ...fields.map(group),
+            ]))
+        }
+
+        const available = (service) => Object.keys(stored[service] ?? {}).length > 0
+        const offered = () => FIELDS.filter((field) => available(field.service))
+        const enteredTexts = () => Object.fromEntries(offered().map((field) => [field.key, document.getElementById(field.key).value]))
+
+        function refresh() {
+            const texts = enteredTexts()
+            const errors = formErrors(texts, stored)
+            const warnings = formWarnings(texts, stored)
+            for (const field of FIELDS) {
+                const error = available(field.service) ? errors[field.key] ?? '' : ''
+                document.getElementById(`${field.key}-error`).textContent = error
+                document.querySelector(`[data-field="${field.key}"]`).classList.toggle('invalid', error !== '')
+                let note = error === '' ? warnings[field.key] ?? '' : ''
+                if (field.kind === 'classes' && labels.length) {
+                    const names = classNames(texts[field.key] ?? '', labels)
+                    note = names ? `Kept: ${names}` : ''
+                }
+                const noteElement = document.getElementById(`${field.key}-note`)
+                noteElement.textContent = note
+                noteElement.classList.toggle('warning', note !== '' && field.kind !== 'classes')
+            }
+            const summary = saveSummary(errors, changedValues(stored, texts))
+            saveButton.textContent = summary.button
+            saveButton.disabled = !summary.ready
+            saveNote.textContent = summary.note
+        }
+
+        async function load() {
+            const answers = await Promise.all(SERVICES.map(async (service) => {
+                try {
+                    const response = await fetch(`/api/config/${service}`)
+                    return [service, response.ok ? await response.json() : {}]
+                } catch (error) {
+                    console.error(`Error reading the ${service} configuration:`, error)
+                    return [service, {}]
+                }
+            }))
+            stored = Object.fromEntries(answers)
+            const missing = SERVICES.filter((service) => !available(service))
+            missingWarning.hidden = missing.length === 0
+            missingWarning.textContent = missing.length
+                ? `No settings were found for ${missing.join(' and ')} on this device, so ${missing.length > 1 ? 'their' : 'its'} settings cannot be changed here.`
+                : ''
+            for (const field of FIELDS) {
+                const input = document.getElementById(field.key)
+                input.disabled = !available(field.service)
+                input.value = shownText(field, stored)
+            }
+            refresh()
+        }
+
+        sections.addEventListener('input', refresh)
+        sections.addEventListener('change', refresh)
+
+        saveButton.addEventListener('click', async () => {
+            const texts = enteredTexts()
+            if (Object.keys(formErrors(texts, stored)).length > 0) return
+            const changed = changedValues(stored, texts)
+            loadingOverlay.style.display = 'block'
+            for (const service of SERVICES) {
+                if (!changed[service]) continue
+                const result = await window.saveServiceConfig(service, changed[service])
+                window.showToast(result.message, result.level)
+            }
+            await load()
+            loadingOverlay.style.display = 'none'
+        })
+
+        function readLabels() {
+            const scheme = location.protocol === 'https:' ? 'wss' : 'ws'
+            const socket = new WebSocket(`${scheme}://${location.host}/api/rt/model/info/`)
+            socket.binaryType = 'arraybuffer'
+            socket.onmessage = (event) => {
+                try {
+                    labels = CODECS['model/info'].decode(event.data) ?? []
+                } catch (error) {
+                    console.error('Error reading the model labels:', error)
+                    return
+                }
+                socket.close()
+                refresh()
+            }
+        }
+
+        window.addEventListener('DOMContentLoaded', () => {
+            initNavbar('Navigation Settings')
+            NeuralMesh.init()
+        })
+
+        load()
+        readLabels()
+    </script>
+</body>
+
+</html>
