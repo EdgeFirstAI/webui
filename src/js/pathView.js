@@ -147,7 +147,7 @@ function drawRibbonPart(ctx, s, points, alpha) {
 function drawRibbon(ctx, s) {
     const { plan, plannerState, planIncomplete, clearLength } = s.vm
     if (plan.length < 2) return
-    if (plannerState === 'following' || planIncomplete) {
+    if (plannerState === 'following' || plannerState === 'no_goal' || planIncomplete) {
         drawRibbonPart(ctx, s, plan, SOLID_ALPHA)
     } else if (plannerState === 'replanning') {
         const { head, tail } = splitPath(plan, clearLength)

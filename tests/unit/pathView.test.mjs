@@ -282,6 +282,12 @@ test('an incomplete plan is drawn as a ribbon', () => {
     assert.equal(fills(calls).filter((f) => f.fillStyle === 'plan').length, 0)
 })
 
+test('the path planned with no goal is drawn as a ribbon', () => {
+    const { ctx, calls } = recorder()
+    drawPath(ctx, SIZE, viewModel({ plan: PLAN, plannerState: 'no_goal' }), SETTINGS, COLORS)
+    assert.equal(fills(calls).filter((f) => f.fillStyle === 'plan').length, 1)
+})
+
 function ribbonPolygons(plan, settings) {
     const { ctx, calls } = recorder()
     const vm = viewModel({ plan })

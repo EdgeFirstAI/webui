@@ -10,7 +10,7 @@ export const LAYOUTS = ['split', 'tabs', 'inset']
 const TABS = ['path', 'map']
 
 /**
- * Default settings. `wedgeRangeM: null` means the grid's extent; angles in degrees, lengths in metres.
+ * Default settings. `wedgeRangeM: null` means as far as the grid corner farthest from the module; angles in degrees, lengths in metres.
  */
 export const DEFAULT_NAV_SETTINGS = Object.freeze({
     layout: 'split',

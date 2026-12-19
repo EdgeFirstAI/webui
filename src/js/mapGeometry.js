@@ -16,7 +16,8 @@ function yawOf(q) {
  *   pointToCell: function(number, number): ({col: number, row: number}|null),
  *   corners: function(): {x: number, y: number}[],
  *   contains: function(number, number): boolean,
- *   extentM: number}}
+ *   reachM: function(number, number): number}}
+ *   reachM(x, y) is the distance in metres from a point to the grid corner farthest from it.
  */
 export function gridFrame(info) {
     const { resolution, width, height, origin } = info
@@ -42,9 +43,9 @@ export function gridFrame(info) {
         localToFrame(width * resolution, height * resolution),
         localToFrame(0, height * resolution),
     ]
-    const extentM = Math.max(...corners().map((p) => Math.hypot(p.x, p.y)))
+    const reachM = (x, y) => Math.max(...corners().map((p) => Math.hypot(p.x - x, p.y - y)))
 
-    return { width, height, resolution, cellToPoint, pointToCell, corners, contains: (x, y) => pointToCell(x, y) !== null, extentM }
+    return { width, height, resolution, cellToPoint, pointToCell, corners, contains: (x, y) => pointToCell(x, y) !== null, reachM }
 }
 
 /**
@@ -162,4 +163,22 @@ export function inWedge(x, y, { fovRad, rangeM, origin = { x: 0, y: 0 }, yaw = 0
     let d = Math.atan2(dy, dx) - yaw
     d = Math.atan2(Math.sin(d), Math.cos(d))
     return Math.abs(d) <= fovRad / 2
+}
+
+/**
+ * The sector the sensors see from the module, as wedgePolygon and inWedge options.
+ * @param {{wedgeFovDeg: number, wedgeRangeM: (number|null)}} settings Degrees and metres; a null range means as
+ *   far as the grid corner farthest from the module.
+ * @param {{reachM: function(number, number): number}} gridInfoFrame A gridFrame result.
+ * @param {{x: number, y: number, yaw: number}|null} pose Module position and heading, metres and radians.
+ * @returns {{fovRad: number, rangeM: number, origin: {x: number, y: number}, yaw: number}|null} null without a pose.
+ */
+export function viewWedge(settings, gridInfoFrame, pose) {
+    if (!pose) return null
+    return {
+        fovRad: (settings.wedgeFovDeg * Math.PI) / 180,
+        rangeM: settings.wedgeRangeM ?? gridInfoFrame.reachM(pose.x, pose.y),
+        origin: { x: pose.x, y: pose.y },
+        yaw: pose.yaw,
+    }
 }

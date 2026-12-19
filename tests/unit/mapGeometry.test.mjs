@@ -54,9 +54,10 @@ test('points outside the grid give no cell', () => {
     assert.equal(g.contains(0, 0), false)
 })
 
-test('extent is the largest corner distance from the frame origin', () => {
+test('reach is the largest corner distance from a point', () => {
     const g = gridFrame(info())
-    close(g.extentM, Math.hypot(-2, -10))
+    close(g.reachM(0, 0), Math.hypot(-2, -10))
+    close(g.reachM(-2, -10), Math.hypot(0.3, 0.2))
 })
 
 test('forward is up and left is left', () => {

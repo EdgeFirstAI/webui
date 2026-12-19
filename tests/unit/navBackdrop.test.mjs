@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createLiveBackdrop, createMockBackdrop } from '../../src/js/navBackdrop.js'
+import { createLiveBackdrop, createMockBackdrop, VIDEO_STALL_MS } from '../../src/js/navBackdrop.js'
 import { createFrameTree } from '../../src/js/frameTree.js'
 
 const SIZE = { widthPx: 960, heightPx: 540 }
@@ -100,4 +100,54 @@ test('the live backdrop waits while the video has no frame', () => {
     backdrop.paint(ctx, SIZE, cameraViewModel(), COLORS)
     assert.deepEqual(texts(calls), ['Waiting for camera'])
     assert.deepEqual(drawn(calls), [])
+})
+
+function stoppableVideo() {
+    const image = { width: 1280, height: 720 }
+    const state = { stamp: 1700000000000, t: 0 }
+    const backdrop = createLiveBackdrop({ displayStampMs: () => state.stamp, frame: () => image }, { now: () => state.t })
+    const poll = (untilMs) => {
+        let stamp = backdrop.displayStampMs()
+        while (state.t < untilMs) {
+            state.t = Math.min(state.t + 16, untilMs)
+            stamp = backdrop.displayStampMs()
+        }
+        return stamp
+    }
+    return { backdrop, state, poll }
+}
+
+test(`a live video showing one frame for more than ${VIDEO_STALL_MS} ms has no display stamp and no picture`, () => {
+    const { backdrop, state, poll } = stoppableVideo()
+    assert.equal(poll(VIDEO_STALL_MS), 1700000000000)
+    const shown = recorder()
+    assert.equal(backdrop.paint(shown.ctx, SIZE, cameraViewModel(), COLORS), true)
+    assert.equal(drawn(shown.calls).length, 1)
+
+    assert.equal(poll(VIDEO_STALL_MS + 1), null)
+    const stopped = recorder()
+    assert.equal(backdrop.paint(stopped.ctx, SIZE, cameraViewModel(), COLORS), false)
+    assert.deepEqual(texts(stopped.calls), ['Waiting for camera'])
+    assert.deepEqual(drawn(stopped.calls), [])
+
+    state.stamp += 33
+    assert.equal(poll(VIDEO_STALL_MS + 17), 1700000000033)
+    assert.equal(backdrop.paint(recorder().ctx, SIZE, cameraViewModel(), COLORS), true)
+})
+
+test('a pause in asking for the display stamp does not count as a stopped video', () => {
+    const { backdrop, state, poll } = stoppableVideo()
+    poll(200)
+    state.t = 60000
+    assert.equal(backdrop.displayStampMs(), 1700000000000)
+    assert.equal(poll(60000 + VIDEO_STALL_MS), 1700000000000)
+    assert.equal(poll(60000 + VIDEO_STALL_MS + 1), null)
+})
+
+test('paint says whether it painted a picture of the camera\'s view', () => {
+    const waiting = createLiveBackdrop(video(null, null))
+    assert.equal(waiting.paint(recorder().ctx, SIZE, cameraViewModel(), COLORS), false)
+    const mock = createMockBackdrop(mockTransport(0))
+    assert.equal(mock.paint(recorder().ctx, SIZE, cameraViewModel(), COLORS), true)
+    assert.equal(mock.paint(recorder().ctx, SIZE, { ...cameraViewModel(), camera: null }, COLORS), false)
 })

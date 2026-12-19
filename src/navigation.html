@@ -299,7 +299,7 @@
             display: none;
         }
 
-        #navigation-root:not([data-layout="tabs"][data-tab="map"]) .nav-map [data-banner="obstructed"] {
+        #navigation-root:not([data-layout="tabs"][data-tab="map"]) .nav-map [data-banner] {
             display: none;
         }
 
@@ -417,7 +417,7 @@
                 <canvas id="navigation-canvas-path" data-testid="navigation-canvas-path"></canvas>
                 <div class="nav-notes">
                     <div class="nav-banner nav-banner-warning" data-banner="obstructed" data-testid="navigation-banner-obstructed-path" role="alert" hidden>Sensor obstructed: something close to the module is blocking its view</div>
-                    <div id="navigation-banner-state" class="nav-banner" data-testid="navigation-banner-state" role="status" hidden></div>
+                    <div class="nav-banner" data-banner="state" data-testid="navigation-banner-state" role="status" hidden></div>
                     <div id="navigation-note-pinhole" class="nav-note" data-testid="navigation-note-pinhole" hidden>Lens distortion not applied: the overlay is approximate toward the image edges</div>
                     <div id="navigation-note-frames" class="nav-note" data-testid="navigation-note-frames" hidden></div>
                 </div>
@@ -427,6 +427,7 @@
                 <canvas id="navigation-canvas-map" data-testid="navigation-canvas-map"></canvas>
                 <div class="nav-notes">
                     <div class="nav-banner nav-banner-warning" data-banner="obstructed" data-testid="navigation-banner-obstructed-map" role="alert" hidden>Sensor obstructed: something close to the module is blocking its view</div>
+                    <div class="nav-banner" data-banner="state" data-testid="navigation-banner-state-map" role="status" hidden></div>
                     <div id="navigation-note-map" class="nav-note" data-testid="navigation-note-map" role="status" hidden>Map stale</div>
                 </div>
             </section>

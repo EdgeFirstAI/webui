@@ -286,3 +286,12 @@ test('an incomplete plan is drawn dashed and a complete one solid', () => {
     assert.deepEqual(dashes(fullViewModel()), [])
     assert.deepEqual(dashes({ ...fullViewModel(), planIncomplete: true }), [2])
 })
+
+test('the range scale reaches the grid corner farthest from the module', () => {
+    const { ctx, calls } = recorder()
+    const vm = viewModel(grid({ x: -10, y: -10 }), { module: { x: -9, y: 0, yaw: 0 } })
+    drawMap(ctx, SIZE, vm, settings(), COLORS, canvasFactory().create)
+    const ranges = calls.filter((c) => c.op === 'fillText').map((c) => Number.parseFloat(c.args[0]))
+    assert.ok(Math.max(...ranges) > Math.hypot(10, 10), `${ranges}`)
+    assert.ok(Math.max(...ranges) <= Math.hypot(19, 10), `${ranges}`)
+})

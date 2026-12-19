@@ -3,11 +3,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-    canvasPoint, checkGoalClick, clearGoal, goalFromClick, goalWedge, isClick, refusalText, requestGoal, sendGoalClick,
+    canvasPoint, checkGoalClick, clearGoal, createGoalRequests, goalFromClick, isClick, refusalText, requestGoal, sendGoalClick,
     GOAL_PATH,
 } from '../../src/js/navGoal.js'
 import { GOAL_PATH as MOCK_GOAL_PATH } from '../../src/js/mockTransport.js'
-import { gridFrame } from '../../src/js/mapGeometry.js'
+import { gridFrame, viewWedge } from '../../src/js/mapGeometry.js'
 
 const close = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`)
 
@@ -43,20 +43,30 @@ test('isClick accepts a release within the slop and refuses one beyond it', () =
     assert.equal(isClick(null, { x: 0, y: 0 }), false)
 })
 
-test('goalWedge takes the field of view in radians and the module pose', () => {
-    const wedge = goalWedge({ wedgeFovDeg: 90, wedgeRangeM: 7 }, FRAME, { x: 1, y: 2, yaw: 0.5 })
+test('viewWedge takes the field of view in radians and the module pose', () => {
+    const wedge = viewWedge({ wedgeFovDeg: 90, wedgeRangeM: 7 }, FRAME, { x: 1, y: 2, yaw: 0.5 })
     close(wedge.fovRad, Math.PI / 2)
     assert.equal(wedge.rangeM, 7)
     assert.deepEqual(wedge.origin, { x: 1, y: 2 })
     assert.equal(wedge.yaw, 0.5)
 })
 
-test('goalWedge ranges to the grid extent when no range is set', () => {
-    assert.equal(goalWedge(SETTINGS, FRAME, POSE).rangeM, FRAME.extentM)
+test('viewWedge ranges to the grid corner farthest from the module when no range is set', () => {
+    close(viewWedge(SETTINGS, FRAME, POSE).rangeM, Math.hypot(18, 10))
+    close(viewWedge(SETTINGS, FRAME, { x: 10, y: 0, yaw: 0 }).rangeM, Math.hypot(12, 10))
 })
 
-test('goalWedge is null without a pose', () => {
-    assert.equal(goalWedge(SETTINGS, FRAME, null), null)
+test('a goal across the grid from a module near its edge is in range', () => {
+    const centred = gridFrame({
+        resolution: 0.1, width: 200, height: 200,
+        origin: { position: { x: -10, y: -10, z: 0 }, orientation: { x: 0, y: 0, z: 0, w: 1 } },
+    })
+    const check = checkGoalClick({ x: 9, y: 0 }, { settings: SETTINGS, gridInfoFrame: centred, pose: { x: -9, y: 0, yaw: 0 } })
+    assert.deepEqual(check, { ok: true })
+})
+
+test('viewWedge is null without a pose', () => {
+    assert.equal(viewWedge(SETTINGS, FRAME, null), null)
 })
 
 test('refusalText gives the toast of each refusal', () => {
@@ -183,4 +193,57 @@ test('sendGoalClick posts a goal that passes and reports a failed request', asyn
     assert.deepEqual(accepted.calls, [{ method: 'POST', path: GOAL_PATH, body: { frame_id: 'odom', x: 5, y: 1, yaw: 0 } }])
     const failing = stubSource(() => Promise.resolve({ status: 500, body: null }))
     assert.deepEqual(await sendGoalClick(failing, click, context), { ok: false, reason: 'not_sent' })
+})
+
+function slowSource() {
+    const calls = []
+    return {
+        calls,
+        request(method, path, body) {
+            return new Promise((resolve) => calls.push({ method, path, body, answer: (status) => resolve({ status, body: null }) }))
+        },
+    }
+}
+const settled = () => new Promise((resolve) => setTimeout(resolve, 0))
+const CLICK = { view: 'map', x: 1, y: 2, drawn: mapAt({ x: 5, y: 1 }) }
+const CONTEXT = { viewModel: VIEW_MODEL, settings: SETTINGS }
+
+test('a clear asked for while a goal is being sent goes out after the goal is answered', async () => {
+    const source = slowSource()
+    const requests = createGoalRequests(source)
+    const sent = requests.send(CLICK, CONTEXT)
+    const cleared = requests.clear()
+    await settled()
+    assert.deepEqual(source.calls.map((c) => c.method), ['POST'])
+    source.calls[0].answer(200)
+    await settled()
+    assert.deepEqual(source.calls.map((c) => c.method), ['POST', 'DELETE'])
+    source.calls[1].answer(204)
+    assert.deepEqual(await sent, { ok: true })
+    assert.equal(await cleared, true)
+})
+
+test('a goal asked for while a clear is being sent goes out after the clear is answered, even a failed one', async () => {
+    const source = slowSource()
+    const requests = createGoalRequests(source)
+    const cleared = requests.clear()
+    const sent = requests.send(CLICK, CONTEXT)
+    await settled()
+    assert.deepEqual(source.calls.map((c) => c.method), ['DELETE'])
+    source.calls[0].answer(500)
+    await settled()
+    assert.deepEqual(source.calls.map((c) => c.method), ['DELETE', 'POST'])
+    source.calls[1].answer(200)
+    assert.equal(await cleared, false)
+    assert.deepEqual(await sent, { ok: true })
+})
+
+test('a refused click is answered at once and sends nothing', async () => {
+    const source = slowSource()
+    const requests = createGoalRequests(source)
+    requests.clear()
+    const refused = await requests.send({ view: 'path', x: 1, y: 2, drawn: null }, CONTEXT)
+    assert.deepEqual(refused, { ok: false, reason: 'no_camera' })
+    await settled()
+    assert.deepEqual(source.calls.map((c) => c.method), ['DELETE'])
 })

@@ -1,6 +1,6 @@
 // Copyright (C) 2025 Au-Zone Technologies Inc. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
-import { aheadOf, boundsOf, createMapView, wedgePolygon } from './mapGeometry.js'
+import { aheadOf, boundsOf, createMapView, viewWedge, wedgePolygon } from './mapGeometry.js'
 import { gridToRgba, isRemembered } from './gridImage.js'
 
 const SCALE_STEPS_M = [0.5, 1, 2, 5, 10, 20, 50, 100]
@@ -215,7 +215,7 @@ function drawFootprint(ctx, view, s) {
 
 function drawWedge(ctx, view, s) {
     if (!s.pose) return
-    tracePath(ctx, view, wedgePolygon({ ...s.wedge, origin: s.pose, yaw: s.pose.yaw }), true)
+    tracePath(ctx, view, wedgePolygon(s.wedge), true)
     ctx.globalAlpha = 0.08
     ctx.fillStyle = s.colors.wedge
     ctx.fill()
@@ -235,7 +235,7 @@ function drawScale(ctx, view, s) {
     ctx.lineWidth = 1
     ctx.globalAlpha = 0.5
     for (let r = step; r <= s.wedge.rangeM + 1e-9; r += step) {
-        const arc = wedgePolygon({ ...s.wedge, rangeM: r, origin: s.pose, yaw: s.pose.yaw }).slice(1)
+        const arc = wedgePolygon({ ...s.wedge, rangeM: r }).slice(1)
         tracePath(ctx, view, arc)
         ctx.stroke()
         const { px, py } = view.toCanvas(arc[0].x, arc[0].y)
@@ -337,7 +337,7 @@ export function drawMap(ctx, { widthPx, heightPx }, viewModel, settings, colors,
         cache,
         cellMatrix,
         pose: viewModel.module,
-        wedge: { fovRad: (settings.wedgeFovDeg * Math.PI) / 180, rangeM: settings.wedgeRangeM ?? frame.extentM },
+        wedge: viewWedge(settings, frame, viewModel.module),
     }
     for (const [name, draw] of LAYERS) {
         if (!settings.layers[name]) continue

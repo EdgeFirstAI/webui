@@ -12,7 +12,7 @@ import {
 import { drawMap } from './mapView.js'
 import { bannerText, drawPath } from './pathView.js'
 import { createLiveBackdrop, createMockBackdrop } from './navBackdrop.js'
-import { canvasPoint, clearGoal, isClick, refusalText, sendGoalClick } from './navGoal.js'
+import { canvasPoint, createGoalRequests, isClick, refusalText } from './navGoal.js'
 import { createFiguresPanel, createFrameRate, createObstacleList } from './navPanels.js'
 import { createDemoBar } from './navDemoBar.js'
 import { sceneNames, sceneTitle } from './navScenes.js'
@@ -80,6 +80,7 @@ const { transport, backdrop, video = null } = createTransport()
 const source = createTopicSource(transport)
 let state = createNavState({ now: source.now })
 const settings = loadNavSettings()
+const goalRequests = createGoalRequests(source)
 let closePoints = null
 
 function openPoints() {
@@ -109,7 +110,7 @@ const mapCanvas = document.getElementById('navigation-canvas-map')
 const pathCanvas = document.getElementById('navigation-canvas-path')
 const mapSurface = { canvas: mapCanvas, ctx: mapCanvas.getContext('2d'), widthPx: 0, heightPx: 0, dpr: 1 }
 const pathSurface = { canvas: pathCanvas, ctx: pathCanvas.getContext('2d'), widthPx: 0, heightPx: 0, dpr: 1 }
-const bannerElement = document.getElementById('navigation-banner-state')
+const stateBanners = document.querySelectorAll('[data-banner="state"]')
 const obstructedBanners = document.querySelectorAll('[data-banner="obstructed"]')
 const pinholeNote = document.getElementById('navigation-note-pinhole')
 const framesNote = document.getElementById('navigation-note-frames')
@@ -175,12 +176,12 @@ function bindControls() {
         })
     }
     document.getElementById('navigation-button-clear-goal').addEventListener('click', async () => {
-        if (!(await clearGoal(source))) window.showToast('Goal not cleared', 'error')
+        if (!(await goalRequests.clear())) window.showToast('Goal not cleared', 'error')
     })
 }
 
 async function setGoal(click) {
-    const result = await sendGoalClick(source, click, { viewModel, settings })
+    const result = await goalRequests.send(click, { viewModel, settings })
     if (!result.ok) window.showToast(refusalText(result.reason), result.reason === 'not_sent' ? 'error' : 'warning')
 }
 
@@ -226,7 +227,8 @@ function setText(element, text) {
 }
 
 function updateNotes(vm) {
-    setText(bannerElement, bannerText(vm))
+    const stateText = bannerText(vm)
+    for (const banner of stateBanners) setText(banner, stateText)
     for (const banner of obstructedBanners) {
         if (banner.hidden === vm.sensorObstructed) banner.hidden = !vm.sensorObstructed
     }
@@ -275,8 +277,8 @@ function frame(timeMs) {
     }
     if ((!tabbed || settings.tab === 'path') && pathSurface.widthPx > 0 && pathSurface.heightPx > 0) {
         prepare(pathSurface)
-        backdrop.paint(pathSurface.ctx, pathSurface, viewModel, colors)
-        pathView = drawPath(pathSurface.ctx, pathSurface, viewModel, viewSettings(), colors)
+        const pictured = backdrop.paint(pathSurface.ctx, pathSurface, viewModel, colors)
+        pathView = pictured ? drawPath(pathSurface.ctx, pathSurface, viewModel, viewSettings(), colors) : null
     }
     updateNotes(viewModel)
     updatePanels(timeMs, fps)
