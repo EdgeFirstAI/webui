@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { COSTMAP_FLAG_OBSTRUCTED, createNavState, OBSTRUCTED_HOLD_MS, STALE_MS, STATE_KEYS } from '../../src/js/navState.js'
+import {
+    COSTMAP_FLAG_OBSTRUCTED, createNavState, OBSTRUCTED_HOLD_MS, STALE_MS, STATE_KEYS, TF_HOLD_MS,
+} from '../../src/js/navState.js'
 import { createMockTransport } from '../../src/js/mockTransport.js'
 import { createTopicSource } from '../../src/js/topicSource.js'
 import { CODECS, GRID_FIELD_TYPE, AGE_NEVER } from '../../src/js/navCodec.js'
@@ -30,10 +32,9 @@ function gridMessage(ms, { width = 10, height = 10, resolution = 0.1, frameId = 
     }
 }
 
-function statusMessage(ms, state, { frameId = 'odom', knownFreeLength = 0 } = {}) {
-    const stamp = stampOf(ms)
+function statusMessage(ms, state, { frameId = 'odom', knownFreeLength = 0, resetMs = BASE_MS - 5000 } = {}) {
     return {
-        header: header(ms, frameId), resetStamp: stamp, plans: 1, failedChecks: 0, inputsSkipped: 0, knownFreeLength,
+        header: header(ms, frameId), resetStamp: stampOf(resetMs), plans: 1, failedChecks: 0, inputsSkipped: 0, knownFreeLength,
         speedLimit: NaN, timeToCollision: NaN, state, speedLimitTerm: 0,
     }
 }
@@ -700,4 +701,85 @@ test('a clear flag is not held as obstructed', () => {
     feed('costmap/status', costmapStatusMessage(BASE_MS, 0))
     feed('costmap/costmap', gridMessage(BASE_MS + 400))
     assert.equal(state.view(BASE_MS + 400).sensorObstructed, false)
+})
+
+test('a status, plan and goal newer than the display stamp are not used', () => {
+    const { state, feed } = setup()
+    feed('costmap/costmap', gridMessage(BASE_MS))
+    validScene(feed, BASE_MS + 300)
+    const early = state.view(BASE_MS)
+    assert.equal(early.plannerState, 'no_data')
+    assert.deepEqual(early.plan, [])
+    assert.deepEqual(early.corridor, [])
+    assert.equal(early.goal, null)
+    const later = state.view(BASE_MS + 300)
+    assert.equal(later.plannerState, 'following')
+    assert.equal(later.plan.length, 3)
+    assert.deepEqual(later.goal, { x: 2, y: 1 })
+})
+
+test('a status with a new reset stamp drops the plan, corridor and goal from before it', () => {
+    const { state, feed } = setup()
+    validScene(feed)
+    feed('costmap/costmap', gridMessage(BASE_MS + 100))
+    feed('planner/status', statusMessage(BASE_MS + 100, 'planning', { resetMs: BASE_MS + 50 }))
+    const view = state.view(BASE_MS + 100)
+    assert.equal(view.plannerState, 'planning')
+    assert.deepEqual(view.plan, [])
+    assert.deepEqual(view.corridor, [])
+    assert.equal(view.goal, null)
+})
+
+test('a plan with the stamp of the status that carries a new reset stamp is kept', () => {
+    const { state, feed } = setup()
+    validScene(feed)
+    feed('costmap/costmap', gridMessage(BASE_MS + 100))
+    feed('planner/plan', planMessage(BASE_MS + 100, 'odom', [[0, 0], [3, 0]]))
+    feed('planner/status', statusMessage(BASE_MS + 100, 'following', { resetMs: BASE_MS + 50 }))
+    assert.deepEqual(state.view(BASE_MS + 100).plan, [{ x: 0, y: 0 }, { x: 3, y: 0 }])
+})
+
+test('tf transforms of different frame pairs are used whatever their stamps', () => {
+    const { state, feed } = setup()
+    feed('tf', staticTf(BASE_MS, 'odom', 'base_link', 1, 0))
+    feed('tf', staticTf(BASE_MS + 10, 'base_link', 'arm', 0, 2))
+    feed('costmap/costmap', gridMessage(BASE_MS + 10))
+    const m = state.view(BASE_MS + 10).frames.matrix('odom', 'arm')
+    assert.ok(m)
+    close(m[12], 1)
+    close(m[13], 2)
+})
+
+test('a tf transform newer than the display stamp is not used', () => {
+    const { state, feed } = setup()
+    feed('tf', staticTf(BASE_MS + 100, 'odom', 'base_link', 1, 0))
+    feed('costmap/costmap', gridMessage(BASE_MS))
+    assert.equal(state.view(BASE_MS).module, null)
+    feed('costmap/costmap', gridMessage(BASE_MS + 100))
+    close(state.view(BASE_MS + 100).module.x, 1)
+})
+
+test(`a tf transform stands for ${TF_HOLD_MS} ms after its stamp and a static one for good`, () => {
+    const { state, feed } = setup()
+    feed('tf_static', staticTf(BASE_MS, 'base_link', 'camera', 0, 1))
+    feed('tf', staticTf(BASE_MS, 'odom', 'base_link', 1, 0))
+    feed('costmap/costmap', gridMessage(BASE_MS))
+    close(state.view(BASE_MS + TF_HOLD_MS).module.x, 1)
+    const late = state.view(BASE_MS + TF_HOLD_MS + 1)
+    assert.equal(late.module, null)
+    assert.deepEqual(late.missingFrames, [['odom', 'base_link']])
+    close(late.frames.matrix('base_link', 'camera')[13], 1)
+})
+
+test('the last grid is held while the display stamp moves on without a new one', () => {
+    const { clock, state, feed } = setup()
+    feed('costmap/costmap', gridMessage(BASE_MS))
+    clock.t = 300
+    const held = state.view(BASE_MS + 300)
+    assert.ok(held.grid)
+    assert.equal(held.mapStale, false)
+    clock.t = STALE_MS + 1
+    const stale = state.view(BASE_MS + STALE_MS + 1)
+    assert.ok(stale.grid)
+    assert.equal(stale.mapStale, true)
 })

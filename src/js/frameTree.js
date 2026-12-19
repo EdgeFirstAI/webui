@@ -8,11 +8,13 @@ const IDENTITY = new Float64Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 
  * Create a store of frame-to-frame transforms.
  * @returns {{
  *   set: (parentFrame: string, childFrame: string, translation: {x:number,y:number,z:number}, rotation: {x:number,y:number,z:number,w:number}) => void,
+ *   remove: (parentFrame: string, childFrame: string) => void,
  *   matrix: (targetFrame: string, sourceFrame: string) => Float64Array | null,
  *   frames: () => string[]
  * }}
  *   set stores the pose of childFrame in parentFrame (metres, unit quaternion), replacing any
- *   earlier pose for the pair. matrix returns the 4x4 column-major matrix mapping points in
+ *   earlier pose for the pair. remove drops the pose stored for the pair, if any; both frames
+ *   stay listed. matrix returns the 4x4 column-major matrix mapping points in
  *   sourceFrame to targetFrame, or null when the frames are not connected. frames lists every
  *   frame name seen.
  */
@@ -30,6 +32,11 @@ export function createFrameTree() {
             const childToParent = tfToMatrix(translation, rotation)
             link(parentFrame, childFrame, childToParent)
             link(childFrame, parentFrame, invertRigidTransform(childToParent))
+        },
+
+        remove(parentFrame, childFrame) {
+            adjacency.get(parentFrame)?.delete(childFrame)
+            adjacency.get(childFrame)?.delete(parentFrame)
         },
 
         matrix(targetFrame, sourceFrame) {

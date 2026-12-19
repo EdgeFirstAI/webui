@@ -79,3 +79,13 @@ test('an upward path maps a child frame into its grandparent', () => {
     assertPoint(apply(m, 1, 0, 0), [0, -1, 1.5])
     assertPoint(apply(m, 0, 1, 0), [0, 0, 0.5])
 })
+
+test('a removed transform disconnects its frames and leaves the others', () => {
+    const tree = createFrameTree()
+    tree.set('a', 'b', { x: 1, y: 0, z: 0 }, IDENTITY_Q)
+    tree.set('b', 'c', { x: 0, y: 2, z: 0 }, IDENTITY_Q)
+    tree.remove('a', 'b')
+    assert.equal(tree.matrix('a', 'c'), null)
+    assertPoint(apply(tree.matrix('b', 'c'), 0, 0, 0), [0, 2, 0])
+    tree.remove('x', 'y')
+})

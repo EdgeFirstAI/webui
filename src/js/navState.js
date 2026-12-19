@@ -17,10 +17,14 @@ export const BASE_FRAME = 'base_link'
 
 const AGE_HOLD_MS = 1000
 const LAYER_MATCH_EPS = 1e-6
-const STAMPED_KEYS = ['costmap/costmap', 'costmap/obstacles', 'costmap/status', 'planner/plan', 'planner/corridor', 'planner/goal', 'planner/status', 'tf']
+const PLANNER_KEYS = ['planner/plan', 'planner/corridor', 'planner/goal', 'planner/status']
+const STAMPED_KEYS = ['costmap/costmap', 'costmap/obstacles', 'costmap/status', ...PLANNER_KEYS]
 const LATEST_KEYS = ['camera/info', 'model/info']
 /** Keys of the messages createNavState's ingest takes. */
-export const STATE_KEYS = Object.freeze([...STAMPED_KEYS, ...LATEST_KEYS, 'tf_static', 'costmap/layers'])
+export const STATE_KEYS = Object.freeze([...STAMPED_KEYS, ...LATEST_KEYS, 'tf', 'tf_static', 'costmap/layers'])
+/** How long after its stamp a `tf` transform stands, in ms. */
+export const TF_HOLD_MS = 1000
+const TF_CAPACITY = 128
 /** Bit of a costmap status's flags set while something close to the sensor hides much of its view. */
 export const COSTMAP_FLAG_OBSTRUCTED = 8
 /** How long after a costmap status its obstructed flag stands for grids without a status of their own, in ms. */
@@ -64,11 +68,6 @@ function layerFits(layer, grid) {
         && near(q.x, gq.x) && near(q.y, gq.y) && near(q.z, gq.z) && near(q.w, gq.w)
 }
 
-function mergeTransforms(earlier, later) {
-    const children = new Set(later.map((t) => t.childFrameId))
-    return [...earlier.filter((t) => !children.has(t.childFrameId)), ...later]
-}
-
 function infoValues({ resolution, width, height, origin: { position: p, orientation: q } }) {
     return [resolution, width, height, p.x, p.y, p.z, q.x, q.y, q.z, q.w]
 }
@@ -85,8 +84,10 @@ function infoValues({ resolution, width, height, origin: { position: p, orientat
  *   costmapStatus, sensorObstructed, plannerState, planIncomplete, clearLength, frames, camera, missingFrames}`: stamped messages selected
  *   for the display stamp (the stamp of the last grid received when null), positions in metres in the drawing
  *   frame (the grid's frame unless drawFrameId is given). Display stamps passed to view must not go backwards: buffered messages
- *   an earlier stamp would need are dropped. The planner status, plan, corridor and goal are the newest at or before
- *   the display stamp, held however old; plannerState is 'no_data' before any planner status arrives, 'stale'
+ *   an earlier stamp would need are dropped. The grid, planner status, plan, corridor and goal are the newest at or
+ *   before the display stamp, held however old, and null or empty while every one received is newer. A planner
+ *   status whose reset stamp differs from the one before it drops the planner messages stamped before it.
+ *   plannerState is 'no_data' without a planner status, 'stale'
  *   when the last one arrived more than STALE_MS ago, otherwise the held status's state. plan and corridor are
  *   empty and goal is null when the state is 'no_data' or 'stale'. goal is `{x, y}` from `planner/goal`, null
  *   when that message's frame is ''. sensorObstructed is the COSTMAP_FLAG_OBSTRUCTED bit of costmapStatus, or without
@@ -96,7 +97,8 @@ function infoValues({ resolution, width, height, origin: { position: p, orientat
  *   longer, and null unless the layer has the grid's columns, cell size (within 1e-6 m), frame and origin pose
  *   (within 1e-6) and one value per cell. module `{x, y, yaw}` is the base frame's position and heading in the
  *   drawing frame, metres and radians, or null; obstacle distances are measured from it, and are null without
- *   it. `tf` messages with the same stamp are merged. Derived values (gridInfoFrame, shares, obstacles, points)
+ *   it. Each parent and child pair on `tf` takes its newest transform at or before the display stamp and is
+ *   left out of the frame tree when that is more than TF_HOLD_MS older; `tf_static` transforms stay. Derived values (gridInfoFrame, shares, obstacles, points)
  *   are the same objects while their inputs are unchanged. missingFrames lists [drawing frame, other frame]
  *   pairs the frame tree cannot connect, whose items are left out.
  */
@@ -107,6 +109,8 @@ export function createNavState({ now, baseFrame = BASE_FRAME }) {
     const latest = {}
     const dropped = {}
     const frames = createFrameTree()
+    const dynamic = new Map()
+    let resetStamp = null
     let statusArrivalMs = null
     let gridArrivalMs = null
     let gridStampMs = null
@@ -146,26 +150,33 @@ export function createNavState({ now, baseFrame = BASE_FRAME }) {
 
     function held(key, stampMs) {
         const buffer = buffers[key]
-        const { entries } = buffer
-        if (entries.length === 0) return null
-        const entry = stampMs == null ? entries[entries.length - 1] : buffer.atOrBefore(stampMs, Infinity) ?? entries[0]
-        buffer.dropBefore(entry.stampMs)
-        return entry.value
+        const entry = stampMs == null ? buffer.entries.at(-1) : buffer.atOrBefore(stampMs, Infinity)
+        return entry?.value ?? null
+    }
+
+    function startEpoch(status) {
+        const { sec, nanosec } = status.resetStamp
+        const changed = resetStamp !== null && (resetStamp.sec !== sec || resetStamp.nanosec !== nanosec)
+        resetStamp = { sec, nanosec }
+        if (changed) for (const key of PLANNER_KEYS) buffers[key].dropBefore(msOf(status.header))
     }
 
     function store(key, message) {
         if (key === 'tf_static') {
             frames.set(message.header.frameId, message.childFrameId, message.translation, message.rotation)
         } else if (key === 'tf') {
-            const stampMs = msOf(message.header)
-            const same = buffers.tf.exact(stampMs)
-            buffers.tf.push(stampMs, { transforms: same ? mergeTransforms(same.value.transforms, [message]) : [message] })
+            const parent = message.header.frameId
+            const child = message.childFrameId
+            const pair = JSON.stringify([parent, child])
+            if (!dynamic.has(pair)) dynamic.set(pair, { parent, child, buffer: new StampBuffer({ capacity: TF_CAPACITY }) })
+            dynamic.get(pair).buffer.push(msOf(message.header), message)
         } else if (key === 'costmap/layers') {
             const { header: { frameId }, pose, columnCount, cellSize } = message
             layers.push(msOf(message.header), { age: readGridLayer(message, 'age'), frameId, pose, columnCount, cellSize })
         } else if (LATEST_KEYS.includes(key)) {
             latest[key] = message
         } else {
+            if (key === 'planner/status') startEpoch(message)
             buffers[key].push(msOf(message.header), message)
             if (key === 'planner/status') statusArrivalMs = now()
             if (key === 'costmap/costmap') {
@@ -190,10 +201,15 @@ export function createNavState({ now, baseFrame = BASE_FRAME }) {
         const stampMs = displayStampMs ?? gridStampMs
         const pick = (key) => selectDerived(buffers[key], stampMs)?.value ?? null
 
-        const tf = pick('tf')
-        if (tf) for (const t of tf.transforms) frames.set(t.header.frameId, t.childFrameId, t.translation, t.rotation)
+        if (stampMs != null) {
+            for (const { parent, child, buffer } of dynamic.values()) {
+                const transform = buffer.atOrBefore(stampMs, TF_HOLD_MS)?.value
+                if (transform) frames.set(parent, child, transform.translation, transform.rotation)
+                else frames.remove(parent, child)
+            }
+        }
 
-        const grid = pick('costmap/costmap')
+        const grid = held('costmap/costmap', stampMs)
         const gridInfoFrame = grid ? gridFrameOf(grid.info) : null
         const drawFrame = drawFrameId ?? grid?.header.frameId ?? null
         const mapStale = gridArrivalMs !== null && now() - gridArrivalMs > STALE_MS
