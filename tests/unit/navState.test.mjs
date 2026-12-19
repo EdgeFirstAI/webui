@@ -154,7 +154,7 @@ test('pausing the mock does not make the state stale', () => {
 
 test('garbage bytes are counted and ignored', () => {
     const timer = { fn: null, setTimer: (fn) => { timer.fn = fn; return 1 }, clearTimer: () => {} }
-    const mock = createMockTransport({ scene: 'crossing', setTimer: timer.setTimer, clearTimer: timer.clearTimer })
+    const mock = createMockTransport({ scene: 'robot', setTimer: timer.setTimer, clearTimer: timer.clearTimer })
     const clock = { t: 0 }
     const state = createNavState({ now: () => clock.t })
     const valid = {}
@@ -782,4 +782,60 @@ test('the last grid is held while the display stamp moves on without a new one',
     const stale = state.view(BASE_MS + STALE_MS + 1)
     assert.ok(stale.grid)
     assert.equal(stale.mapStale, true)
+})
+
+function poseMessage(ms, frameId, x, y, yaw, z = 0) {
+    return { header: header(ms, frameId), pose: { position: { x, y, z }, orientation: { x: 0, y: 0, z: Math.sin(yaw / 2), w: Math.cos(yaw / 2) } } }
+}
+
+test('the pose sent with the grid places the module', () => {
+    const { state, feed } = setup()
+    feed('tf', staticTf(BASE_MS, 'odom', 'base_link', 5, 5))
+    feed('costmap/pose', poseMessage(BASE_MS, 'odom', 2, 1, 0.5, -1.3))
+    feed('costmap/costmap', gridMessage(BASE_MS))
+    const { module, missingFrames } = state.view(BASE_MS)
+    close(module.x, 2)
+    close(module.y, 1)
+    close(module.yaw, 0.5)
+    assert.deepEqual(missingFrames, [])
+})
+
+test('the pose of an earlier grid does not place the module of a later one', () => {
+    const { state, feed } = setup()
+    feed('tf', staticTf(BASE_MS, 'odom', 'base_link', 5, 5))
+    feed('costmap/pose', poseMessage(BASE_MS, 'odom', 2, 1, 0.5))
+    feed('costmap/costmap', gridMessage(BASE_MS))
+    feed('costmap/costmap', gridMessage(BASE_MS + 100))
+    const { module } = state.view(BASE_MS + 100)
+    close(module.x, 5)
+    close(module.y, 5)
+    close(module.yaw, 0)
+})
+
+test('a pose in another frame than the grid\'s does not place the module', () => {
+    const { state, feed } = setup()
+    feed('tf_static', staticTf(BASE_MS, 'base_footprint', 'base_link', 0.1, 0))
+    feed('costmap/pose', poseMessage(BASE_MS, 'odom', 2, 1, 0.5))
+    feed('costmap/costmap', gridMessage(BASE_MS, { frameId: 'base_footprint' }))
+    const { module } = state.view(BASE_MS)
+    close(module.x, 0.1)
+    close(module.y, 0)
+})
+
+test('the pose places the module without a transform to the module\'s frame', () => {
+    const { state, feed } = setup()
+    feed('costmap/pose', poseMessage(BASE_MS, 'odom', 2, 1, 0.5))
+    feed('costmap/costmap', gridMessage(BASE_MS))
+    const { module, missingFrames } = state.view(BASE_MS)
+    close(module.x, 2)
+    assert.deepEqual(missingFrames, [['odom', 'base_link']])
+})
+
+test('the floor is at the height of the grid\'s origin', () => {
+    const { state, feed } = setup()
+    assert.equal(state.view(BASE_MS).floorZ, 0)
+    const grid = gridMessage(BASE_MS)
+    grid.info.origin.position.z = -1.325
+    feed('costmap/costmap', grid)
+    close(state.view(BASE_MS).floorZ, -1.325)
 })

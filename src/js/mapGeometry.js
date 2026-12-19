@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { invertRigidTransform } from './projection.js'
 
-function yawOf(q) {
+/**
+ * Heading of an orientation.
+ * @param {{x: number, y: number, z: number, w: number}} q Unit quaternion.
+ * @returns {number} Rotation about +z in radians, counter-clockwise from +x.
+ */
+export function yawOf(q) {
     return Math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
 }
 
@@ -147,6 +152,22 @@ export function wedgePolygon({ fovRad, rangeM, origin = { x: 0, y: 0 }, yaw = 0,
         points.push({ x: origin.x + rangeM * Math.cos(a), y: origin.y + rangeM * Math.sin(a) })
     }
     return points
+}
+
+/**
+ * View matrix that puts a pose at the origin with its heading along +x.
+ * @param {{x: number, y: number, yaw: number}} pose Metres and radians, counter-clockwise from +x.
+ * @returns {Float64Array} Column-major rigid 4x4, as createMapView's viewMatrix.
+ */
+export function headingUp(pose) {
+    const cos = Math.cos(pose.yaw)
+    const sin = Math.sin(pose.yaw)
+    return new Float64Array([
+        cos, -sin, 0, 0,
+        sin, cos, 0, 0,
+        0, 0, 1, 0,
+        -(cos * pose.x + sin * pose.y), sin * pose.x - cos * pose.y, 0, 1,
+    ])
 }
 
 /**

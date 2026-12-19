@@ -172,3 +172,11 @@ test('getScene returns a new scene each time', () => {
     getScene('empty').grid.width = 1
     assert.equal(getScene('empty').grid.width, 200)
 })
+
+test('turning drives the robot round a corner in odom', () => {
+    const { scene, steps } = run('turning')
+    assert.equal(scene.gridFrameId, 'odom')
+    const yaws = messages(steps, 'costmap/pose').map((p) => 2 * Math.atan2(p.pose.orientation.z, p.pose.orientation.w))
+    assert.ok(yaws.some((yaw) => Math.abs(yaw) < 1e-9))
+    assert.ok(yaws.some((yaw) => Math.abs(yaw - Math.PI / 2) < 1e-9))
+})

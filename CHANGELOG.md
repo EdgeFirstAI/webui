@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - A Navigation page and home tile (EDGEAI-3065). The page shows the camera video with the planned path and goal drawn on the floor, beside a top-down map of the costmap ahead of the module: floor seen as free, floor remembered as free, obstacles, tracked people and the plan. A click on the map or on the floor in the video sets the planner's goal, and banners report the planner state, an incomplete path and an obstructed sensor. The page needs the EdgeFirst costmap and planner services and a websrv with the navigation goal route. The web UI and websrv have no authentication, so anyone who can reach the unit on the network can set the goal: keep the unit on a closed private network until authentication is added (EDGEAI-3229).
+- The Navigation page follows a map that stays fixed to the floor while the robot moves (EDGEAI-3227). The map is drawn with the robot's heading up, the robot marker is placed from the pose the costmap sends with each map, and the path, goal and video clicks use the floor height the map carries. The simulated data gains a scene with a robot turning a corner.
 
 ## [4.8.1] - 2026-10-21
 
