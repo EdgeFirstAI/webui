@@ -295,6 +295,11 @@
             text-align: center;
         }
 
+        .nav-note-advisory {
+            font-size: clamp(14px, 1.4vw, 20px);
+            font-weight: 600;
+        }
+
         .nav-notes [hidden] {
             display: none;
         }
@@ -418,6 +423,7 @@
                 <div class="nav-notes">
                     <div class="nav-banner nav-banner-warning" data-banner="obstructed" data-testid="navigation-banner-obstructed-path" role="alert" hidden>Sensor obstructed: something close to the module is blocking its view</div>
                     <div class="nav-banner" data-banner="state" data-testid="navigation-banner-state" role="status" hidden></div>
+                    <div class="nav-note nav-note-advisory" data-banner="advisory" data-testid="navigation-note-advisory" role="status" hidden></div>
                     <div id="navigation-note-pinhole" class="nav-note" data-testid="navigation-note-pinhole" hidden>Lens distortion not applied: the overlay is approximate toward the image edges</div>
                     <div id="navigation-note-frames" class="nav-note" data-testid="navigation-note-frames" hidden></div>
                 </div>
@@ -428,6 +434,7 @@
                 <div class="nav-notes">
                     <div class="nav-banner nav-banner-warning" data-banner="obstructed" data-testid="navigation-banner-obstructed-map" role="alert" hidden>Sensor obstructed: something close to the module is blocking its view</div>
                     <div class="nav-banner" data-banner="state" data-testid="navigation-banner-state-map" role="status" hidden></div>
+                    <div class="nav-note nav-note-advisory" data-banner="advisory" data-testid="navigation-note-advisory-map" role="status" hidden></div>
                     <div id="navigation-note-map" class="nav-note" data-testid="navigation-note-map" role="status" hidden>Map stale</div>
                 </div>
             </section>
