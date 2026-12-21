@@ -2,12 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { invertRigidTransform } from './projection.js'
 
-/**
- * Heading of an orientation.
- * @param {{x: number, y: number, z: number, w: number}} q Unit quaternion.
- * @returns {number} Rotation about +z in radians, counter-clockwise from +x.
- */
-export function yawOf(q) {
+function yawOf(q) {
     return Math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
 }
 
