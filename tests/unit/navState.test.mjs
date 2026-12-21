@@ -861,3 +861,13 @@ test('a stale map with no transform to the module\'s frame has no module', () =>
     clock.t = STALE_MS + 1
     assert.equal(state.view(BASE_MS).module, null)
 })
+
+test('the heading of the pose sent with the grid is taken in a drawing frame rolled from the grid frame', () => {
+    const { state, feed } = setup()
+    const roll = Math.PI / 3
+    feed('tf_static', { ...staticTf(BASE_MS, 'tilted', 'odom'), rotation: { x: Math.sin(roll / 2), y: 0, z: 0, w: Math.cos(roll / 2) } })
+    feed('costmap/pose', poseMessage(BASE_MS, 'odom', 0, 0, Math.PI / 4))
+    feed('costmap/costmap', gridMessage(BASE_MS))
+    const { module } = state.view(BASE_MS, 'tilted')
+    close(module.yaw, Math.atan2(Math.sin(Math.PI / 4) * Math.cos(roll), Math.cos(Math.PI / 4)))
+})

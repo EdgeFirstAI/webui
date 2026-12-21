@@ -4,7 +4,7 @@ import { CODECS, readGridLayer } from './navCodec.js'
 import StampBuffer, { selectDerived } from './StampBuffer.js'
 import { stampToMs } from './stamp.js'
 import { createFrameTree } from './frameTree.js'
-import { gridFrame, yawOf } from './mapGeometry.js'
+import { gridFrame } from './mapGeometry.js'
 import { gridShares } from './gridImage.js'
 import { hasDistortion } from './projection.js'
 import { readField } from './pointcloud2.js'
@@ -43,6 +43,19 @@ function check(key, message) {
     } else if (key === 'camera/info' && message.k.length !== 9) {
         throw new RangeError('camera matrix')
     }
+}
+
+/**
+ * Heading about z of an orientation's x axis after a transform.
+ * @param {Float64Array} m Column-major 4x4 transform.
+ * @param {{x: number, y: number, z: number, w: number}} q Orientation before the transform.
+ * @returns {number} Radians.
+ */
+function headingIn(m, q) {
+    const x = 1 - 2 * (q.y * q.y + q.z * q.z)
+    const y = 2 * (q.x * q.y + q.w * q.z)
+    const z = 2 * (q.x * q.z - q.w * q.y)
+    return Math.atan2(m[1] * x + m[5] * y + m[9] * z, m[0] * x + m[4] * y + m[8] * z)
 }
 
 function apply(m, p) {
@@ -240,7 +253,7 @@ export function createNavState({ now, baseFrame = BASE_FRAME }) {
         let module = null
         if (poseMatrix) {
             const { x, y } = apply(poseMatrix, gridPose.pose.position)
-            module = { x, y, yaw: yawOf(gridPose.pose.orientation) + Math.atan2(poseMatrix[1], poseMatrix[0]) }
+            module = { x, y, yaw: headingIn(poseMatrix, gridPose.pose.orientation) }
         } else if (baseMatrix) {
             module = { x: baseMatrix[12], y: baseMatrix[13], yaw: Math.atan2(baseMatrix[1], baseMatrix[0]) }
         }
