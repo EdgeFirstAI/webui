@@ -126,7 +126,7 @@ function quadRuns(points, widthM, kindOf, shift) {
 function drawRibbonPart(ctx, s, points, alpha) {
     for (const { kind, quads } of quadRuns(points, RIBBON_WIDTH_M, s.kindOf, s.shift)) {
         ctx.beginPath()
-        for (const quad of quads) addPolygon(ctx, s.fit, projectPolygon(s.m, s.k, quad))
+        for (const quad of quads) addPolygon(ctx, s.fit, projectPolygon(s.m, s.k, s.onFloor(quad)))
         ctx.globalAlpha = alpha
         ctx.fillStyle = s.colors.plan
         ctx.fill()
@@ -134,7 +134,7 @@ function drawRibbonPart(ctx, s, points, alpha) {
         const left = [quads[0][0], ...quads.map((q) => q[1])]
         const right = [quads[0][3], ...quads.map((q) => q[2])]
         ctx.beginPath()
-        addPolylines(ctx, s.fit, [...projectPolyline(s.m, s.k, left), ...projectPolyline(s.m, s.k, right)])
+        addPolylines(ctx, s.fit, [...projectPolyline(s.m, s.k, s.onFloor(left)), ...projectPolyline(s.m, s.k, s.onFloor(right))])
         ctx.globalAlpha = 1
         ctx.setLineDash(DASH_PX)
         ctx.lineWidth = 3
@@ -159,7 +159,7 @@ function drawRibbon(ctx, s) {
 function drawCorridor(ctx, s) {
     if (s.vm.corridor.length < 3) return
     ctx.beginPath()
-    addPolygon(ctx, s.fit, projectPolygon(s.m, s.k, s.vm.corridor))
+    addPolygon(ctx, s.fit, projectPolygon(s.m, s.k, s.onFloor(s.vm.corridor)))
     ctx.strokeStyle = s.colors.corridor
     ctx.lineWidth = 2
     ctx.stroke()
@@ -180,7 +180,7 @@ function drawGoal(ctx, s) {
     const { goal } = s.vm
     if (!goal) return
     ctx.beginPath()
-    addPolygon(ctx, s.fit, projectPolygon(s.m, s.k, circlePoints(goal, GOAL_RADIUS_M)))
+    addPolygon(ctx, s.fit, projectPolygon(s.m, s.k, circlePoints(goal, GOAL_RADIUS_M, s.floorZ)))
     ctx.globalAlpha = 0.35
     ctx.fillStyle = s.colors.goal
     ctx.fill()
@@ -195,7 +195,8 @@ function drawGoal(ctx, s) {
  * imageFit. Draws nothing outside the image rectangle and does not clear the canvas.
  * @param {CanvasRenderingContext2D} ctx Drawn in the units of its current transform.
  * @param {{widthPx: number, heightPx: number}} size Canvas size in those units.
- * @param {object} viewModel From navState's view, positions in metres in the grid's frame.
+ * @param {object} viewModel From navState's view, positions in metres in the grid's frame. The plan, corridor
+ *   and goal are drawn at the height floorZ (0 when absent); obstacle points at their own.
  * @param {{layers: Object<string, boolean>, curveGain?: number}} settings Plan, goal, corridor and points
  *   toggles; how many times as far from the straight line between its ends the plan's ribbon is drawn
  *   (CURVE_GAIN by default), each point moved by no more than CURVE_ADDED_MAX_M. The ribbon is RIBBON_WIDTH_M
@@ -203,7 +204,7 @@ function drawGoal(ctx, s) {
  * @param {{plan: string, corridor: string, goal: string, person: string, other: string, text: string}} colors
  *   CSS colours.
  * @returns {{floorAt: function(number, number): ({x: number, y: number}|null)}|null} floorAt maps a canvas point
- *   to the floor in the grid's frame, metres; null outside the image or above the horizon. null when there is
+ *   to the floor, at the height floorZ, in the grid's frame, metres; null outside the image or above the horizon. null when there is
  *   no camera or grid, or the camera's frame is not connected to the grid's frame.
  */
 export function drawPath(ctx, size, viewModel, settings, colors) {
@@ -216,7 +217,9 @@ export function drawPath(ctx, size, viewModel, settings, colors) {
 
     const fit = imageFit(size, camera.width, camera.height)
     const shift = curveShift(viewModel.plan, settings.curveGain ?? CURVE_GAIN, CURVE_ADDED_MAX_M)
-    const s = { vm: viewModel, m, k: camera.k, fit, colors, shift, kindOf: rememberedTest(viewModel) }
+    const floorZ = viewModel.floorZ ?? 0
+    const onFloor = (points) => points.map((p) => ({ x: p.x, y: p.y, z: floorZ }))
+    const s = { vm: viewModel, m, k: camera.k, fit, colors, shift, kindOf: rememberedTest(viewModel), floorZ, onFloor }
     ctx.save()
     ctx.beginPath()
     ctx.rect(fit.x, fit.y, fit.width, fit.height)
@@ -232,7 +235,7 @@ export function drawPath(ctx, size, viewModel, settings, colors) {
         floorAt(px, py) {
             const { u, v } = fit.toImage(px, py)
             if (u < 0 || v < 0 || u > camera.width || v > camera.height) return null
-            return imageToFloor(mFrameFromCamera, camera.k, u, v)
+            return imageToFloor(mFrameFromCamera, camera.k, u, v, floorZ)
         },
     }
 }

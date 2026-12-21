@@ -150,6 +150,22 @@ export function wedgePolygon({ fovRad, rangeM, origin = { x: 0, y: 0 }, yaw = 0,
 }
 
 /**
+ * View matrix that puts a pose at the origin with its heading along +x.
+ * @param {{x: number, y: number, yaw: number}} pose Metres and radians, counter-clockwise from +x.
+ * @returns {Float64Array} Column-major rigid 4x4, as createMapView's viewMatrix.
+ */
+export function headingUp(pose) {
+    const cos = Math.cos(pose.yaw)
+    const sin = Math.sin(pose.yaw)
+    return new Float64Array([
+        cos, -sin, 0, 0,
+        sin, cos, 0, 0,
+        0, 0, 1, 0,
+        -(cos * pose.x + sin * pose.y), sin * pose.x - cos * pose.y, 0, 1,
+    ])
+}
+
+/**
  * Whether a point lies inside a circular sector.
  * @param {number} x Metres.
  * @param {number} y Metres.

@@ -109,6 +109,14 @@ const SCENES = {
         robot: { speed: 1, waypoints: [{ x: 0, y: 0 }, { x: 8, y: 0 }] },
         people: [box(4, 0.8)],
     }),
+    turning: () => base({
+        title: 'Robot turning a corner',
+        checkS: 14,
+        gridFrameId: 'odom',
+        robot: { speed: 1, waypoints: [{ x: 0, y: 0 }, { x: 6, y: 0 }, { x: 6, y: 5 }, { x: 12, y: 5 }] },
+        goal: { x: 14, y: 5 },
+        people: [box(9, 1.5)],
+    }),
     geometry: () => base({
         title: 'Finer grid, different origin',
         checkS: 5,

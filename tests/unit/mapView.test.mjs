@@ -242,10 +242,13 @@ test('a grid centred on the module is shown from the module forward at its full 
     close(view.toCanvas(-0.5, 0).py, 584)
 })
 
-test('a module facing -x has the view start at the top', () => {
+test('a module facing -x is drawn facing up, the view starting 0.5 m behind it', () => {
     const { view } = draw(viewModel(grid({ x: -10 }), { module: { x: 0, y: 0, yaw: Math.PI } }))
     close(view.scale, 768 / 20)
-    close(view.toCanvas(0.5, 0).py, 16)
+    close(view.toCanvas(0.5, 0).py, 584)
+    close(view.toCanvas(0, -10).px, 16)
+    close(view.toCanvas(0, 10).px, 784)
+    assert.ok(view.toCanvas(-5, 0).py < view.toCanvas(0, 0).py)
 })
 
 test('the grid behind the start of the view is not drawn', () => {
@@ -267,11 +270,40 @@ test('with no module pose the grid image is not clipped', () => {
     assert.equal(calls.filter((c) => c.op === 'clip').length, 0)
 })
 
-test('the view follows the module\'s heading when it does not face +x', () => {
+test('a module facing +y is drawn facing up, with +x to its right', () => {
     const { view } = draw(viewModel(grid({ x: -10 }), { module: { x: 0, y: 0, yaw: Math.PI / 2 } }))
-    close(view.scale, 568 / 20)
-    close(view.toWorld(400, 300).y, 4.75)
-    close(view.toWorld(400, 300).x, 0)
+    close(view.scale, 768 / 20)
+    close(view.toCanvas(0, -0.5).py, 584)
+    close(view.toCanvas(10, 0).px, 784)
+    close(view.toCanvas(-10, 0).px, 16)
+})
+
+test('the point ahead of a turned module is straight above it and the point to its left is beside it', () => {
+    const module = { x: 3, y: 1.5, yaw: 0.7 }
+    const { view } = draw(viewModel(grid({ x: -10 }), { module }))
+    const at = view.toCanvas(module.x, module.y)
+    const ahead = view.toCanvas(module.x + 2 * Math.cos(0.7), module.y + 2 * Math.sin(0.7))
+    const left = view.toCanvas(module.x - 2 * Math.sin(0.7), module.y + 2 * Math.cos(0.7))
+    close(ahead.px, at.px)
+    close(ahead.py, at.py - 2 * view.scale)
+    close(left.py, at.py)
+    close(left.px, at.px - 2 * view.scale)
+})
+
+test('a canvas point of a turned module\'s map is a point in the grid\'s frame', () => {
+    const { view } = draw(viewModel(grid({ x: -10 }), { module: { x: 3, y: 1.5, yaw: 0.7 } }))
+    const { px, py } = view.toCanvas(6, -2)
+    close(view.toWorld(px, py).x, 6)
+    close(view.toWorld(px, py).y, -2)
+})
+
+test('the grid of a turned module is drawn turned, its cells square', () => {
+    const { view, calls } = draw(viewModel(grid({ x: -10 }), { module: { x: 0, y: 0, yaw: Math.PI / 6 } }))
+    const [a, b, c, d] = cellMatrix(calls)
+    close(Math.hypot(a, b), 0.1 * view.scale)
+    close(Math.hypot(c, d), 0.1 * view.scale)
+    close(a * c + b * d, 0)
+    close(Math.atan2(b, a), -Math.PI / 2 + Math.PI / 6)
 })
 
 test('a module with none of the grid ahead of it leaves the whole grid in view', () => {
