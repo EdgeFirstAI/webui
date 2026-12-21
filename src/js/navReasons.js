@@ -1,21 +1,20 @@
 // Copyright (C) 2026 Au-Zone Technologies Inc. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
+import { REASON_CODE, REASON_SUBJECT } from './vocabulary.js'
 
 /** How long after a change of the path other than a reroute its sentence is shown, milliseconds of scan time. */
 export const CHANGE_HOLD_MS = 4000
 
-const REROUTED = 41
-
 const SUBJECTS = {
-    1: 'an obstacle',
-    2: 'rough floor',
-    3: 'a drop',
-    4: 'unseen floor',
-    5: 'hidden floor',
-    6: 'the map edge',
-    7: 'the sensor view',
-    8: 'the target',
-    9: 'a passage',
+    [REASON_SUBJECT.OBSTACLE]: 'an obstacle',
+    [REASON_SUBJECT.SURFACE]: 'rough floor',
+    [REASON_SUBJECT.VOID]: 'a drop',
+    [REASON_SUBJECT.UNSEEN]: 'unseen floor',
+    [REASON_SUBJECT.HIDDEN]: 'hidden floor',
+    [REASON_SUBJECT.GRID_EDGE]: 'the map edge',
+    [REASON_SUBJECT.SENSOR]: 'the sensor view',
+    [REASON_SUBJECT.TARGET]: 'the target',
+    [REASON_SUBJECT.PASSAGE]: 'a passage',
 }
 
 const NO_LINES = Object.freeze({ text: null, advisory: null })
@@ -34,39 +33,39 @@ function withMetres(text, reason, unit) {
 }
 
 const CAUSES = {
-    1: () => 'Goal refused: not a valid position',
-    2: () => 'Goal refused: outside the map',
-    3: () => 'Goal refused: outside the view',
-    4: (r) => withSubject('Goal blocked', 'by', r),
-    5: () => 'Goal in an unknown frame',
-    6: (r) => withMetres('Heading for a goal beyond the map, ', r, ' short') ?? 'Heading for a goal beyond the map',
-    7: () => 'At the target',
-    20: (r) => withSubject('Path blocked', 'by', r),
-    21: (r) => (subjectOf(r) ? withSubject('No way through: blocked', 'by', r) : 'No way through'),
-    22: (r) => withSubject('Blocked where the robot stands', 'by', r),
-    23: () => 'View obstructed',
-    24: () => 'Blocked by unseen floor',
-    25: () => 'No map yet',
-    26: () => 'Map not usable',
-    27: (r) => withSubject('Collision predicted', 'with', r),
-    28: () => 'Waiting at a closed passage',
+    [REASON_CODE.GOAL_NOT_FINITE]: () => 'Goal refused: not a valid position',
+    [REASON_CODE.GOAL_OUTSIDE_GRID]: () => 'Goal refused: outside the map',
+    [REASON_CODE.GOAL_OUTSIDE_VIEW]: () => 'Goal refused: outside the view',
+    [REASON_CODE.GOAL_BLOCKED]: (r) => withSubject('Goal blocked', 'by', r),
+    [REASON_CODE.GOAL_FRAME_UNKNOWN]: () => 'Goal in an unknown frame',
+    [REASON_CODE.GOAL_BEYOND_GRID]: (r) => withMetres('Heading for a goal beyond the map, ', r, ' short') ?? 'Heading for a goal beyond the map',
+    [REASON_CODE.AT_STANDOFF]: () => 'At the target',
+    [REASON_CODE.PATH_BLOCKED]: (r) => withSubject('Path blocked', 'by', r),
+    [REASON_CODE.NO_OPENING]: (r) => (subjectOf(r) ? withSubject('No way through: blocked', 'by', r) : 'No way through'),
+    [REASON_CODE.START_BLOCKED]: (r) => withSubject('Blocked where the robot stands', 'by', r),
+    [REASON_CODE.VIEW_OBSTRUCTED]: () => 'View obstructed',
+    [REASON_CODE.UNSEEN_FLOOR]: () => 'Blocked by unseen floor',
+    [REASON_CODE.NO_GRID]: (r) => (Number.isFinite(r.value) ? `Map stale: ${r.value.toFixed(1)} s old` : 'No map'),
+    [REASON_CODE.GRID_REFUSED]: () => 'Map not usable',
+    [REASON_CODE.COLLISION_PREDICTED]: (r) => withSubject('Collision predicted', 'with', r),
+    [REASON_CODE.PASSAGE_CLOSED]: () => 'Waiting at a closed passage',
 }
 
 const CHANGES = {
-    40: () => 'New goal',
-    41: (r) => withSubject('Rerouting', 'around', r),
-    42: () => 'Shorter path found',
-    43: () => 'Path opened',
-    44: (r) => withSubject('Path cut back', 'at', r),
-    45: () => 'Goal cleared',
-    46: () => 'Map changed: path planned again',
-    47: () => 'Replanned from off the path',
-    49: () => 'Target set',
-    51: () => 'Passage opened',
+    [REASON_CODE.NEW_GOAL]: () => 'New goal',
+    [REASON_CODE.REROUTED]: (r) => withSubject('Rerouting', 'around', r),
+    [REASON_CODE.SHORTER_FOUND]: () => 'Shorter path found',
+    [REASON_CODE.OPENED]: () => 'Path opened',
+    [REASON_CODE.CUT_BACK]: (r) => withSubject('Path cut back', 'at', r),
+    [REASON_CODE.GOAL_CLEARED]: () => 'Goal cleared',
+    [REASON_CODE.FRAME_CHANGED]: () => 'Map changed: path planned again',
+    [REASON_CODE.OFF_PATH]: () => 'Replanned from off the path',
+    [REASON_CODE.TARGET_SET]: () => 'Target set',
+    [REASON_CODE.PASSAGE_OPENED]: () => 'Passage opened',
 }
 
 const ADVISORIES = {
-    69: (r) => withMetres('Unseen floor in ', r, '') ?? 'Unseen floor ahead',
+    [REASON_CODE.UNSEEN_AHEAD]: (r) => withMetres('Unseen floor in ', r, '') ?? 'Unseen floor ahead',
 }
 
 const sentence = (table, reason) => table[reason?.code]?.(reason) ?? null
@@ -95,7 +94,7 @@ export const advisoryText = (reason) => sentence(ADVISORIES, reason)
 const msOf = (time) => time.sec * 1000 + time.nanosec / 1e6
 
 function shownChange(status) {
-    if (status.lastChange?.code === REROUTED) return changeText(status.lastChange)
+    if (status.lastChange?.code === REASON_CODE.REROUTED) return changeText(status.lastChange)
     if (!status.lastChangeStamp) return null
     const age = msOf(status.header.stamp) - msOf(status.lastChangeStamp)
     return age >= 0 && age <= CHANGE_HOLD_MS ? changeText(status.lastChange) : null

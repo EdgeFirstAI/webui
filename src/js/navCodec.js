@@ -326,13 +326,8 @@ export const AGE_NEVER = -1
 /** `vision_class` value of an obstacle point with no class. */
 export const NO_CLASS = 255
 
-const REASONS_LAYOUT_STATES = { GOAL_REFUSED: 7, AT_TARGET: 8 }
-
-/**
- * Planner state names, indexed by the `edgefirst_msgs/msg/PlannerStatus` state code: those of PLANNER_STATE and
- * the two the layout with reasons adds.
- */
-export const PLANNER_STATES = Object.entries({ ...PLANNER_STATE, ...REASONS_LAYOUT_STATES }).reduce((names, [name, code]) => {
+/** Planner state names, indexed by the `edgefirst_msgs/msg/PlannerStatus` state code. */
+export const PLANNER_STATES = Object.entries(PLANNER_STATE).reduce((names, [name, code]) => {
     names[code] = name.toLowerCase()
     return names
 }, [])
