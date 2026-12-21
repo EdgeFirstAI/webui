@@ -3,6 +3,7 @@
 import { imageToFloor, projectPolygon, projectPolyline, projectToImage } from './projection.js'
 import { cleanPath, curveShift, ribbonQuads, splitPath } from './ribbon.js'
 import { isRemembered } from './gridImage.js'
+import { reasonLines } from './navReasons.js'
 
 const SOLID_ALPHA = 0.75
 const FADED_ALPHA = 0.3
@@ -23,6 +24,8 @@ const BANNERS = {
     replanning: 'Replanning',
     no_path: 'No path',
     goal_blocked: 'Goal blocked',
+    goal_refused: 'Goal refused',
+    at_target: 'At target',
     stale: 'Stale',
     no_data: 'No data',
 }
@@ -30,11 +33,14 @@ const BANNERS = {
 /**
  * Text of the planner state banner.
  * @param {{plannerState: string, planIncomplete: (boolean|undefined), plan: ({x: number, y: number}[]|undefined),
- *   goal: ({x: number, y: number}|null|undefined)}} viewModel
- * @returns {string|null} For an incomplete plan, that it is incomplete and, when there is a goal, how far
- *   from it the plan ends; otherwise the state's text, null when the state is 'following' or has no banner.
+ *   goal: ({x: number, y: number}|null|undefined), status: (object|null|undefined)}} viewModel
+ * @returns {string|null} The sentence of the planner's reason when reasonLines gives one. Otherwise, for an
+ *   incomplete plan, that it is incomplete and, when there is a goal, how far from it the plan ends; otherwise
+ *   the state's text, null when the state is 'following' or has no banner.
  */
-export function bannerText({ plannerState, planIncomplete, plan, goal }) {
+export function bannerText({ plannerState, planIncomplete, plan, goal, status }) {
+    const reason = reasonLines(plannerState, status).text
+    if (reason) return reason
     if (!planIncomplete) return BANNERS[plannerState] ?? null
     if (!goal) return 'Path incomplete'
     const end = plan[plan.length - 1]

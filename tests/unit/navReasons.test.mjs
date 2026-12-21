@@ -1,0 +1,189 @@
+// Copyright (C) 2026 Au-Zone Technologies Inc. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { advisoryText, causeText, CHANGE_HOLD_MS, changeText, reasonLines } from '../../src/js/navReasons.js'
+import { decodePlannerStatus, NO_REASON } from '../../src/js/navCodec.js'
+
+const reason = (fields) => ({ ...NO_REASON, ...fields })
+const stamp = (ms) => ({ sec: Math.floor(ms / 1000), nanosec: (ms % 1000) * 1e6 })
+
+const status = (fields = {}) => ({
+    header: { stamp: stamp(100000), frameId: 'odom' },
+    state: 'following',
+    cause: NO_REASON,
+    lastChange: NO_REASON,
+    lastChangeStamp: stamp(0),
+    advisories: [],
+    ...fields,
+})
+
+const payloads = JSON.parse(readFileSync(new URL('./fixtures/statusPayloads.json', import.meta.url), 'utf8'))
+const fromService = (name) => {
+    const bytes = Uint8Array.from(payloads[name].hex.match(/../g), (byte) => parseInt(byte, 16))
+    return decodePlannerStatus(bytes.buffer)
+}
+
+test('no reason has no text', () => {
+    assert.equal(causeText(NO_REASON), null)
+    assert.equal(changeText(NO_REASON), null)
+    assert.equal(advisoryText(NO_REASON), null)
+})
+
+test('a code without a sentence has no text', () => {
+    assert.equal(causeText(reason({ code: 999 })), null)
+    assert.equal(changeText(reason({ code: 999 })), null)
+    assert.equal(advisoryText(reason({ code: 999 })), null)
+})
+
+test('a reason names its subject by label', () => {
+    assert.equal(changeText(reason({ code: 41, subject: 1, label: 'person' })), 'Rerouting around person')
+    assert.equal(causeText(reason({ code: 4, subject: 1, label: 'person' })), 'Goal blocked by person')
+    assert.equal(causeText(reason({ code: 20, subject: 1, label: 'fork_lift' })), 'Path blocked by fork lift')
+})
+
+test('a reason with no label names the kind of subject', () => {
+    const cases = {
+        1: 'an obstacle', 2: 'rough floor', 3: 'a drop', 4: 'unseen floor', 5: 'hidden floor', 6: 'the map edge',
+        7: 'the sensor view', 8: 'the target', 9: 'a passage',
+    }
+    for (const [subject, text] of Object.entries(cases)) {
+        assert.equal(changeText(reason({ code: 41, subject: Number(subject) })), `Rerouting around ${text}`)
+    }
+})
+
+test('a reason with no label and no subject leaves the subject out', () => {
+    assert.equal(changeText(reason({ code: 41 })), 'Rerouting')
+    assert.equal(changeText(reason({ code: 44 })), 'Path cut back')
+    assert.equal(causeText(reason({ code: 4 })), 'Goal blocked')
+    assert.equal(causeText(reason({ code: 20 })), 'Path blocked')
+    assert.equal(causeText(reason({ code: 21 })), 'No way through')
+    assert.equal(causeText(reason({ code: 22 })), 'Blocked where the robot stands')
+    assert.equal(causeText(reason({ code: 27 })), 'Collision predicted')
+})
+
+test('each cause has its sentence', () => {
+    const obstacle = { subject: 1 }
+    const cases = [
+        [{ code: 1 }, 'Goal refused: not a valid position'],
+        [{ code: 2 }, 'Goal refused: outside the map'],
+        [{ code: 3 }, 'Goal refused: outside the view'],
+        [{ code: 4, ...obstacle }, 'Goal blocked by an obstacle'],
+        [{ code: 5 }, 'Goal in an unknown frame'],
+        [{ code: 6, value: 10.05 }, 'Heading for a goal beyond the map, 10.1 m short'],
+        [{ code: 6 }, 'Heading for a goal beyond the map'],
+        [{ code: 7 }, 'At the target'],
+        [{ code: 20, ...obstacle }, 'Path blocked by an obstacle'],
+        [{ code: 21, ...obstacle }, 'No way through: blocked by an obstacle'],
+        [{ code: 22, ...obstacle }, 'Blocked where the robot stands by an obstacle'],
+        [{ code: 23, subject: 7 }, 'View obstructed'],
+        [{ code: 24, subject: 4 }, 'Blocked by unseen floor'],
+        [{ code: 25 }, 'No map'],
+        [{ code: 25, value: 2.34 }, 'Map stale: 2.3 s old'],
+        [{ code: 26 }, 'Map not usable'],
+        [{ code: 27, subject: 1, label: 'person' }, 'Collision predicted with person'],
+        [{ code: 28 }, 'Waiting at a closed passage'],
+    ]
+    for (const [fields, text] of cases) assert.equal(causeText(reason(fields)), text)
+})
+
+test('each change of path has its sentence', () => {
+    const cases = [
+        [{ code: 40 }, 'New goal'],
+        [{ code: 41, subject: 1 }, 'Rerouting around an obstacle'],
+        [{ code: 42 }, 'Shorter path found'],
+        [{ code: 43 }, 'Path opened'],
+        [{ code: 44, subject: 1, label: 'chair' }, 'Path cut back at chair'],
+        [{ code: 45 }, 'Goal cleared'],
+        [{ code: 46 }, 'Map changed: path planned again'],
+        [{ code: 47 }, 'Replanned from off the path'],
+        [{ code: 49 }, 'Target set'],
+        [{ code: 51 }, 'Passage opened'],
+    ]
+    for (const [fields, text] of cases) assert.equal(changeText(reason(fields)), text)
+})
+
+test('a path renewed with no goal and a target that moved have no sentence', () => {
+    assert.equal(changeText(reason({ code: 48 })), null)
+    assert.equal(changeText(reason({ code: 50 })), null)
+})
+
+test('unseen floor ahead gives its distance along the path', () => {
+    assert.equal(advisoryText(reason({ code: 69, subject: 4, value: 2.5 })), 'Unseen floor in 2.5 m')
+    assert.equal(advisoryText(reason({ code: 69, subject: 4 })), 'Unseen floor ahead')
+})
+
+test('a state other than following shows its cause', () => {
+    const blocked = status({ state: 'goal_blocked', cause: reason({ code: 4, subject: 1, label: 'person' }) })
+    assert.deepEqual(reasonLines('goal_blocked', blocked), { text: 'Goal blocked by person', advisory: null })
+})
+
+test('a state other than following ignores the last change', () => {
+    const noGoal = status({ state: 'no_goal', lastChange: reason({ code: 45 }), lastChangeStamp: stamp(99900) })
+    assert.equal(reasonLines('no_goal', noGoal).text, null)
+})
+
+test('following shows the last change while it is recent', () => {
+    const opened = (changedMs) => status({ lastChange: reason({ code: 43 }), lastChangeStamp: stamp(changedMs) })
+    assert.equal(reasonLines('following', opened(100000)).text, 'Path opened')
+    assert.equal(reasonLines('following', opened(100000 - CHANGE_HOLD_MS)).text, 'Path opened')
+    assert.equal(reasonLines('following', opened(100000 - CHANGE_HOLD_MS - 100)).text, null)
+})
+
+test('following shows a reroute for as long as the status carries it', () => {
+    const rerouted = (lastChangeStamp) => status({ lastChange: reason({ code: 41, subject: 1, label: 'person' }), lastChangeStamp })
+    for (const changed of [stamp(100000), stamp(100000 - CHANGE_HOLD_MS - 100), stamp(40000), stamp(0), null]) {
+        assert.equal(reasonLines('following', rerouted(changed)).text, 'Rerouting around person')
+    }
+})
+
+test('following ignores a change stamped after the status or with no stamp', () => {
+    const change = reason({ code: 43 })
+    assert.equal(reasonLines('following', status({ lastChange: change, lastChangeStamp: stamp(100500) })).text, null)
+    assert.equal(reasonLines('following', status({ lastChange: change, lastChangeStamp: null })).text, null)
+})
+
+test('following ignores its cause', () => {
+    assert.equal(reasonLines('following', status({ cause: reason({ code: 20, subject: 1 }) })).text, null)
+})
+
+test('the first advisory with a sentence is the advisory line', () => {
+    const withAdvisories = status({ advisories: [reason({ code: 63 }), reason({ code: 69, value: 3 }), reason({ code: 69, value: 9 })] })
+    assert.equal(reasonLines('following', withAdvisories).advisory, 'Unseen floor in 3.0 m')
+})
+
+test('a planner without data or with stale data has no reason lines', () => {
+    const blocked = status({ state: 'goal_blocked', cause: reason({ code: 4 }), advisories: [reason({ code: 69 })] })
+    for (const state of ['stale', 'no_data']) assert.deepEqual(reasonLines(state, blocked), { text: null, advisory: null })
+    assert.deepEqual(reasonLines('no_data', null), { text: null, advisory: null })
+    assert.deepEqual(reasonLines('following', undefined), { text: null, advisory: null })
+})
+
+test('a status without reasons has no reason lines', () => {
+    const plain = { header: { stamp: stamp(100000), frameId: 'odom' }, state: 'no_path' }
+    assert.deepEqual(reasonLines('no_path', plain), { text: null, advisory: null })
+})
+
+test('payloads from the planner service give their sentences', () => {
+    const cases = {
+        planner_replanning_blocked: ['replanning', 'Path blocked by person', null],
+        planner_goal_refused: ['goal_refused', 'Goal refused: outside the view', null],
+        planner_no_opening: ['no_path', 'No way through: blocked by an obstacle', null],
+        planner_goal_blocked_person: ['goal_blocked', 'Goal blocked by person', null],
+        planner_goal_beyond_grid: ['goal_blocked', 'Heading for a goal beyond the map, 10.1 m short', 'Unseen floor in 15.4 m'],
+        planner_view_obstructed: ['no_path', 'View obstructed', null],
+        planner_unseen_ahead: ['following', 'Path opened', 'Unseen floor in 2.5 m'],
+    }
+    for (const [name, [state, text, advisory]] of Object.entries(cases)) {
+        const decoded = fromService(name)
+        assert.equal(decoded.state, state, name)
+        assert.deepEqual(reasonLines(decoded.state, decoded), { text, advisory }, name)
+    }
+})
+
+test('the rerouted payload from the planner service reads as rerouting around person just after the change', () => {
+    const decoded = fromService('planner_rerouted')
+    const changed = { ...decoded, header: { ...decoded.header, stamp: decoded.lastChangeStamp } }
+    assert.equal(reasonLines('following', changed).text, 'Rerouting around person')
+})

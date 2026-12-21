@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { PLANNER_STATE, POINT_FIELD_DATATYPE } from '../../src/js/vocabulary.js'
+import { PLANNER_STATE, POINT_FIELD_DATATYPE, REASON_CODE, REASON_SUBJECT } from '../../src/js/vocabulary.js'
 import { parsePointCloud2, readField } from '../../src/js/pointcloud2.js'
 
 const snapshot = JSON.parse(readFileSync(new URL('./fixtures/vocabulary.json', import.meta.url), 'utf8'))
@@ -78,4 +78,25 @@ test('planner states match the edgefirst-schemas snapshot', () => {
 
 test('planner state table is frozen', () => {
     assert.ok(Object.isFrozen(PLANNER_STATE))
+})
+
+test('reason codes match the edgefirst-schemas snapshot', () => {
+    assert.deepEqual({ ...REASON_CODE }, snapshot.reason_code.codes)
+})
+
+test('reason subjects match the edgefirst-schemas snapshot', () => {
+    assert.deepEqual({ ...REASON_SUBJECT }, snapshot.reason_subject.codes)
+})
+
+test('reason tables are frozen', () => {
+    assert.ok(Object.isFrozen(REASON_CODE))
+    assert.ok(Object.isFrozen(REASON_SUBJECT))
+})
+
+test('the snapshot has the planner states and reason codes the page reads', () => {
+    assert.equal(snapshot.planner_state.codes.GOAL_REFUSED, 7)
+    assert.equal(snapshot.planner_state.codes.AT_TARGET, 8)
+    assert.equal(snapshot.reason_code.codes.REROUTED, 41)
+    assert.equal(snapshot.reason_code.codes.UNSEEN_AHEAD, 69)
+    assert.equal(snapshot.reason_subject.codes.OBSTACLE, 1)
 })
