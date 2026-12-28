@@ -153,3 +153,12 @@ test('hasDistortion is true only for a non-zero coefficient', () => {
     assert.equal(hasDistortion([0, 0, 0, 0, 0]), false)
     assert.equal(hasDistortion([0, -0.1, 0, 0, 0]), true)
 })
+
+test('image to floor meets the floor at a given height', () => {
+    for (const z of [-1.325, 0.4]) {
+        const [p] = projectPolygon(FRAME_TO_CAMERA, K, [{ x: 6, y: -2, z }])
+        const f = imageToFloor(CAMERA_POSE, K, p.u, p.v, z)
+        close(f.x, 6, 1e-6)
+        close(f.y, -2, 1e-6)
+    }
+})

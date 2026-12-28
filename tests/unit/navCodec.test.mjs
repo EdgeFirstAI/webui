@@ -300,7 +300,7 @@ test('encoded model info carries the labels the model info parser reads', () => 
 
 test('CODECS has a decoder and an encoder for every key', () => {
     const keys = [
-        'costmap/costmap', 'costmap/obstacles', 'costmap/layers', 'costmap/status',
+        'costmap/costmap', 'costmap/pose', 'costmap/obstacles', 'costmap/layers', 'costmap/status',
         'planner/plan', 'planner/corridor', 'planner/goal', 'planner/goal_pose', 'planner/status',
         'tf', 'tf_static', 'camera/info', 'model/info',
     ]

@@ -555,6 +555,7 @@ export const CODECS = {
     'costmap/obstacles': { decode: parsePointCloud2, encode: encodePointCloud2 },
     'costmap/layers': { decode: decodeGridLayers, encode: encodeGridLayers },
     'costmap/status': { decode: decodeCostmapStatus, encode: encodeCostmapStatus },
+    'costmap/pose': { decode: decodePoseStamped, encode: encodePoseStamped },
     'planner/plan': { decode: decodePath, encode: encodePath },
     'planner/corridor': { decode: decodePolygonStamped, encode: encodePolygonStamped },
     'planner/goal': { decode: decodePoseStamped, encode: encodePoseStamped },

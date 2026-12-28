@@ -1,6 +1,6 @@
 // Copyright (C) 2025 Au-Zone Technologies Inc. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
-import { aheadOf, boundsOf, createMapView, viewWedge, wedgePolygon } from './mapGeometry.js'
+import { aheadOf, boundsOf, createMapView, headingUp, viewWedge, wedgePolygon } from './mapGeometry.js'
 import { gridToRgba, isRemembered } from './gridImage.js'
 
 const SCALE_STEPS_M = [0.5, 1, 2, 5, 10, 20, 50, 100]
@@ -257,15 +257,20 @@ function drawExtent(ctx, view, s) {
 
 function viewArea(frame, module, widthPx, heightPx) {
     const corners = frame.corners()
-    const ahead = module ? aheadOf(corners, module, VIEW_BEHIND_M) : []
-    if (ahead.length < 3) return { outline: corners, bounds: boundsOf(corners), cut: false }
-    const bounds = boundsOf(ahead)
+    if (!module) return { outline: corners, bounds: boundsOf(corners), cut: false, viewMatrix: null }
+    const viewMatrix = headingUp(module)
+    const turned = (p) => ({
+        x: viewMatrix[0] * p.x + viewMatrix[4] * p.y + viewMatrix[12],
+        y: viewMatrix[1] * p.x + viewMatrix[5] * p.y + viewMatrix[13],
+    })
+    const ahead = aheadOf(corners, module, VIEW_BEHIND_M)
+    if (ahead.length < 3) return { outline: corners, bounds: boundsOf(corners.map(turned)), cut: false, viewMatrix }
+    const bounds = boundsOf(ahead.map(turned))
     const acrossPx = widthPx - 2 * VIEW_MARGIN_PX
     const alongPx = heightPx - 2 * VIEW_MARGIN_PX
     const scale = Math.min(acrossPx / Math.max(bounds.maxY - bounds.minY, 1e-9), alongPx / Math.max(bounds.maxX - bounds.minX, 1e-9))
-    if (Math.cos(module.yaw) >= 0) bounds.maxX = bounds.minX + alongPx / scale
-    else bounds.minX = bounds.maxX - alongPx / scale
-    return { outline: ahead, bounds, cut: true }
+    bounds.maxX = bounds.minX + alongPx / scale
+    return { outline: ahead, bounds, cut: true, viewMatrix }
 }
 
 const LAYERS = [
@@ -282,10 +287,10 @@ const LAYERS = [
 ]
 
 /**
- * Draw the map from above, forward (+x of the grid's frame) up. The view fits the part of the grid ahead of
- * the module, from 0.5 m behind it, and only that part of the grid is drawn; where the canvas is taller than
- * that part, the room left over is ahead of it. The view fits the whole grid, centred, when there is no module
- * pose or none of the grid is ahead of the module.
+ * Draw the map from above, the module's heading up. The view fits the part of the grid ahead of the module,
+ * from 0.5 m behind it, and only that part of the grid is drawn; where the canvas is taller than that part, the
+ * room left over is ahead of it. The view fits the whole grid, centred, when none of the grid is ahead of the
+ * module, and with +x of the grid's frame up when there is no module pose.
  * @param {CanvasRenderingContext2D} ctx Drawn in the units of its current transform.
  * @param {{widthPx: number, heightPx: number}} size Canvas size in those units.
  * @param {object} viewModel From navState's view, positions in the grid's frame; the grid is drawn faded while
@@ -313,7 +318,7 @@ export function drawMap(ctx, { widthPx, heightPx }, viewModel, settings, colors,
     }
 
     const area = viewArea(frame, viewModel.module, widthPx, heightPx)
-    const view = createMapView({ widthPx, heightPx, bounds: area.bounds, marginPx: VIEW_MARGIN_PX })
+    const view = createMapView({ widthPx, heightPx, bounds: area.bounds, marginPx: VIEW_MARGIN_PX, viewMatrix: area.viewMatrix })
     const cache = cacheFor(ctx)
     const cellMatrix = cellTransform(view, frame)
     const image = gridImage(cache, grid, viewModel.age, colors, createCanvas)

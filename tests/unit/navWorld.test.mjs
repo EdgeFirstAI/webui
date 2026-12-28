@@ -240,7 +240,7 @@ test('a person in the shadow of another gives no points', () => {
 })
 
 test('every message encodes with its codec', () => {
-    const world = createWorld(makeScene())
+    const world = createWorld(makeScene({ gridFrameId: 'odom', robot: { speed: 1, waypoints: [{ x: 0, y: 0 }, { x: 0, y: 1 }] } }))
     const keys = new Set()
     for (let i = 0; i < 31; i++) {
         for (const { key, message } of world.step()) {
@@ -423,4 +423,31 @@ test('status figures the world does not model carry the unknown value', () => {
     assert.deepEqual(rest, {
         scansDropped: 0, conflicts: 0, flags: 0, poseSource: 0, sourceMode: 0, lidarHealth: 0, cameraHealth: 0, imuHealth: 0,
     })
+})
+
+test('a robot\'s pose in the grid frame is sent before each grid, with its stamp', () => {
+    const scene = makeScene({
+        gridFrameId: 'odom',
+        people: [],
+        goal: null,
+        robot: { speed: 1, waypoints: [{ x: 0, y: 0 }, { x: 0, y: 1 }] },
+    })
+    const run = steps(createWorld(scene), 5)
+    for (const messages of run) {
+        const keys = messages.map((m) => m.key)
+        assert.ok(keys.includes('costmap/pose'))
+        assert.ok(keys.indexOf('costmap/pose') < keys.indexOf('costmap/costmap'))
+        assert.deepEqual(find(messages, 'costmap/pose').header, find(messages, 'costmap/costmap').header)
+    }
+    const { pose } = find(run[4], 'costmap/pose')
+    close(pose.position.x, 0)
+    close(pose.position.y, 0.5)
+    close(pose.position.z, 0)
+    close(pose.orientation.z, Math.sin(Math.PI / 4))
+    close(pose.orientation.w, Math.cos(Math.PI / 4))
+})
+
+test('without a robot no pose is sent', () => {
+    const run = steps(createWorld(makeScene()), 3)
+    assert.ok(run.every((messages) => !messages.some((m) => m.key === 'costmap/pose')))
 })

@@ -195,21 +195,22 @@ export function projectPolyline(m, k, points, near = NEAR_PLANE_M) {
 }
 
 /**
- * Intersect the ray through a pixel with the plane z = 0 of a frame.
+ * Intersect the ray through a pixel with a level plane of a frame.
  * @param {Float64Array} mFrameFromCamera camera optical to frame matrix
  * @param {{fx:number,fy:number,cx:number,cy:number}} k camera intrinsics
  * @param {number} u pixel column
  * @param {number} v pixel row
+ * @param {number} [z] height of the plane in the frame, metres
  * @returns {{x:number,y:number}|null} floor point in the frame, metres; null when the ray is parallel to the floor or meets it behind the camera
  */
-export function imageToFloor(mFrameFromCamera, k, u, v) {
+export function imageToFloor(mFrameFromCamera, k, u, v, z = 0) {
     const m = mFrameFromCamera
     const dx = (u - k.cx) / k.fx, dy = (v - k.cy) / k.fy
     const wx = m[0] * dx + m[4] * dy + m[8]
     const wy = m[1] * dx + m[5] * dy + m[9]
     const wz = m[2] * dx + m[6] * dy + m[10]
     if (Math.abs(wz) < 1e-12) return null
-    const s = -m[14] / wz
+    const s = (z - m[14]) / wz
     if (!(s > 0)) return null
     return { x: m[12] + s * wx, y: m[13] + s * wy }
 }

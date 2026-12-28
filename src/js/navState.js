@@ -18,7 +18,7 @@ export const BASE_FRAME = 'base_link'
 const AGE_HOLD_MS = 1000
 const LAYER_MATCH_EPS = 1e-6
 const PLANNER_KEYS = ['planner/plan', 'planner/corridor', 'planner/goal', 'planner/status']
-const STAMPED_KEYS = ['costmap/costmap', 'costmap/obstacles', 'costmap/status', ...PLANNER_KEYS]
+const STAMPED_KEYS = ['costmap/costmap', 'costmap/pose', 'costmap/obstacles', 'costmap/status', ...PLANNER_KEYS]
 const LATEST_KEYS = ['camera/info', 'model/info']
 /** Keys of the messages createNavState's ingest takes. */
 export const STATE_KEYS = Object.freeze([...STAMPED_KEYS, ...LATEST_KEYS, 'tf', 'tf_static', 'costmap/layers'])
@@ -43,6 +43,19 @@ function check(key, message) {
     } else if (key === 'camera/info' && message.k.length !== 9) {
         throw new RangeError('camera matrix')
     }
+}
+
+/**
+ * Heading about z of an orientation's x axis after a transform.
+ * @param {Float64Array} m Column-major 4x4 transform.
+ * @param {{x: number, y: number, z: number, w: number}} q Orientation before the transform.
+ * @returns {number} Radians.
+ */
+function headingIn(m, q) {
+    const x = 1 - 2 * (q.y * q.y + q.z * q.z)
+    const y = 2 * (q.x * q.y + q.w * q.z)
+    const z = 2 * (q.x * q.z - q.w * q.y)
+    return Math.atan2(m[1] * x + m[5] * y + m[9] * z, m[0] * x + m[4] * y + m[8] * z)
 }
 
 function apply(m, p) {
@@ -80,7 +93,7 @@ function infoValues({ resolution, width, height, origin: { position: p, orientat
  *   dropped: Object<string, number>}}
  *   ingest decodes the bytes of a key; bytes that do not decode, or a key outside STATE_KEYS, increment
  *   `dropped[key]` and change nothing else. view(displayStampMs, drawFrameId = null) returns
- *   `{grid, gridInfoFrame, mapStale, age, shares, module, obstacles, points, labels, plan, corridor, goal, status,
+ *   `{grid, gridInfoFrame, floorZ, mapStale, age, shares, module, obstacles, points, labels, plan, corridor, goal, status,
  *   costmapStatus, sensorObstructed, plannerState, planIncomplete, clearLength, frames, camera, missingFrames}`: stamped messages selected
  *   for the display stamp (the stamp of the last grid received when null), positions in metres in the drawing
  *   frame (the grid's frame unless drawFrameId is given). Display stamps passed to view must not go backwards: buffered messages
@@ -95,9 +108,11 @@ function infoValues({ resolution, width, height, origin: { position: p, orientat
  *   true when a grid has arrived and the last one arrived more than STALE_MS ago. age is the `age` field of the
  *   newest `costmap/layers` at or before the display stamp, held for 1000 ms or twice the layers' period if
  *   longer, and null unless the layer has the grid's columns, cell size (within 1e-6 m), frame and origin pose
- *   (within 1e-6) and one value per cell. module `{x, y, yaw}` is the base frame's position and heading in the
- *   drawing frame, metres and radians, or null; obstacle distances are measured from it, and are null without
- *   it. Each parent and child pair on `tf` takes its newest transform at or before the display stamp and is
+ *   (within 1e-6) and one value per cell. floorZ is the height of the grid's origin in the grid's frame, metres,
+ *   0 without a grid. module `{x, y, yaw}` is the position and heading in the drawing frame, metres and radians,
+ *   of the `costmap/pose` that has the grid's stamp and frame, without one or while mapStale of the base frame, or
+ *   null; obstacle
+ *   distances are measured from it, and are null without it. Each parent and child pair on `tf` takes its newest transform at or before the display stamp and is
  *   left out of the frame tree when that is more than TF_HOLD_MS older; `tf_static` transforms stay. Derived values (gridInfoFrame, shares, obstacles, points)
  *   are the same objects while their inputs are unchanged. missingFrames lists [drawing frame, other frame]
  *   pairs the frame tree cannot connect, whose items are left out.
@@ -233,7 +248,15 @@ export function createNavState({ now, baseFrame = BASE_FRAME }) {
             }) : []
         }
         const baseMatrix = matrixTo(baseFrame)
-        const module = baseMatrix ? { x: baseMatrix[12], y: baseMatrix[13], yaw: Math.atan2(baseMatrix[1], baseMatrix[0]) } : null
+        const gridPose = grid && !mapStale ? buffers['costmap/pose'].exact(msOf(grid.header))?.value : null
+        const poseMatrix = gridPose && gridPose.header.frameId === grid.header.frameId ? matrixTo(gridPose.header.frameId) : null
+        let module = null
+        if (poseMatrix) {
+            const { x, y } = apply(poseMatrix, gridPose.pose.position)
+            module = { x, y, yaw: headingIn(poseMatrix, gridPose.pose.orientation) }
+        } else if (baseMatrix) {
+            module = { x: baseMatrix[12], y: baseMatrix[13], yaw: Math.atan2(baseMatrix[1], baseMatrix[0]) }
+        }
 
         const status = held('planner/status', stampMs)
         let plannerState = status?.state ?? 'no_data'
@@ -280,6 +303,7 @@ export function createNavState({ now, baseFrame = BASE_FRAME }) {
         return {
             grid,
             gridInfoFrame,
+            floorZ: grid ? grid.info.origin.position.z : 0,
             mapStale,
             age,
             shares,
