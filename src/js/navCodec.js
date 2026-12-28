@@ -420,33 +420,191 @@ function writeStatusHead(w, message) {
     writeTime(w, message.resetStamp)
 }
 
-/**
- * Decode an edgefirst_msgs/PlannerStatus CDR message.
- * @param {ArrayBuffer} buffer
- * @returns {{header: object, resetStamp: object, plans: number, failedChecks: number, inputsSkipped: number,
- *   knownFreeLength: number, speedLimit: number, timeToCollision: number, state: string, speedLimitTerm: number}}
- *   `header.stamp` is the stamp of the scan behind the grid the plan was last checked against. `state` is a
- *   PLANNER_STATES entry, 'unknown' for a code outside it. `knownFreeLength` is metres, `speedLimit` m/s and
- *   `timeToCollision` seconds, each NaN when unknown. `speedLimitTerm` is the message's TERM_* code.
- */
-export function decodePlannerStatus(buffer) {
-    const r = reader(buffer)
+const NO_POINT = Object.freeze({ x: NaN, y: NaN, z: NaN })
+const NO_TIME = Object.freeze({ sec: 0, nanosec: 0 })
+const MAX_ADVISORIES = 8
+const COVARIANCE_LENGTH = 4
+
+/** An `edgefirst_msgs/msg/Reason` that is no reason: code 0 and every other field unset. */
+export const NO_REASON = Object.freeze({
+    code: 0, subject: 0, motion: 0, side: 0, label: '', subjectId: 0, position: NO_POINT,
+    distance: NaN, along: NaN, timeIn: NaN, timeOut: NaN, eta: NaN, value: NaN, limit: NaN,
+})
+
+function readReason(r) {
     return {
+        code: r.uint16(),
+        subject: r.uint8(),
+        motion: r.uint8(),
+        side: r.uint8(),
+        label: r.string(),
+        subjectId: r.uint32(),
+        position: readVector(r),
+        distance: r.float32(),
+        along: r.float32(),
+        timeIn: r.float32(),
+        timeOut: r.float32(),
+        eta: r.float32(),
+        value: r.float32(),
+        limit: r.float32(),
+    }
+}
+
+function writeReason(w, reason) {
+    w.uint16(reason.code)
+    w.uint8(reason.subject)
+    w.uint8(reason.motion)
+    w.uint8(reason.side)
+    w.string(reason.label)
+    w.uint32(reason.subjectId)
+    writeVector(w, reason.position)
+    w.float32(reason.distance)
+    w.float32(reason.along)
+    w.float32(reason.timeIn)
+    w.float32(reason.timeOut)
+    w.float32(reason.eta)
+    w.float32(reason.value)
+    w.float32(reason.limit)
+}
+
+function readTarget(r) {
+    return {
+        header: readHeader(r),
+        id: r.uint32(),
+        state: r.uint8(),
+        sources: r.uint8(),
+        label: r.string(),
+        confidence: r.float32(),
+        trackId: r.uint32(),
+        position: readVector(r),
+        velocity: readVector(r),
+        positionCovariance: Array.from({ length: COVARIANCE_LENGTH }, () => r.float32()),
+        radius: r.float32(),
+        standoff: r.float32(),
+        unseen: r.float32(),
+    }
+}
+
+function writeTarget(w, target) {
+    writeHeader(w, target.header)
+    w.uint32(target.id)
+    w.uint8(target.state)
+    w.uint8(target.sources)
+    w.string(target.label)
+    w.float32(target.confidence)
+    w.uint32(target.trackId)
+    writeVector(w, target.position)
+    writeVector(w, target.velocity)
+    for (const value of target.positionCovariance) w.float32(value)
+    w.float32(target.radius)
+    w.float32(target.standoff)
+    w.float32(target.unseen)
+}
+
+const NO_TARGET = Object.freeze({
+    header: Object.freeze({ stamp: NO_TIME, frameId: '' }), id: 0, state: 0, sources: 0, label: '', confidence: NaN,
+    trackId: 0, position: NO_POINT, velocity: NO_POINT, positionCovariance: Object.freeze([NaN, NaN, NaN, NaN]),
+    radius: NaN, standoff: NaN, unseen: NaN,
+})
+
+function whole(r, message) {
+    if (r.decodedBytes !== r.byteLength) throw new RangeError('message length')
+    return message
+}
+
+function either(buffer, withReasons, withoutReasons) {
+    try {
+        return whole(...withReasons(reader(buffer)))
+    } catch (error) {
+        if (!(error instanceof RangeError)) throw error
+    }
+    return whole(...withoutReasons(reader(buffer)))
+}
+
+const stateName = (code) => PLANNER_STATES[code] ?? PLANNER_STATES[PLANNER_STATE.UNKNOWN]
+
+function readPlannerStatus(r) {
+    const message = {
         ...readStatusHead(r),
         plans: r.uint32(),
         failedChecks: r.uint32(),
         inputsSkipped: r.uint32(),
+        changes: r.uint32(),
+        reroutes: r.uint32(),
+        holds: r.uint32(),
+        state: stateName(r.uint8()),
+        length: r.float32(),
+        cost: r.float32(),
         knownFreeLength: r.float32(),
         speedLimit: r.float32(),
-        timeToCollision: r.float32(),
-        state: PLANNER_STATES[r.uint8()] ?? PLANNER_STATES[PLANNER_STATE.UNKNOWN],
         speedLimitTerm: r.uint8(),
+        timeToCollision: r.float32(),
+        cause: readReason(r),
+        lastChange: readReason(r),
+        lastChangeStamp: readTime(r),
     }
+    const count = r.sequenceLength()
+    if (count > MAX_ADVISORIES) throw new RangeError('advisories')
+    message.advisories = Array.from({ length: count }, () => readReason(r))
+    message.suggestedGoal = readVector(r)
+    message.target = readTarget(r)
+    return [r, message]
+}
+
+function readPlannerStatusWithoutReasons(r) {
+    const head = { ...readStatusHead(r), plans: r.uint32(), failedChecks: r.uint32(), inputsSkipped: r.uint32() }
+    const knownFreeLength = r.float32()
+    const speedLimit = r.float32()
+    const timeToCollision = r.float32()
+    return [r, {
+        ...head,
+        changes: 0,
+        reroutes: 0,
+        holds: 0,
+        state: stateName(r.uint8()),
+        length: NaN,
+        cost: NaN,
+        knownFreeLength,
+        speedLimit,
+        speedLimitTerm: r.uint8(),
+        timeToCollision,
+        cause: NO_REASON,
+        lastChange: NO_REASON,
+        lastChangeStamp: null,
+        advisories: [],
+        suggestedGoal: NO_POINT,
+        target: null,
+    }]
 }
 
 /**
- * Encode an edgefirst_msgs/PlannerStatus message.
+ * Decode an edgefirst_msgs/PlannerStatus CDR message, in its layout with reasons or the one without.
+ * @param {ArrayBuffer} buffer
+ * @returns {{header: object, resetStamp: object, plans: number, failedChecks: number, inputsSkipped: number,
+ *   changes: number, reroutes: number, holds: number, state: string, length: number, cost: number,
+ *   knownFreeLength: number, speedLimit: number, speedLimitTerm: number, timeToCollision: number, cause: object,
+ *   lastChange: object, lastChangeStamp: (object|null), advisories: object[], suggestedGoal: object,
+ *   target: (object|null)}}
+ *   `header.stamp` is the stamp of the scan behind the grid the plan was last checked against. `state` is a
+ *   PLANNER_STATES entry, 'unknown' for a code outside it. `length`, `cost` and `knownFreeLength` are metres,
+ *   `speedLimit` m/s and `timeToCollision` seconds, each NaN when unknown. `speedLimitTerm` is the message's
+ *   TERM_* code. `cause`, `lastChange` and each of `advisories` are reasons `{code, subject, motion, side, label,
+ *   subjectId, position, distance, along, timeIn, timeOut, eta, value, limit}` with the message's CODE_*,
+ *   SUBJECT_*, MOTION_* and SIDE_* codes; code 0 is no reason. `target` has the fields of edgefirst_msgs/Target.
+ *   A message without reasons gives 0 for `changes`, `reroutes` and `holds`, NaN for `length` and `cost`,
+ *   NO_REASON for `cause` and `lastChange`, no advisories, a NaN `suggestedGoal` and null for `lastChangeStamp`
+ *   and `target`.
+ * @throws {RangeError} When the bytes are neither layout.
+ */
+export function decodePlannerStatus(buffer) {
+    return either(buffer, readPlannerStatus, readPlannerStatusWithoutReasons)
+}
+
+/**
+ * Encode an edgefirst_msgs/PlannerStatus message in its layout with reasons.
  * @param {object} message Same shape as the result of decodePlannerStatus; `state` must be a PLANNER_STATES entry.
+ *   An absent count is 0, an absent `length` or `cost` NaN, an absent reason NO_REASON, an absent or null
+ *   `lastChangeStamp` zero, and an absent or null `target` one with state 0.
  * @returns {Uint8Array}
  */
 export function encodePlannerStatus(message) {
@@ -455,26 +613,28 @@ export function encodePlannerStatus(message) {
     w.uint32(message.plans)
     w.uint32(message.failedChecks)
     w.uint32(message.inputsSkipped)
+    w.uint32(message.changes ?? 0)
+    w.uint32(message.reroutes ?? 0)
+    w.uint32(message.holds ?? 0)
+    w.uint8(PLANNER_STATES.indexOf(message.state))
+    w.float32(message.length ?? NaN)
+    w.float32(message.cost ?? NaN)
     w.float32(message.knownFreeLength)
     w.float32(message.speedLimit)
-    w.float32(message.timeToCollision)
-    w.uint8(PLANNER_STATES.indexOf(message.state))
     w.uint8(message.speedLimitTerm)
+    w.float32(message.timeToCollision)
+    writeReason(w, message.cause ?? NO_REASON)
+    writeReason(w, message.lastChange ?? NO_REASON)
+    writeTime(w, message.lastChangeStamp ?? NO_TIME)
+    const advisories = message.advisories ?? []
+    w.sequenceLength(advisories.length)
+    for (const advisory of advisories) writeReason(w, advisory)
+    writeVector(w, message.suggestedGoal ?? NO_POINT)
+    writeTarget(w, message.target ?? NO_TARGET)
     return w.data
 }
 
-/**
- * Decode an edgefirst_msgs/CostmapStatus CDR message.
- * @param {ArrayBuffer} buffer
- * @returns {{header: object, resetStamp: object, scansProcessed: number, scansSkipped: number,
- *   scansDropped: number, classMisses: number, conflicts: number, flags: number, trustedRange: number,
- *   poseSource: number, sourceMode: number, lidarHealth: number, cameraHealth: number, imuHealth: number}}
- *   `header.stamp` is the stamp of the source scan. `flags` is the message's FLAG_* bitmask. `trustedRange` is
- *   metres, NaN when unknown. `poseSource`, `sourceMode` and the three health fields are the message's
- *   POSE_SOURCE_*, SOURCE_* and HEALTH_* codes.
- */
-export function decodeCostmapStatus(buffer) {
-    const r = reader(buffer)
+function readCostmapCounts(r) {
     return {
         ...readStatusHead(r),
         scansProcessed: r.uint32(),
@@ -492,9 +652,44 @@ export function decodeCostmapStatus(buffer) {
     }
 }
 
+function readCostmapStatus(r) {
+    return [r, {
+        ...readCostmapCounts(r),
+        mapStamp: readTime(r),
+        lastChange: readReason(r),
+        lastChangeStamp: readTime(r),
+        blindRange: r.float32(),
+        tracks: r.uint32(),
+    }]
+}
+
+function readCostmapStatusWithoutReasons(r) {
+    return [r, { ...readCostmapCounts(r), mapStamp: null, lastChange: NO_REASON, lastChangeStamp: null, blindRange: NaN, tracks: 0 }]
+}
+
 /**
- * Encode an edgefirst_msgs/CostmapStatus message.
- * @param {object} message Same shape as the result of decodeCostmapStatus.
+ * Decode an edgefirst_msgs/CostmapStatus CDR message, in its layout with reasons or the one without.
+ * @param {ArrayBuffer} buffer
+ * @returns {{header: object, resetStamp: object, scansProcessed: number, scansSkipped: number,
+ *   scansDropped: number, classMisses: number, conflicts: number, flags: number, trustedRange: number,
+ *   poseSource: number, sourceMode: number, lidarHealth: number, cameraHealth: number, imuHealth: number,
+ *   mapStamp: (object|null), lastChange: object, lastChangeStamp: (object|null), blindRange: number,
+ *   tracks: number}}
+ *   `header.stamp` is the stamp of the source scan. `flags` is the message's FLAG_* bitmask. `trustedRange` and
+ *   `blindRange` are metres, NaN when unknown. `poseSource`, `sourceMode` and the three health fields are the
+ *   message's POSE_SOURCE_*, SOURCE_* and HEALTH_* codes. `mapStamp` is the time the map began and `lastChange`
+ *   the reason it last began again, as in decodePlannerStatus. A message without reasons gives null for
+ *   `mapStamp` and `lastChangeStamp`, NO_REASON for `lastChange`, NaN for `blindRange` and 0 for `tracks`.
+ * @throws {RangeError} When the bytes are neither layout.
+ */
+export function decodeCostmapStatus(buffer) {
+    return either(buffer, readCostmapStatus, readCostmapStatusWithoutReasons)
+}
+
+/**
+ * Encode an edgefirst_msgs/CostmapStatus message in its layout with reasons.
+ * @param {object} message Same shape as the result of decodeCostmapStatus. An absent or null stamp is zero, an
+ *   absent `lastChange` NO_REASON, an absent `blindRange` NaN and an absent `tracks` 0.
  * @returns {Uint8Array}
  */
 export function encodeCostmapStatus(message) {
@@ -512,6 +707,11 @@ export function encodeCostmapStatus(message) {
     w.uint8(message.lidarHealth)
     w.uint8(message.cameraHealth)
     w.uint8(message.imuHealth)
+    writeTime(w, message.mapStamp ?? NO_TIME)
+    writeReason(w, message.lastChange ?? NO_REASON)
+    writeTime(w, message.lastChangeStamp ?? NO_TIME)
+    w.float32(message.blindRange ?? NaN)
+    w.uint32(message.tracks ?? 0)
     return w.data
 }
 

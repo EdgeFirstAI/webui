@@ -94,6 +94,8 @@ test('bannerText gives the text of each planner state', () => {
         no_data: 'No data',
     }
     for (const [plannerState, text] of Object.entries(cases)) assert.equal(bannerText({ plannerState }), text)
+    assert.equal(bannerText({ plannerState: 'goal_refused' }), 'Goal refused')
+    assert.equal(bannerText({ plannerState: 'at_target' }), 'At target')
     assert.equal(bannerText({ plannerState: 'following' }), null)
     assert.equal(bannerText({ plannerState: 'unknown' }), null)
     assert.equal(bannerText({ plannerState: 'something_else' }), null)
@@ -386,4 +388,37 @@ test('remembered floor is looked up where the path is, not where it is drawn', (
     const { ctx, calls } = recorder()
     drawPath(ctx, SIZE, viewModel({ plan: [{ x: 2, y: 0 }, { x: 5, y: 0.4 }, { x: 8, y: 0 }], gridInfoFrame: frame, age }), SETTINGS, COLORS)
     assert.ok(!calls.some((c) => c.op === 'setLineDash' && c.args[0].length > 0))
+})
+
+const REASON_STAMP = { sec: 100, nanosec: 0 }
+const reasonStatus = (fields) => ({
+    header: { stamp: REASON_STAMP, frameId: 'odom' },
+    cause: { code: 0 },
+    lastChange: { code: 0 },
+    lastChangeStamp: REASON_STAMP,
+    advisories: [],
+    ...fields,
+})
+
+test('bannerText gives the planner cause in place of the state', () => {
+    const status = reasonStatus({ cause: { code: 4, subject: 1, label: 'person' } })
+    assert.equal(bannerText({ plannerState: 'goal_blocked', status }), 'Goal blocked by person')
+})
+
+test('bannerText gives the reason of a recent change of path while following', () => {
+    const status = reasonStatus({ lastChange: { code: 41, subject: 1, label: 'person' } })
+    assert.equal(bannerText({ plannerState: 'following', status }), 'Rerouting around person')
+})
+
+test('bannerText gives the planner cause in place of how far an incomplete plan ends from the goal', () => {
+    const plan = [{ x: 0, y: 0 }, { x: 2, y: 0 }]
+    const short = { plannerState: 'no_path', planIncomplete: true, plan, goal: { x: 5, y: 4, yaw: 0 } }
+    const status = reasonStatus({ cause: { code: 21, subject: 1, label: '' } })
+    assert.equal(bannerText({ ...short, status }), 'No way through: blocked by an obstacle')
+    assert.equal(bannerText({ ...short, status: reasonStatus({}) }), 'Path incomplete: ends 5.0 m from the goal')
+})
+
+test('bannerText keeps the state text of a stale planner that has a cause', () => {
+    const status = reasonStatus({ cause: { code: 4, subject: 1, label: 'person' } })
+    assert.equal(bannerText({ plannerState: 'stale', status }), 'Stale')
 })

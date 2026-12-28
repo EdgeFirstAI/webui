@@ -38,4 +38,96 @@ export const PLANNER_STATE = Object.freeze({
     REPLANNING: 4,
     NO_PATH: 5,
     GOAL_BLOCKED: 6,
+    GOAL_REFUSED: 7,
+    AT_TARGET: 8,
+})
+
+/**
+ * `edgefirst_msgs/msg/Reason` codes.
+ *
+ * Authority: edgefirst-schemas `edgefirst_msgs/msg/Reason.msg`, the `CODE_*`
+ * constants.
+ */
+export const REASON_CODE = Object.freeze({
+    NONE: 0,
+    GOAL_NOT_FINITE: 1,
+    GOAL_OUTSIDE_GRID: 2,
+    GOAL_OUTSIDE_VIEW: 3,
+    GOAL_BLOCKED: 4,
+    GOAL_FRAME_UNKNOWN: 5,
+    GOAL_BEYOND_GRID: 6,
+    AT_STANDOFF: 7,
+    PATH_BLOCKED: 20,
+    NO_OPENING: 21,
+    START_BLOCKED: 22,
+    VIEW_OBSTRUCTED: 23,
+    UNSEEN_FLOOR: 24,
+    NO_GRID: 25,
+    GRID_REFUSED: 26,
+    COLLISION_PREDICTED: 27,
+    PASSAGE_CLOSED: 28,
+    NEW_GOAL: 40,
+    REROUTED: 41,
+    SHORTER_FOUND: 42,
+    OPENED: 43,
+    CUT_BACK: 44,
+    GOAL_CLEARED: 45,
+    FRAME_CHANGED: 46,
+    OFF_PATH: 47,
+    EXTENDED: 48,
+    TARGET_SET: 49,
+    TARGET_MOVED: 50,
+    PASSAGE_OPENED: 51,
+    WILL_ENTER: 60,
+    IN_CORRIDOR: 61,
+    WILL_CLEAR: 62,
+    HELD: 63,
+    SURFACE_COST: 64,
+    YIELD: 65,
+    TARGET_HIDDEN: 66,
+    TARGET_LOST: 67,
+    TARGET_SILENT: 68,
+    UNSEEN_AHEAD: 69,
+    KEEPING_VIEW: 70,
+    PASSAGE_AHEAD: 71,
+    OBSTACLE_AHEAD: 80,
+    TURN_BLOCKED: 81,
+    DYNAMIC_MARGIN: 82,
+    UNSEEN_DIRECTION: 83,
+    DATA_STALE: 84,
+    NO_POSE: 85,
+    BAD_COMMAND: 86,
+    OPERATOR_STOP: 87,
+    WAITING: 88,
+    NO_PROGRESS: 89,
+    ARRIVED: 90,
+    NOT_IN_AUTO: 91,
+    SPEED_CAPPED: 92,
+    YIELDING: 93,
+    TURN_LIMITED: 94,
+    HOLDING: 95,
+    AT_PASSAGE: 96,
+    MAP_STARTED: 100,
+    POSES_STARTED: 101,
+    POSES_LOST: 102,
+    POSES_RESTARTED: 103,
+})
+
+/**
+ * `edgefirst_msgs/msg/Reason` subject codes.
+ *
+ * Authority: edgefirst-schemas `edgefirst_msgs/msg/Reason.msg`, the
+ * `SUBJECT_*` constants.
+ */
+export const REASON_SUBJECT = Object.freeze({
+    NONE: 0,
+    OBSTACLE: 1,
+    SURFACE: 2,
+    VOID: 3,
+    UNSEEN: 4,
+    HIDDEN: 5,
+    GRID_EDGE: 6,
+    SENSOR: 7,
+    TARGET: 8,
+    PASSAGE: 9,
 })

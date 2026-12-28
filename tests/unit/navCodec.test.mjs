@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import {
     decodeOccupancyGrid, encodeOccupancyGrid,
     decodePath, encodePath,
@@ -11,7 +12,7 @@ import {
     decodeCameraInfo, encodeCameraInfo,
     encodePointCloud2,
     decodeGridLayers, encodeGridLayers, readGridLayer, GRID_FIELD_TYPE, AGE_NEVER,
-    decodePlannerStatus, encodePlannerStatus, PLANNER_STATES,
+    decodePlannerStatus, encodePlannerStatus, PLANNER_STATES, NO_REASON,
     decodeCostmapStatus, encodeCostmapStatus,
     encodeModelInfo, decodeModelLabels,
     CODECS,
@@ -246,16 +247,17 @@ const goldenCostmapStatus = {
 
 const plannerStatusIn = (state) => ({ ...goldenPlannerStatus, state })
 
-test('PlannerStatus decodes the edgefirst-schemas golden message', () => {
-    assert.deepEqual(decodePlannerStatus(toArrayBuffer(PLANNER_STATUS_GOLDEN)), goldenPlannerStatus)
-})
+const picked = (message, like) => Object.fromEntries(Object.keys(like).map((key) => [key, message[key]]))
 
-test('PlannerStatus encodes to the edgefirst-schemas golden message', () => {
-    assert.deepEqual(Array.from(encodePlannerStatus(goldenPlannerStatus)), Array.from(PLANNER_STATUS_GOLDEN))
+test('PlannerStatus decodes the edgefirst-schemas golden message', () => {
+    const status = decodePlannerStatus(toArrayBuffer(PLANNER_STATUS_GOLDEN))
+    assert.deepEqual(picked(status, goldenPlannerStatus), goldenPlannerStatus)
 })
 
 test('planner state names are indexed by the schema codes', () => {
-    assert.deepEqual(PLANNER_STATES, ['unknown', 'no_goal', 'planning', 'following', 'replanning', 'no_path', 'goal_blocked'])
+    assert.deepEqual(PLANNER_STATES, [
+        'unknown', 'no_goal', 'planning', 'following', 'replanning', 'no_path', 'goal_blocked', 'goal_refused', 'at_target',
+    ])
 })
 
 test('every planner state survives a round trip', () => {
@@ -281,11 +283,8 @@ test('PlannerStatus keeps NaN for an unknown scalar', () => {
 })
 
 test('CostmapStatus decodes the edgefirst-schemas golden message', () => {
-    assert.deepEqual(decodeCostmapStatus(toArrayBuffer(COSTMAP_STATUS_GOLDEN)), goldenCostmapStatus)
-})
-
-test('CostmapStatus encodes to the edgefirst-schemas golden message', () => {
-    assert.deepEqual(Array.from(encodeCostmapStatus(goldenCostmapStatus)), Array.from(COSTMAP_STATUS_GOLDEN))
+    const status = decodeCostmapStatus(toArrayBuffer(COSTMAP_STATUS_GOLDEN))
+    assert.deepEqual(picked(status, goldenCostmapStatus), goldenCostmapStatus)
 })
 
 test('encoded model info carries the labels the model info parser reads', () => {
@@ -329,4 +328,290 @@ test('CODECS round trips a message for each topic', () => {
     assert.deepEqual(labels, ['a', 'b'])
     const obstacles = CODECS['costmap/obstacles'].decode(toArrayBuffer(CODECS['costmap/obstacles'].encode(cloudMessage)))
     assert.equal(obstacles.totalPoints, points.length)
+})
+
+// edgefirst_msgs/PlannerStatus with reasons: the schemas' draft golden message.
+const PLANNER_STATUS_REASONS_GOLDEN = fromHex(
+    '00010000d202964915cd5b070b000000746573745f6672616d65000058ff9549'
+    + 'f4010000590100000c0000000400000009000000030000000600000004000000'
+    + '0000f04000001441000050400000403f02000000000020401400010401000000'
+    + '07000000706572736f6e00001100000000000000000000000000f43f00000000'
+    + '0000e0bf0000000000000000000020400000e03f0000003f0000504000000040'
+    + '0000003e0000c03e290001010200000004000000636172000000000000000000'
+    + '00000840000000000000f83f000000000000000000006040000040400000c07f'
+    + '0000c07f0000c07f0000203f0000c07f78029649fa000000030000003c000102'
+    + '0200000009000000666f726b6c69667400000000170000000000000000000000'
+    + '0000164000000000000000c000000000000000000000b8400000a04000009040'
+    + '0000e0400000c8400000c07f0000c07f3f000000000000000100000000000000'
+    + '00000000000000000000f87f000000000000f87f000000000000f87f0000c07f'
+    + '0000c07f0000c07f0000c07f0000c07f00002040000020414000020003000000'
+    + '0600000067726173730000000000000000000000000000000000f87f00000000'
+    + '0000f87f000000000000f87f0000c07f0000d0400000c07f0000c07f0000c07f'
+    + '000020420000803f00000000000000000000124000000000000002c000000000'
+    + '00000000c80296490065cd1d0b000000746573745f6672616d65000007000000'
+    + '020a000007000000706572736f6e00000000603f110000000000000000000000'
+    + '00000c40000000000000e8bf0000000000000000000000000000e03f00000000'
+    + '0000c03f00000000000000000000803e0000803d000080bd0000003f0000c03e'
+    + '0000c03f0000403f',
+)
+
+const PLANNER_STATUS_REASONS_EMPTY = fromHex(
+    '0001000000000000000000000100000000000000000000000000000000000000'
+    + '0000000000000000000000000000000000000000000000000000c07f0000c07f'
+    + '0000c07f0000c07f000000000000c07f00000000000000000100000000000000'
+    + '00000000000000000000f87f000000000000f87f000000000000f87f0000c07f'
+    + '0000c07f0000c07f0000c07f0000c07f0000c07f0000c07f0000000000000000'
+    + '010000000000000000000000000000000000f87f000000000000f87f00000000'
+    + '0000f87f0000c07f0000c07f0000c07f0000c07f0000c07f0000c07f0000c07f'
+    + '000000000000000000000000000000000000f87f000000000000f87f00000000'
+    + '0000f87f00000000000000000100000000000000000000000000000001000000'
+    + '000000000000c07f00000000000000000000f87f000000000000f87f00000000'
+    + '0000f87f000000000000f87f000000000000f87f000000000000f87f0000c07f'
+    + '0000c07f0000c07f0000c07f0000c07f0000c07f0000c07f',
+)
+
+// edgefirst_msgs/CostmapStatus with reasons: the schemas' draft golden message.
+const COSTMAP_STATUS_REASONS_GOLDEN = fromHex(
+    '00010000d202964915cd5b070b000000746573745f6672616d65000058ff9549'
+    + 'f4010000b004000007000000030000000b0000002a000000050000000000b040'
+    + '0301010203000000bcff9549ee0200006600070000000000090000006f646f6d'
+    + '657472790000000000000000000000000000f87f000000000000f87f00000000'
+    + '0000f87f0000c07f0000c07f0000c07f0000c07f0000c07f0000c03f0000803f'
+    + '78029649fa0000000000603f05000000',
+)
+
+const COSTMAP_STATUS_REASONS_EMPTY = fromHex(
+    '0001000000000000000000000100000000000000000000000000000000000000'
+    + '00000000000000000000000000000000000000000000c07f0000000000000000'
+    + '0000000000000000000000000000000001000000000000000000000000000000'
+    + '0000f87f000000000000f87f000000000000f87f0000c07f0000c07f0000c07f'
+    + '0000c07f0000c07f0000c07f0000c07f00000000000000000000c07f00000000',
+)
+
+const changeStamp = { sec: 1234567800, nanosec: 250 }
+
+/** Offset of the state byte in a PlannerStatus with reasons whose frame id is empty. */
+const stateOffset = () => 4 + 8 + 4 + 1 + 3 + 8 + 6 * 4
+
+test('PlannerStatus with reasons decodes the golden message', () => {
+    const status = decodePlannerStatus(toArrayBuffer(PLANNER_STATUS_REASONS_GOLDEN))
+    assert.deepEqual(status.header, goldenHeader)
+    assert.deepEqual(status.resetStamp, goldenResetStamp)
+    assert.deepEqual(
+        [status.plans, status.failedChecks, status.inputsSkipped, status.changes, status.reroutes, status.holds],
+        [345, 12, 4, 9, 3, 6],
+    )
+    assert.equal(status.state, 'replanning')
+    assert.deepEqual(
+        [status.length, status.cost, status.knownFreeLength, status.speedLimit, status.speedLimitTerm, status.timeToCollision],
+        [7.5, 9.25, 3.25, 0.75, 2, 2.5],
+    )
+    assert.deepEqual(status.cause, {
+        code: 20, subject: 1, motion: 4, side: 1, label: 'person', subjectId: 17, position: { x: 1.25, y: -0.5, z: 0 },
+        distance: 2.5, along: 1.75, timeIn: 0.5, timeOut: 3.25, eta: 2, value: 0.125, limit: 0.375,
+    })
+    assert.deepEqual(
+        [status.lastChange.code, status.lastChange.subject, status.lastChange.label, status.lastChange.value],
+        [41, 1, 'car', 0.625],
+    )
+    assert.deepEqual(status.lastChangeStamp, changeStamp)
+    assert.deepEqual(status.advisories.map((a) => [a.code, a.label]), [[60, 'forklift'], [63, ''], [64, 'grass']])
+    assert.deepEqual(status.suggestedGoal, { x: 4.5, y: -2.25, z: 0 })
+    const { target } = status
+    assert.deepEqual(
+        [target.header.frameId, target.id, target.state, target.sources, target.label, target.confidence, target.trackId],
+        ['test_frame', 7, 2, 10, 'person', 0.875, 17],
+    )
+    assert.deepEqual(target.position, { x: 3.5, y: -0.75, z: 0 })
+    assert.deepEqual(target.velocity, { x: 0.5, y: 0.125, z: 0 })
+    assert.deepEqual([...target.positionCovariance], [0.25, 0.0625, -0.0625, 0.5])
+    assert.deepEqual([target.radius, target.standoff, target.unseen], [0.375, 1.5, 0.75])
+})
+
+test('PlannerStatus with reasons encodes to the golden messages', () => {
+    for (const golden of [PLANNER_STATUS_REASONS_GOLDEN, PLANNER_STATUS_REASONS_EMPTY]) {
+        const status = decodePlannerStatus(toArrayBuffer(golden))
+        assert.deepEqual(Array.from(encodePlannerStatus(status)), Array.from(golden))
+    }
+})
+
+test('an empty PlannerStatus with reasons has no reason', () => {
+    const status = decodePlannerStatus(toArrayBuffer(PLANNER_STATUS_REASONS_EMPTY))
+    assert.equal(status.cause.code, 0)
+    assert.equal(status.lastChange.code, 0)
+    assert.deepEqual(status.advisories, [])
+    assert.equal(status.target.state, 0)
+})
+
+test('PlannerStatus without reasons decodes with no reason', () => {
+    const status = decodePlannerStatus(toArrayBuffer(PLANNER_STATUS_GOLDEN))
+    assert.equal(status.plans, 345)
+    assert.equal(status.state, 'replanning')
+    assert.equal(status.knownFreeLength, 3.25)
+    assert.deepEqual(status.cause, NO_REASON)
+    assert.deepEqual(status.lastChange, NO_REASON)
+    assert.deepEqual(status.advisories, [])
+    assert.ok(Number.isNaN(status.length))
+    assert.equal(status.target, null)
+})
+
+test('the planner states of the layout with reasons have names', () => {
+    for (const [code, name] of [[7, 'goal_refused'], [8, 'at_target']]) {
+        const bytes = Uint8Array.from(PLANNER_STATUS_REASONS_EMPTY)
+        bytes[stateOffset()] = code
+        assert.equal(decodePlannerStatus(toArrayBuffer(bytes)).state, name)
+    }
+})
+
+test('a PlannerStatus cut short in either layout does not decode', () => {
+    for (const golden of [PLANNER_STATUS_REASONS_GOLDEN, PLANNER_STATUS_GOLDEN]) {
+        for (const length of [golden.length - 1, golden.length - 9, Math.floor(golden.length / 2), 30]) {
+            assert.throws(() => decodePlannerStatus(toArrayBuffer(golden.slice(0, length))), `${golden.length} cut to ${length}`)
+        }
+    }
+})
+
+test('CostmapStatus with reasons decodes the golden message', () => {
+    const status = decodeCostmapStatus(toArrayBuffer(COSTMAP_STATUS_REASONS_GOLDEN))
+    assert.deepEqual(picked(status, goldenCostmapStatus), goldenCostmapStatus)
+    assert.deepEqual(status.mapStamp, { sec: 1234567100, nanosec: 750 })
+    assert.deepEqual([status.lastChange.code, status.lastChange.subject, status.lastChange.label, status.lastChange.value, status.lastChange.limit],
+        [102, 7, 'odometry', 1.5, 1])
+    assert.deepEqual(status.lastChangeStamp, changeStamp)
+    assert.equal(status.blindRange, 0.875)
+    assert.equal(status.tracks, 5)
+})
+
+test('CostmapStatus with reasons encodes to the golden messages', () => {
+    for (const golden of [COSTMAP_STATUS_REASONS_GOLDEN, COSTMAP_STATUS_REASONS_EMPTY]) {
+        const status = decodeCostmapStatus(toArrayBuffer(golden))
+        assert.deepEqual(Array.from(encodeCostmapStatus(status)), Array.from(golden))
+    }
+})
+
+test('CostmapStatus without reasons decodes with no reason', () => {
+    const status = decodeCostmapStatus(toArrayBuffer(COSTMAP_STATUS_GOLDEN))
+    assert.equal(status.scansProcessed, 1200)
+    assert.equal(status.imuHealth, 3)
+    assert.deepEqual(status.lastChange, NO_REASON)
+    assert.equal(status.mapStamp, null)
+    assert.ok(Number.isNaN(status.blindRange))
+})
+
+test('a CostmapStatus cut short in either layout does not decode', () => {
+    for (const golden of [COSTMAP_STATUS_REASONS_GOLDEN, COSTMAP_STATUS_GOLDEN]) {
+        for (const length of [golden.length - 1, golden.length - 5, Math.floor(golden.length / 2), 30]) {
+            assert.throws(() => decodeCostmapStatus(toArrayBuffer(golden.slice(0, length))), `${golden.length} cut to ${length}`)
+        }
+    }
+})
+
+const statusPayloads = JSON.parse(readFileSync(new URL('./fixtures/statusPayloads.json', import.meta.url), 'utf8'))
+const payload = (name) => fromHex(statusPayloads[name].hex)
+const plannerPayload = (name) => decodePlannerStatus(toArrayBuffer(payload(name)))
+const costmapPayload = (name) => decodeCostmapStatus(toArrayBuffer(payload(name)))
+
+test('status payloads from the navigation services re-encode to the same bytes', () => {
+    for (const [name, { type }] of Object.entries(statusPayloads)) {
+        const bytes = payload(name)
+        const planner = type.endsWith('PlannerStatus')
+        const message = (planner ? decodePlannerStatus : decodeCostmapStatus)(toArrayBuffer(bytes))
+        assert.deepEqual(Array.from((planner ? encodePlannerStatus : encodeCostmapStatus)(message)), Array.from(bytes), name)
+    }
+})
+
+test('a planner payload that follows a path has no cause and the reason the path opened', () => {
+    const status = plannerPayload('planner_following')
+    assert.equal(status.header.frameId, 'base_footprint')
+    assert.deepEqual([status.state, status.plans, status.changes], ['following', 12, 1])
+    assert.deepEqual([status.cost, status.knownFreeLength], [4.25, 4])
+    assert.ok(Math.abs(status.length - 4.0616) < 1e-4)
+    assert.equal(status.cause.code, 0)
+    assert.equal(status.lastChange.code, 43)
+    assert.deepEqual(status.lastChangeStamp, { sec: 98, nanosec: 250000000 })
+    assert.deepEqual(status.advisories, [])
+    assert.equal(status.target.state, 0)
+})
+
+test('a planner payload blocked by a person names the person in its cause', () => {
+    const status = plannerPayload('planner_replanning_blocked')
+    assert.deepEqual([status.state, status.failedChecks, status.changes, status.length], ['replanning', 1, 2, 2])
+    assert.deepEqual([status.cause.code, status.cause.subject, status.cause.label], [20, 1, 'person'])
+    assert.deepEqual([status.lastChange.code, status.lastChange.label, status.lastChange.value], [44, 'person', 2.5])
+})
+
+test('a planner payload rerouted round a person says so in its last change', () => {
+    const status = plannerPayload('planner_rerouted')
+    assert.deepEqual([status.state, status.reroutes, status.cause.code], ['following', 1, 0])
+    assert.deepEqual(
+        [status.lastChange.code, status.lastChange.subject, status.lastChange.label, status.lastChange.value],
+        [41, 1, 'person', 0.5],
+    )
+})
+
+test('a planner payload with unseen floor ahead carries the advisory', () => {
+    const status = plannerPayload('planner_unseen_ahead')
+    assert.equal(status.knownFreeLength, 2.5)
+    assert.deepEqual(status.advisories.map((a) => [a.code, a.subject, a.value]), [[69, 4, 2.5]])
+})
+
+test('a planner payload for a refused goal has the state and the cause', () => {
+    const status = plannerPayload('planner_goal_refused')
+    assert.equal(status.state, 'goal_refused')
+    assert.equal(status.cause.code, 3)
+    assert.ok(Number.isNaN(status.length) && Number.isNaN(status.cost))
+    assert.deepEqual([status.lastChange.code, status.lastChangeStamp], [0, { sec: 0, nanosec: 0 }])
+})
+
+test('a costmap payload with a map has the time the map began and why', () => {
+    const status = costmapPayload('costmap_with_map')
+    assert.deepEqual([status.header.frameId, status.scansProcessed, status.poseSource], ['odom', 250, 1])
+    assert.deepEqual(status.mapStamp, { sec: 75, nanosec: 500000000 })
+    assert.deepEqual([status.lastChange.code, status.lastChangeStamp], [101, { sec: 75, nanosec: 500000000 }])
+    assert.ok(Number.isNaN(status.blindRange))
+    assert.equal(status.tracks, 0)
+})
+
+test('a costmap payload without a map has a zero map time and no reason', () => {
+    const status = costmapPayload('costmap_without_map')
+    assert.deepEqual([status.header.frameId, status.scansProcessed, status.poseSource], ['base_footprint', 1, 3])
+    assert.deepEqual([status.mapStamp, status.lastChange.code], [{ sec: 0, nanosec: 0 }, 0])
+})
+
+test('a planner payload with no opening has the width needed and no width found', () => {
+    const status = plannerPayload('planner_no_opening')
+    assert.equal(status.state, 'no_path')
+    assert.deepEqual([status.cause.code, status.cause.subject, status.cause.label], [21, 1, ''])
+    assert.ok(Number.isNaN(status.cause.value))
+    assert.ok(Math.abs(status.cause.limit - 0.1) < 1e-6)
+    assert.deepEqual([status.lastChange.code, status.lastChange.subject], [44, 1])
+    assert.ok(Math.abs(status.lastChange.value - 5.72) < 0.01)
+    assert.ok(Math.abs(status.length - 1.48) < 0.01)
+})
+
+test('a planner payload for a goal a person stands on names the person', () => {
+    const status = plannerPayload('planner_goal_blocked_person')
+    assert.equal(status.state, 'goal_blocked')
+    assert.deepEqual([status.cause.code, status.cause.subject, status.cause.label], [4, 1, 'person'])
+    assert.deepEqual([status.lastChange.code, status.lastChange.label], [44, 'person'])
+    assert.ok(Math.abs(status.length - 5.84) < 0.01)
+})
+
+test('a planner payload for a goal beyond the grid has the distance left and the unseen floor ahead', () => {
+    const status = plannerPayload('planner_goal_beyond_grid')
+    assert.equal(status.state, 'goal_blocked')
+    assert.deepEqual([status.cause.code, status.cause.subject], [6, 6])
+    assert.ok(Math.abs(status.cause.value - 10.05) < 0.01)
+    assert.deepEqual(status.advisories.map((a) => a.code), [69])
+    assert.ok(Math.abs(status.advisories[0].value - 15.37) < 0.01)
+    assert.ok(Math.abs(status.length - 20.04) < 0.01)
+    assert.ok(Math.abs(status.knownFreeLength - 15.37) < 0.01)
+})
+
+test('a planner payload with the view obstructed blames the sensor', () => {
+    const status = plannerPayload('planner_view_obstructed')
+    assert.equal(status.state, 'no_path')
+    assert.deepEqual([status.cause.code, status.cause.subject], [23, 7])
+    assert.deepEqual([status.lastChange.code, status.lastChange.subject], [44, 7])
+    assert.ok(Number.isNaN(status.length))
 })

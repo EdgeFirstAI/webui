@@ -11,6 +11,7 @@ import {
 } from './navSettings.js'
 import { drawMap } from './mapView.js'
 import { bannerText, drawPath } from './pathView.js'
+import { reasonLines } from './navReasons.js'
 import { createLiveBackdrop, createMockBackdrop } from './navBackdrop.js'
 import { canvasPoint, createGoalRequests, isClick, refusalText } from './navGoal.js'
 import { createFiguresPanel, createFrameRate, createObstacleList } from './navPanels.js'
@@ -116,6 +117,7 @@ const mapSurface = { canvas: mapCanvas, ctx: mapCanvas.getContext('2d'), widthPx
 const pathSurface = { canvas: pathCanvas, ctx: pathCanvas.getContext('2d'), widthPx: 0, heightPx: 0, dpr: 1 }
 const stateBanners = document.querySelectorAll('[data-banner="state"]')
 const obstructedBanners = document.querySelectorAll('[data-banner="obstructed"]')
+const advisoryNotes = document.querySelectorAll('[data-banner="advisory"]')
 const pinholeNote = document.getElementById('navigation-note-pinhole')
 const framesNote = document.getElementById('navigation-note-frames')
 const mapNote = document.getElementById('navigation-note-map')
@@ -233,6 +235,8 @@ function setText(element, text) {
 function updateNotes(vm) {
     const stateText = bannerText(vm)
     for (const banner of stateBanners) setText(banner, stateText)
+    const advisory = reasonLines(vm.plannerState, vm.status).advisory
+    for (const note of advisoryNotes) setText(note, advisory)
     for (const banner of obstructedBanners) {
         if (banner.hidden === vm.sensorObstructed) banner.hidden = !vm.sensorObstructed
     }

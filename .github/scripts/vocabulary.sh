@@ -2,7 +2,7 @@
 # vocabulary.sh — regenerate or check tests/unit/fixtures/vocabulary.json.
 #
 # The snapshot holds the codes of each vocabulary in src/js/vocabulary.js as
-# declared by its authority at a pinned release. The unit tests compare the
+# declared by its authority at a pinned release or commit. The unit tests compare the
 # webui tables with the snapshot; this script compares the snapshot with the
 # authority, so a code that moves upstream is caught when the pin is raised.
 #
@@ -25,17 +25,20 @@ esac
 
 SCHEMAS_TAG="v4.0.0"
 SCHEMAS_URL="https://raw.githubusercontent.com/EdgeFirstAI/schemas/${SCHEMAS_TAG}/crates/schemas/src/sensor_msgs/mod.rs"
-PLANNER_STATUS_TAG="v4.2.0"
-PLANNER_STATUS_URL="https://raw.githubusercontent.com/EdgeFirstAI/schemas/${PLANNER_STATUS_TAG}/edgefirst_msgs/msg/PlannerStatus.msg"
+NAVIGATION_REF="a5847276b2805b1e17add7dc323594b32eba1188"
+NAVIGATION_URL="https://raw.githubusercontent.com/EdgeFirstAI/schemas/${NAVIGATION_REF}/edgefirst_msgs/msg"
+PLANNER_STATUS_URL="${NAVIGATION_URL}/PlannerStatus.msg"
+REASON_URL="${NAVIGATION_URL}/Reason.msg"
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 snapshot="${root}/tests/unit/fixtures/vocabulary.json"
 
 source_text="$(curl -fsSL "$SCHEMAS_URL")"
 planner_status_text="$(curl -fsSL "$PLANNER_STATUS_URL")"
+reason_text="$(curl -fsSL "$REASON_URL")"
 
 generated="$(SOURCE_URL="$SCHEMAS_URL" PLANNER_STATUS_URL="$PLANNER_STATUS_URL" \
-    PLANNER_STATUS_TEXT="$planner_status_text" python3 -c '
+    PLANNER_STATUS_TEXT="$planner_status_text" REASON_URL="$REASON_URL" REASON_TEXT="$reason_text" python3 -c '
 import json, os, re, sys
 
 text = sys.stdin.read()
@@ -48,6 +51,16 @@ planner_states = {name: int(value) for name, value in
                   re.findall(r"^uint8 STATE_(\w+)\s*=\s*(\d+)", os.environ["PLANNER_STATUS_TEXT"], re.M)}
 if not planner_states:
     sys.exit("no STATE_ constants found in " + os.environ["PLANNER_STATUS_URL"])
+
+def reason_constants(kind, prefix):
+    found = {name: int(value) for name, value in
+             re.findall(r"^" + kind + r" " + prefix + r"_(\w+)\s*=\s*(\d+)", os.environ["REASON_TEXT"], re.M)}
+    if not found:
+        sys.exit("no " + prefix + "_ constants found in " + os.environ["REASON_URL"])
+    return found
+
+reason_codes = reason_constants("uint16", "CODE")
+reason_subjects = reason_constants("uint8", "SUBJECT")
 print(json.dumps({
     "point_field_datatype": {
         "authority": "edgefirst-schemas sensor_msgs::point_field",
@@ -58,6 +71,16 @@ print(json.dumps({
         "authority": "edgefirst-schemas edgefirst_msgs/msg/PlannerStatus.msg STATE_*",
         "source": os.environ["PLANNER_STATUS_URL"],
         "codes": planner_states,
+    },
+    "reason_code": {
+        "authority": "edgefirst-schemas edgefirst_msgs/msg/Reason.msg CODE_*",
+        "source": os.environ["REASON_URL"],
+        "codes": reason_codes,
+    },
+    "reason_subject": {
+        "authority": "edgefirst-schemas edgefirst_msgs/msg/Reason.msg SUBJECT_*",
+        "source": os.environ["REASON_URL"],
+        "codes": reason_subjects,
     },
 }, indent=2))
 ' <<<"$source_text")"
