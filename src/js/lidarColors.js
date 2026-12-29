@@ -45,7 +45,7 @@ export function distanceFraction(x, y, z) {
  * @param {object} options
  * @param {string} options.mode `fixed`, `distance` or a value of ENRICHED_COLOR_MODES
  * @param {Float32Array} options.positions x, y, z of each point, metres
- * @param {Int32Array|null} options.ids the mode's field; a missing value reads as 0
+ * @param {Int32Array|Uint32Array|null} options.ids the mode's field; a missing value reads as 0
  * @param {number} options.count
  * @param {Palette} options.palette
  * @param {boolean} [options.showNoise] draw cluster 0 in cluster mode
@@ -71,7 +71,7 @@ export function colorPoints({
             const cls = idAt(i)
             return palette.isBackground(cls) ? palette.background : palette.visionClass(cls)
         },
-        track_id: (i) => assigned(idAt(i) >>> 0),
+        track_id: (i) => assigned(idAt(i)),
         instance_id: (i) => assigned(idAt(i)),
     }[mode] ?? ((i) => palette.distance(
         distanceFraction(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]),

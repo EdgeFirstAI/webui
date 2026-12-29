@@ -28,7 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Track ID mode on the LiDAR page colours tracks with IDs of 2147483648 and above instead of drawing them grey.
+- Cluster and Track ID modes on the LiDAR and Radar pages colour IDs of 2147483648 and above instead of drawing them grey.
 - Points hidden by the Noise and Ground filters on the LiDAR page return at once on a change to Distance or Fixed mode.
 
 ## [4.8.1] - 2026-10-21

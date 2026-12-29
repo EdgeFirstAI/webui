@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { POINT_FIELD_DATATYPE } from '../../../src/js/vocabulary.js'
 
-const { UINT8, UINT16, UINT32, FLOAT32 } = POINT_FIELD_DATATYPE
+const { UINT8, UINT16, INT32, UINT32, FLOAT32 } = POINT_FIELD_DATATYPE
 const XYZ = [['x', FLOAT32], ['y', FLOAT32], ['z', FLOAT32]]
 
 /** Point layouts, each a list of [field name, datatype] packed without padding. */
@@ -20,6 +20,7 @@ export const LAYOUTS = {
 const WRITERS = {
     [UINT8]: [1, (v, o, x) => v.setUint8(o, x)],
     [UINT16]: [2, (v, o, x) => v.setUint16(o, x, true)],
+    [INT32]: [4, (v, o, x) => v.setInt32(o, x, true)],
     [UINT32]: [4, (v, o, x) => v.setUint32(o, x, true)],
     [FLOAT32]: [4, (v, o, x) => v.setFloat32(o, x, true)],
 }
