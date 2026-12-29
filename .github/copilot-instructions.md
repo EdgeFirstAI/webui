@@ -69,6 +69,7 @@ The WebSRV backend subscribes to Zenoh topics and bridges them to WebSocket endp
 | `lidar.js` | 3D LiDAR point cloud viewer using Three.js with orbit controls and multiple color modes. |
 | `pointLayer.js` | `createPointLayer()`: round points sized by distance in one Three.js `Points` object whose buffers are updated in place. Used by the LiDAR page and the camera page's LiDAR overlay. |
 | `lidarColors.js` | LiDAR colour modes for both pages: colour and visibility of each point, with the fixed 0-30 m distance scale. Pure. |
+| `drawingBuffer.js` | `drawingBufferSize()`: size of the camera page's drawing buffer from the displayed stage and the pixel ratio. Pure. |
 | `lidarOverlay.js` | `createLidarOverlay()`: the camera page's LiDAR points as a WebGL pass with a pinhole camera from the calibration. |
 | `routeStrip.js` | Strip of floor along a planned path, new-route detection and the length drawn solid in each planner state. Pure. |
 | `routeLayer.js` | `createRouteLayer()`: the animated planned path as Three.js meshes, from a strip, the planner's state and a clock. Independent of the view. |

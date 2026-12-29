@@ -24,7 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The LiDAR page and the camera page's LiDAR overlay draw round points that are larger when nearer and sharp on high-density screens, up to a pixel ratio of 2.
 - Distance colours on the LiDAR page span a fixed 0 to 30 m, as on the camera page, instead of the distance of each scan's farthest point.
-- The camera page draws LiDAR points with WebGL over the video, under the bounding boxes instead of over them. Its video canvas is drawn at the screen's pixel ratio, up to 2. The `camera-lidar-overlay` canvas is removed.
+- The camera page draws LiDAR points with WebGL over the video, under the bounding boxes instead of over them. Nearer points cover farther ones, instead of later points covering earlier ones, and points less than 1 cm in front of the camera are not drawn. A point centred just outside the image shows only the part of its dot inside the image, or nothing on a GPU that discards points by their centre. The `camera-lidar-overlay` canvas is removed.
+- The camera page draws its video at the displayed size times the screen's pixel ratio, from 1920×1080 up to 3840×2160, instead of always at 1920×1080.
 - The LiDAR page keeps its point buffers from scan to scan instead of creating new ones for each.
 
 ### Fixed
