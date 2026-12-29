@@ -134,6 +134,7 @@ test('a mode the controller does not report is unconfirmed while its request is 
     const preview = modes.set('preview')
     status.asked[0].answer(false)
     assert.equal(await preview, 'unconfirmed')
+    assert.equal(modes.wanted, 'preview')
     const drive = modes.set('drive')
     assert.deepEqual(source.modes(), ['preview'])
     source.calls[0].answer()
@@ -142,6 +143,21 @@ test('a mode the controller does not report is unconfirmed while its request is 
     source.calls[1].answer()
     status.asked[1].answer(true)
     assert.equal(await drive, 'changed')
+})
+
+test('an unconfirmed mode is wanted until its request is answered', async () => {
+    const source = gated()
+    const status = confirmer()
+    const modes = modeCommands(source, status.confirm)
+    const drive = modes.set('drive')
+    status.asked[0].answer(false)
+    assert.equal(await drive, 'unconfirmed')
+    await settle()
+    assert.equal(modes.wanted, 'drive')
+    source.calls[0].answer(0)
+    await settle()
+    assert.equal(modes.wanted, null)
+    assert.deepEqual(source.modes(), ['drive'])
 })
 
 test('a mode the route refuses has failed before its wait ends', async () => {

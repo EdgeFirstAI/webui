@@ -36,12 +36,12 @@ export async function setDriveMode(source, mode) {
  * @param {function(string): Promise<boolean>} confirm Starts a wait and resolves, at its end, whether the
  *   controller reports the given mode.
  * @returns {{wanted: string|null, set: function(string): Promise<'changed'|'failed'|'unconfirmed'|'superseded'>}}
- *   `wanted` is the last mode asked for until `set` resolves for it, and null otherwise. `set` sends the mode
- *   at once unless a request is unanswered; then it waits for that answer and takes the place of a mode that
- *   already waits. `confirm` is called when the mode is sent. `set` resolves 'failed' when the route does not
- *   take the mode before `confirm` resolves or the name is not a DRIVE_MODES entry, otherwise 'changed' when
- *   `confirm` resolves true and 'unconfirmed' when it resolves false, whether or not the request is answered
- *   by then; and 'superseded' when a later mode was asked for first.
+ *   `wanted` is the last mode asked for until its request is answered and `set` has resolved for it, and null
+ *   otherwise. `set` sends the mode at once unless a request is unanswered; then it waits for that answer and
+ *   takes the place of a mode that already waits. `confirm` is called when the mode is sent. `set` resolves
+ *   'failed' when the route does not take the mode before `confirm` resolves or the name is not a DRIVE_MODES
+ *   entry, otherwise 'changed' when `confirm` resolves true and 'unconfirmed' when it resolves false, whether
+ *   or not the request is answered by then; and 'superseded' when a later mode was asked for first.
  */
 export function modeCommands(source, confirm) {
     let flying = false
@@ -58,10 +58,11 @@ export function modeCommands(source, confirm) {
             if (next !== null) send(next.mode, next.asked).then(next.resolve)
             return taken ? confirmed : 'failed'
         })
+        answered.then(() => {
+            if (asked === latest) wanted = null
+        })
         const result = await Promise.race([answered, confirmed])
-        if (asked !== latest) return 'superseded'
-        wanted = null
-        return result
+        return asked === latest ? result : 'superseded'
     }
     return {
         get wanted() {
