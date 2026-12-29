@@ -207,10 +207,14 @@ Choose the scene in the bar at the top, or with `&scene=` in the address. Repeat
 3. "Goal behind a standing person": the path stops short of the goal and has no pulses
 4. "Person crossing the plan": edges are dashed where the path crosses remembered floor
 5. "Robot turning a corner": the pulses do not jump while the robot drives
-6. "Planner stops publishing": the path disappears when the banner reads "Stale"
-7. Click the floor on and beside the path; the goal moves to the click
+6. "Planner stops publishing": the path disappears when the banner reads "Stale". Click "Clear goal" in another scene: the path disappears at once
+7. Click the floor on the path, beside it and near the left, right and bottom edges of the image; the goal moves to each click. In the browser console, `getComputedStyle(document.getElementById('navigation-canvas-route')).pointerEvents` is `none`
 8. Turn on the system's reduced-motion setting; the path is drawn whole and nothing on it moves
 9. In the browser console, run `document.getElementById('navigation-canvas-route').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()`; the flat gold ribbon replaces the animated path
+10. Reload and run `lose = document.getElementById('navigation-canvas-route').getContext('webgl2').getExtension('WEBGL_lose_context')`, then `lose.loseContext()` and `lose.restoreContext()`; the ribbon appears, then the animated path returns and follows new plans
+11. Resize the window to a wide and to a tall shape, and move it to a screen with another pixel ratio; the path stays on the floor between the module and the goal, and nothing of it is drawn outside the image
+12. In the developer tools, override `js/routeLayer.js` with a copy whose `void main() {` lines are misspelt and reload; the console reports the shader and the flat ribbon is drawn
+13. Start the browser with WebGL off (Chrome: `--disable-gpu --disable-3d-apis`); the flat ribbon is drawn
 
 ### Configuration Pages Testing
 
@@ -324,7 +328,7 @@ Test on supported browsers:
 
 ## Unit Tests
 
-The stamp, buffer, clock, frame and tile modules, and the overlay modules (`projection.js`, `radarOverlay.js`, `colorMaps.js`, `reconnectingSocket.js`, `topicGate.js`, `serviceGate.js`, `viewMirror.js`, `lidarColors.js`), are pure and covered by `node --test` unit tests in `tests/unit/`. They need Node.js 22 or later and no `npm install`:
+The stamp, buffer, clock, frame and tile modules, and the overlay modules (`projection.js`, `radarOverlay.js`, `colorMaps.js`, `reconnectingSocket.js`, `topicGate.js`, `serviceGate.js`, `viewMirror.js`, `lidarColors.js`, `routeStrip.js`), are pure and covered by `node --test` unit tests in `tests/unit/`. They need Node.js 22 or later and no `npm install`:
 
 ```bash
 node --test "tests/unit/*.test.mjs"

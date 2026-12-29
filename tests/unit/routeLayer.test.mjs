@@ -134,13 +134,125 @@ test('remembered floor is marked at the points that are on it', () => {
     assert.deepEqual([...live(layer).geometry.attributes.remembered.array.slice(0, 9)], [0, 0, 0, 1, 1, 1, 1, 1, 1])
 })
 
-test('a route that ends fades, and one whose data is stale is gone at once', () => {
-    for (const [state, left] of [['at_target', 1], ['stale', 0], ['no_data', 0]]) {
+test('every route goes at once in a state that draws no path', () => {
+    for (const state of ['no_goal', 'planning', 'at_target', 'goal_refused', 'goal_blocked', 'no_path', 'stale', 'no_data']) {
         const layer = createRouteLayer()
         layer.update(route(line(0, 10)), 0)
-        layer.update(route([], { plannerState: state }), 2)
-        layer.update(route([], { plannerState: state }), 2.5)
-        assert.equal(drawn(layer).length, left)
+        layer.update(route(line(0, 10, 1)), 2)
+        assert.equal(drawn(layer).length, 2)
+        layer.update(route([], { plannerState: state }), 2.1)
+        assert.equal(drawn(layer).length, 0, state)
+        layer.update(route([], { plannerState: state }), 2.2)
+        assert.equal(layer.drawing, false, state)
+    }
+})
+
+const FRAME_S = 1 / 60
+
+/** Update a layer at 60 frames a second with planAt(t) taken `rate` times a second; one record for each frame. */
+function play(planAt, rate, seconds) {
+    const layer = createRouteLayer()
+    const frames = []
+    let taken = -1
+    let current = null
+    for (let i = 0; i * FRAME_S < seconds; i++) {
+        const t = i * FRAME_S
+        const k = Math.floor(t * rate + 1e-9)
+        if (k !== taken) {
+            const plan = planAt(k / rate)
+            current = route(plan.points ?? plan, plan.state)
+            taken = k
+        }
+        layer.update(current, t)
+        const mesh = layer.drawing ? live(layer) : null
+        const length = mesh ? uniform(mesh, 'routeLength') : 0
+        frames.push({ t, mesh, length, shown: mesh ? Math.min(uniform(mesh, 'shown'), length) : 0, replaced: new Map(drawn(layer).filter((m) => m !== mesh).map((m) => [m, uniform(m, 'gain')])) })
+    }
+    return frames
+}
+
+/** The longest time, in seconds, that a planned path is drawn short of its end without a break. */
+function longestCut(frames) {
+    let longest = 0
+    let since = null
+    for (const { t, length, shown } of frames) {
+        if (shown >= length) since = null
+        else longest = Math.max(longest, t - (since ??= t))
+    }
+    return longest
+}
+
+const swinging = (radPerS) => (t) => line(0, 5).map(({ x }) => ({ x: x * Math.cos(radPerS * t), y: x * Math.sin(radPerS * t) }))
+const STREAMS = {
+    'swinging at 0.5 rad/s, 5 plans a second': [swinging(0.5), 5],
+    'swinging at 1 rad/s, 10 plans a second': [swinging(1), 10],
+    'swinging at 0.5 rad/s, 10 plans a second': [swinging(0.5), 10],
+    'growing at its far end while the robot drives, 3 plans a second': [
+        (t) => ({ points: line(t, 4 + t), state: { plannerState: 'no_path', planIncomplete: true } }), 3,
+    ],
+    'driven to a fixed goal, 5 plans a second': [(t) => line(t, 10), 5],
+}
+
+for (const [name, [planAt, rate]] of Object.entries(STREAMS)) {
+    test(`all of the path is shown from ${SWEEP_S} s after the first plan: ${name}`, () => {
+        const frames = play(planAt, rate, 4)
+        for (const { t, shown, length } of frames) {
+            assert.ok(length > 0)
+            if (t >= SWEEP_S + FRAME_S) assert.ok(shown >= length, `${shown} of ${length} m at ${t} s`)
+        }
+        for (let i = 1; i < frames.length; i++) {
+            const [before, after] = [frames[i - 1], frames[i]]
+            const passed = Math.max(0, before.length - after.length)
+            assert.ok(after.shown >= Math.min(before.shown - passed, after.length) - 1e-6, `at ${after.t} s`)
+        }
+    })
+}
+
+test('no path is short of its end for longer than one sweep, however often its route changes', () => {
+    for (const periodS of [0.05, 0.1, 0.2, 0.3, 0.5, 0.8, 0.95, 1.2, 2]) {
+        const switching = (t) => line(0, 6, Math.round(t / periodS) % 2)
+        assert.ok(longestCut(play(switching, 1 / periodS, 6)) <= SWEEP_S + FRAME_S, `${periodS} s`)
+    }
+})
+
+test('a path that comes and goes is whole within one sweep', () => {
+    const blinking = (t) => (Math.round(t / 0.2) % 2 ? { points: [], state: { plannerState: 'planning' } } : line(0, 6))
+    const frames = play(blinking, 5, 4).filter(({ t }) => t >= SWEEP_S + FRAME_S)
+    assert.ok(frames.some(({ length }) => length > 0))
+    for (const { shown, length } of frames) assert.ok(shown >= length)
+})
+
+test('a route after a settled one sweeps out from its start', () => {
+    const layer = createRouteLayer()
+    layer.update(route(line(0, 10)), 0)
+    layer.update(route(line(0, 10, 1)), SWEEP_S + 0.1)
+    assert.equal(uniform(live(layer), 'shown'), 0)
+})
+
+test('every replaced route fades to the end', () => {
+    for (const [planAt, rate] of [STREAMS['swinging at 1 rad/s, 10 plans a second'], [(t) => line(0, 6, Math.round(t * 20) % 2), 20]]) {
+        const frames = play(planAt, rate, 4)
+        assert.ok(frames.some(({ replaced }) => replaced.size > 3))
+        for (let i = 1; i < frames.length; i++) {
+            for (const [mesh, gain] of frames[i - 1].replaced) {
+                assert.ok(frames[i].replaced.has(mesh) || gain < 0.01, `left at ${gain}`)
+            }
+        }
+    }
+})
+
+test('a short plan is as bright at its brightest as a long one', () => {
+    for (const lengthM of [0.05, 0.2, 0.3, 0.5, 1, 10]) {
+        const layer = createRouteLayer()
+        layer.update(route([{ x: 0, y: 0 }, { x: lengthM, y: 0 }], { still: true }), 0)
+        const u = live(layer).material.uniforms
+        let bright = 0
+        for (let i = 0; i <= 100; i++) {
+            const along = lengthM * i / 100
+            const ends = Math.min(1, along / u.fadeInM.value) * Math.min(1, (lengthM - along) / u.fadeOutM.value)
+            if (ends > 0.99) bright++
+        }
+        assert.ok(bright >= 45, `${bright} % of ${lengthM} m is at full brightness`)
     }
 })
 

@@ -13,7 +13,6 @@ export const SWEEP_S = 0.9
 /** Time a replaced route takes to fade, seconds. */
 export const FADE_S = 1.3
 
-const SLOTS = 3
 const INITIAL_POINTS = 256
 /** Width of the drawn strip, glow included, as a multiple of the path's width. */
 const GLOW_SPAN = 2.6
@@ -21,7 +20,10 @@ const REPLACED_COLOR = '#8fa3d4'
 const REPLACED_GAIN = 0.6
 const RECOLOR_S = 0.3
 const EVERYWHERE_M = 1e6
-const UNTRUSTED_STATES = ['stale', 'no_data']
+/** Lengths over which a path fades in at its start and out at its end, metres, and the most of its length each takes. */
+const FADE_IN_M = 0.45
+const FADE_OUT_M = 0.3
+const END_FADE_SHARE = 0.25
 
 const VERTEX_SHADER = `
     in float side;
@@ -50,6 +52,8 @@ const FRAGMENT_SHADER = `
     uniform float pulses;
     uniform float pulseAt;
     uniform float dashAt;
+    uniform float fadeInM;
+    uniform float fadeOutM;
 
     in float vSide;
     in float vAlong;
@@ -88,7 +92,7 @@ const FRAGMENT_SHADER = `
             + edge * (1.0 + pulse)
             + halo * (0.24 + 0.34 * pulse)
             + (inside + halo) * front * 1.6;
-        float ends = clamp(vAlong / 0.45, 0.0, 1.0) * clamp((routeLength - vAlong) / 0.3, 0.0, 1.0);
+        float ends = clamp(vAlong / fadeInM, 0.0, 1.0) * clamp((routeLength - vAlong) / fadeOutM, 0.0, 1.0);
         float faded = mix(1.0, 0.4, smoothstep(solid - 0.05, solid + 0.05, vAlong));
         float alpha = clamp(light, 0.0, 1.0) * ends * faded * gain;
 
@@ -98,9 +102,9 @@ const FRAGMENT_SHADER = `
     }
 `
 
-function createMaterial() {
-    const uniforms = { color: { value: new THREE.Color() }, dashColor: { value: new THREE.Color() } }
-    for (const name of ['gain', 'routeLength', 'shown', 'solid', 'pulses', 'pulseAt', 'dashAt']) uniforms[name] = { value: 0 }
+function createMaterial(dashColor) {
+    const uniforms = { color: { value: new THREE.Color() }, dashColor: { value: dashColor } }
+    for (const name of ['gain', 'routeLength', 'shown', 'solid', 'pulses', 'pulseAt', 'dashAt', 'fadeInM', 'fadeOutM']) uniforms[name] = { value: 0 }
     return new THREE.ShaderMaterial({
         uniforms,
         vertexShader: VERTEX_SHADER,
@@ -118,12 +122,11 @@ function createMaterial() {
 
 const wrapped = (metres) => ((metres % PULSE_SPACING_M) + PULSE_SPACING_M) % PULSE_SPACING_M
 
-function createSlot() {
+function createSlot(dashColor) {
     const geometry = new THREE.BufferGeometry()
-    const mesh = new THREE.Mesh(geometry, createMaterial())
+    const mesh = new THREE.Mesh(geometry, createMaterial(dashColor))
     mesh.frustumCulled = false
     mesh.visible = false
-    // Fixed bounds, read only when the renderer sorts objects
     geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1)
     let capacity = 0
 
@@ -152,8 +155,7 @@ function createSlot() {
         points: [],
         strip: null,
         lengthM: 0,
-        bornS: 0,
-        /** When the route was replaced, null while it is the current one. */
+        /** When the route was replaced or removed, null while it is the current one. */
         replacedS: -Infinity,
         /** Metres of floor passed since the pulses' pattern began, modulo PULSE_SPACING_M. */
         passedM: 0,
@@ -192,38 +194,61 @@ function createSlot() {
  */
 export function createRouteLayer() {
     const object = new THREE.Group()
-    const slots = Array.from({ length: SLOTS }, createSlot)
-    for (const slot of slots) object.add(slot.mesh)
+    const slots = []
     const planColor = new THREE.Color()
+    const dashColor = new THREE.Color()
     const replacedColor = new THREE.Color(REPLACED_COLOR)
     let live = null
+    let newestS = -Infinity
+    let sweep = { fromM: 0, startS: 0, endS: 0 }
+    let shownM = 0
 
-    function replace(seconds) {
+    function freeSlot(seconds) {
+        let slot = slots.find((s) => s !== live && seconds - s.replacedS >= FADE_S)
+        if (!slot) {
+            slot = createSlot(dashColor)
+            slots.push(slot)
+            object.add(slot.mesh)
+        }
+        return slot
+    }
+
+    /** Make a new current route, whose sweep carries on the last one's when that route is less than SWEEP_S old. */
+    function startRoute(seconds) {
+        const carriesOn = seconds - newestS < SWEEP_S
+        sweep = { fromM: carriesOn ? shownM : 0, startS: seconds, endS: carriesOn ? sweep.endS : seconds + SWEEP_S }
+        newestS = seconds
+        const slot = freeSlot(seconds)
         if (live) live.replacedS = seconds
-        live = null
+        slot.replacedS = null
+        live = slot
+    }
+
+    function sweptLength(lengthM, seconds) {
+        const { fromM, startS, endS } = sweep
+        if (seconds >= endS || fromM >= lengthM) return lengthM
+        const left = 1 - (seconds - startS) / (endS - startS)
+        return fromM + (lengthM - fromM) * (1 - left ** 3)
     }
 
     function accept({ points, strip, remembered }, seconds) {
         const passedM = live ? wrapped(live.passedM + advanceAlong(live.points, points)) : 0
-        if (isNewRoute(live?.points ?? null, points)) {
-            replace(seconds)
-            live = slots.reduce((a, b) => (b.replacedS < a.replacedS ? b : a))
-            live.bornS = seconds
-            live.replacedS = null
-        }
+        if (isNewRoute(live?.points ?? null, points)) startRoute(seconds)
         Object.assign(live, { points, strip, passedM })
         live.fill(strip, remembered)
     }
 
     function showLive({ still, plannerState }, solidM, seconds) {
         const { uniforms: u, mesh, lengthM } = live
-        const swept = still ? 1 : Math.min(1, (seconds - live.bornS) / SWEEP_S)
+        shownM = still ? lengthM : sweptLength(lengthM, seconds)
         mesh.visible = true
         mesh.renderOrder = 1
         u.color.value.copy(planColor)
         u.gain.value = 1
         u.routeLength.value = lengthM
-        u.shown.value = swept < 1 ? lengthM * (1 - (1 - swept) ** 3) : EVERYWHERE_M
+        u.shown.value = shownM < lengthM ? shownM : EVERYWHERE_M
+        u.fadeInM.value = Math.min(FADE_IN_M, lengthM * END_FADE_SHARE)
+        u.fadeOutM.value = Math.min(FADE_OUT_M, lengthM * END_FADE_SHARE)
         u.solid.value = Math.min(solidM, EVERYWHERE_M)
         u.pulses.value = plannerState === 'following' && !still ? 1 : 0
         u.pulseAt.value = wrapped(seconds * PULSE_SPEED_MPS - live.passedM)
@@ -242,8 +267,7 @@ export function createRouteLayer() {
         u.pulses.value = 0
     }
 
-    /** Remove every route. */
-    function reset() {
+    function removeAll() {
         live = null
         for (const slot of slots) {
             slot.replacedS = -Infinity
@@ -251,12 +275,19 @@ export function createRouteLayer() {
         }
     }
 
+    /** Remove every route. The next plan sweeps out from its start. */
+    function reset() {
+        removeAll()
+        newestS = -Infinity
+    }
+
     /**
      * Draw a plan as it is at a time. Call it for each frame.
      *
-     * A plan that isNewRoute from the one before it sweeps out from its start while the other fades; any other
-     * replaces it in place. A plan that is no longer drawn fades, or is removed at once when the planner's state
-     * is 'stale' or 'no_data'.
+     * A plan that isNewRoute from the one before it sweeps out from its start in SWEEP_S while the other fades; any
+     * other replaces it in place. A new route less than SWEEP_S after another starts at the length already shown,
+     * and is whole when the sweep of the first would have ended. Every route is removed at once when solidLength is
+     * null or the strip is empty.
      * @param {object} route
      * @param {{x: number, y: number}[]} route.points The plan, metres, in a frame fixed to the floor. Changes of
      *   route and the places of the pulses are taken from it.
@@ -273,9 +304,11 @@ export function createRouteLayer() {
      */
     function update(route, seconds) {
         const solidM = route.strip.along.length > 0 ? solidLength(route) : null
-        if (UNTRUSTED_STATES.includes(route.plannerState)) reset()
-        else if (solidM === null) replace(seconds)
-        else if (live?.strip !== route.strip) accept(route, seconds)
+        if (solidM === null) {
+            removeAll()
+            return
+        }
+        if (live?.strip !== route.strip) accept(route, seconds)
         for (const slot of slots) {
             if (slot === live) showLive(route, solidM, seconds)
             else showReplaced(slot, route.still, seconds)
@@ -288,7 +321,7 @@ export function createRouteLayer() {
      */
     function setColors({ plan, text }) {
         planColor.set(plan)
-        for (const slot of slots) slot.uniforms.dashColor.value.set(text)
+        dashColor.set(text)
     }
 
     /** Free the buffers and the shaders. */

@@ -422,11 +422,11 @@ The 2D canvas holds the video, corridor, goal and obstacle points (`drawPath()` 
 | Following | Bright edges and a soft glow, with pulses 1.2 m apart moving toward the goal at 1.6 m/s |
 | Replanning | No pulses; faded past the length known to be clear |
 | Path incomplete | No pulses; ends where the plan ends |
-| Stale, no data | Not drawn |
-| Any other state without a path | Not drawn; the last path fades |
+| No goal, with a plan | No pulses |
+| Any other state | Not drawn; the last path is removed at once |
 
 - **Remembered floor** has dashed edges in the text colour. It is looked up where the plan is, not where the curve is drawn.
-- **A new route** sweeps out from its start in 0.9 s while the one before it fades to soft blue over 1.3 s. Any other change of the plan updates the strip in place, and the pulses keep their places on the floor.
+- **A new route** sweeps out from its start in 0.9 s while the one before it fades to soft blue over 1.3 s. A route that comes less than 0.9 s after another new one starts at the length already shown, and is whole when the first sweep would have ended, so no path is short of its end for longer than one sweep. Any other change of the plan updates the strip in place, and the pulses keep their places on the floor.
 - **Reduced motion:** with the system setting on, the path has no pulses, sweep or fade.
 
 ## Service Status
