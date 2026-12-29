@@ -31,6 +31,53 @@ export async function setDriveMode(source, mode) {
 }
 
 /**
+ * Commands for the mode of the controller, sent one at a time with the last one asked for sent last.
+ * @param {{request: function(string, string, object=): Promise<{status: number}>}} source
+ * @param {function(string): Promise<boolean>} confirm Resolves whether the controller reports the given mode.
+ * @returns {{wanted: string|null, set: function(string): Promise<'changed'|'failed'|'unconfirmed'|'superseded'>}}
+ *   `wanted` is the last mode asked for until `set` resolves for it, and null otherwise. `set` sends the mode
+ *   at once unless a request is in flight; then it waits for that request and takes the place of a mode that
+ *   already waits. It resolves 'changed' when the route takes the mode and `confirm` resolves true,
+ *   'unconfirmed' when `confirm` resolves false, 'failed' when the route does not take the mode or the name is
+ *   not a DRIVE_MODES entry, and 'superseded' when a later mode was asked for first.
+ */
+export function modeCommands(source, confirm) {
+    let flying = false
+    let waiting = null
+    let latest = 0
+    let wanted = null
+    async function send(mode, asked) {
+        flying = true
+        const taken = await setDriveMode(source, mode)
+        const next = waiting
+        waiting = null
+        flying = next !== null
+        if (next !== null) send(next.mode, next.asked).then(next.resolve)
+        if (asked !== latest) return 'superseded'
+        const confirmed = taken && (await confirm(mode))
+        if (asked !== latest) return 'superseded'
+        wanted = null
+        if (!taken) return 'failed'
+        return confirmed ? 'changed' : 'unconfirmed'
+    }
+    return {
+        get wanted() {
+            return wanted
+        },
+        set(mode) {
+            if (!DRIVE_MODES.includes(mode)) return Promise.resolve('failed')
+            const asked = ++latest
+            wanted = mode
+            if (!flying) return send(mode, asked)
+            waiting?.resolve('superseded')
+            return new Promise((resolve) => {
+                waiting = { mode, asked, resolve }
+            })
+        },
+    }
+}
+
+/**
  * Answer a request on the mode route for a simulated controller.
  * @param {string} method
  * @param {string} path

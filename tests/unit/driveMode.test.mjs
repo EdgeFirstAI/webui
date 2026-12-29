@@ -2,7 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { answerModeRequest, DRIVE_MODE_HINTS, DRIVE_MODES, MODE_PATH, setDriveMode } from '../../src/js/driveMode.js'
+import {
+    answerModeRequest,
+    DRIVE_MODE_HINTS,
+    DRIVE_MODES,
+    MODE_PATH,
+    modeCommands,
+    setDriveMode,
+} from '../../src/js/driveMode.js'
 
 function recorder(reply) {
     const calls = []
@@ -57,4 +64,113 @@ test('the simulated mode route refuses another mode, another method and leaves o
     assert.equal(answerModeRequest('POST', MODE_PATH, null, controller).status, 400)
     assert.equal(answerModeRequest('GET', MODE_PATH, null, controller).status, 405)
     assert.equal(answerModeRequest('POST', '/api/navigation/goal', { mode: 'drive' }, controller), null)
+})
+
+function gated() {
+    const calls = []
+    return {
+        calls,
+        request: (method, path, body) =>
+            new Promise((resolve) => {
+                calls.push({ mode: body.mode, answer: (status = 204) => resolve({ status, body: null }) })
+            }),
+        modes: () => calls.map((call) => call.mode),
+    }
+}
+
+function confirmer() {
+    const asked = []
+    return {
+        asked,
+        confirm: (mode) =>
+            new Promise((resolve) => {
+                asked.push({ mode, answer: resolve })
+            }),
+    }
+}
+
+const settle = () => new Promise((resolve) => setImmediate(resolve))
+
+test('a mode the route takes and the controller reports is changed', async () => {
+    const source = gated()
+    const status = confirmer()
+    const modes = modeCommands(source, status.confirm)
+    assert.equal(modes.wanted, null)
+    const drive = modes.set('drive')
+    assert.equal(modes.wanted, 'drive')
+    source.calls[0].answer()
+    await settle()
+    assert.deepEqual(status.asked.map((ask) => ask.mode), ['drive'])
+    assert.equal(modes.wanted, 'drive')
+    status.asked[0].answer(true)
+    assert.equal(await drive, 'changed')
+    assert.equal(modes.wanted, null)
+})
+
+test('a mode the route takes and the controller does not report is unconfirmed', async () => {
+    const source = gated()
+    const status = confirmer()
+    const modes = modeCommands(source, status.confirm)
+    const preview = modes.set('preview')
+    source.calls[0].answer()
+    await settle()
+    status.asked[0].answer(false)
+    assert.equal(await preview, 'unconfirmed')
+    assert.equal(modes.wanted, null)
+})
+
+test('a mode the route refuses has failed and is not looked for in the status', async () => {
+    const source = gated()
+    const status = confirmer()
+    const modes = modeCommands(source, status.confirm)
+    const preview = modes.set('preview')
+    source.calls[0].answer(500)
+    assert.equal(await preview, 'failed')
+    assert.deepEqual(status.asked, [])
+    assert.equal(modes.wanted, null)
+})
+
+test('modes asked for during a request wait for it and only the last one is sent', async () => {
+    const source = gated()
+    const modes = modeCommands(source, async () => true)
+    const first = modes.set('drive')
+    const second = modes.set('preview')
+    const third = modes.set('drive')
+    const fourth = modes.set('preview')
+    assert.deepEqual(source.modes(), ['drive'])
+    assert.equal(modes.wanted, 'preview')
+    assert.equal(await second, 'superseded')
+    assert.equal(await third, 'superseded')
+    source.calls[0].answer(500)
+    assert.equal(await first, 'superseded')
+    assert.deepEqual(source.modes(), ['drive', 'preview'])
+    source.calls[1].answer()
+    assert.equal(await fourth, 'changed')
+    assert.equal(modes.wanted, null)
+})
+
+test('a mode asked for while an earlier one waits for the status is sent at once and supersedes it', async () => {
+    const source = gated()
+    const status = confirmer()
+    const modes = modeCommands(source, status.confirm)
+    const drive = modes.set('drive')
+    source.calls[0].answer()
+    await settle()
+    const preview = modes.set('preview')
+    assert.deepEqual(source.modes(), ['drive', 'preview'])
+    status.asked[0].answer(false)
+    assert.equal(await drive, 'superseded')
+    assert.equal(modes.wanted, 'preview')
+    source.calls[1].answer()
+    await settle()
+    status.asked[1].answer(true)
+    assert.equal(await preview, 'changed')
+})
+
+test('a name that is not a mode is not sent', async () => {
+    const source = gated()
+    const modes = modeCommands(source, async () => true)
+    assert.equal(await modes.set('watch'), 'failed')
+    assert.deepEqual(source.modes(), [])
+    assert.equal(modes.wanted, null)
 })

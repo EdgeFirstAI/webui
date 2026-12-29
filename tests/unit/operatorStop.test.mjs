@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { answerStopRequest, holdStop, releaseStop, STOP_PATH } from '../../src/js/operatorStop.js'
+import { answerStopRequest, holdStop, releaseStop, stopCommands, STOP_PATH } from '../../src/js/operatorStop.js'
 
 function recorder(reply) {
     const calls = []
@@ -49,4 +49,73 @@ test('the simulated stop route refuses another method and leaves other paths', (
     assert.equal(answerStopRequest('GET', STOP_PATH, null, controller).status, 405)
     assert.equal(answerStopRequest('PUT', STOP_PATH, null, controller).status, 405)
     assert.equal(answerStopRequest('POST', '/api/navigation/mode', null, controller), null)
+})
+
+function gated() {
+    const calls = []
+    return {
+        calls,
+        request: (method) =>
+            new Promise((resolve) => {
+                calls.push({ method, answer: (status = 204) => resolve({ status, body: null }) })
+            }),
+        methods: () => calls.map((call) => call.method),
+    }
+}
+
+test('every hold is sent at once', async () => {
+    const source = gated()
+    const stop = stopCommands(source)
+    const first = stop.hold()
+    const second = stop.hold()
+    assert.deepEqual(source.methods(), ['POST', 'POST'])
+    source.calls[0].answer()
+    source.calls[1].answer(500)
+    assert.equal(await first, true)
+    assert.equal(await second, false)
+})
+
+test('releases asked for while one is in flight share its request', async () => {
+    const source = gated()
+    const stop = stopCommands(source)
+    const first = stop.release()
+    const second = stop.release()
+    assert.deepEqual(source.methods(), ['DELETE'])
+    source.calls[0].answer()
+    assert.equal(await first, true)
+    assert.equal(await second, true)
+    const third = stop.release()
+    assert.deepEqual(source.methods(), ['DELETE', 'DELETE'])
+    source.calls[1].answer(500)
+    assert.equal(await third, false)
+})
+
+test('a hold asked for during a release is sent at once and again after the release', async () => {
+    const source = gated()
+    const stop = stopCommands(source)
+    const release = stop.release()
+    const hold = stop.hold()
+    const again = stop.hold()
+    assert.deepEqual(source.methods(), ['DELETE', 'POST', 'POST'])
+    source.calls[1].answer()
+    source.calls[2].answer()
+    source.calls[0].answer()
+    assert.equal(await release, true)
+    await Promise.resolve()
+    assert.deepEqual(source.methods(), ['DELETE', 'POST', 'POST', 'POST'])
+    source.calls[3].answer()
+    assert.equal(await hold, true)
+    assert.equal(await again, true)
+})
+
+test('a hold is not held when the hold sent after a release fails', async () => {
+    const source = gated()
+    const stop = stopCommands(source)
+    stop.release()
+    const hold = stop.hold()
+    source.calls[1].answer()
+    source.calls[0].answer()
+    await new Promise((resolve) => setImmediate(resolve))
+    source.calls[2].answer(500)
+    assert.equal(await hold, false)
 })

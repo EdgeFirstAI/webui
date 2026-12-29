@@ -235,15 +235,6 @@
             background-color: #b91c1c;
         }
 
-        .nav-stop[aria-pressed="true"] {
-            background-color: var(--color-bg-surface);
-            color: #dc2626;
-        }
-
-        .nav-stop[aria-pressed="true"]:hover:not(:disabled) {
-            background-color: var(--color-bg-surface);
-        }
-
         .nav-switch .nav-control[aria-pressed="true"] {
             border-color: var(--brand-gold);
             box-shadow: inset 0 -2px 0 var(--brand-gold);
@@ -485,14 +476,15 @@
                 </div>
             </section>
             <aside class="nav-panel nav-side" aria-label="Robot, goal, layout, layers and obstacles">
-                <div id="navigation-panel-mode" data-testid="navigation-panel-mode" hidden>
+                <div id="navigation-panel-mode" data-testid="navigation-panel-mode">
                     <h2 id="navigation-heading-mode">Robot</h2>
-                    <button type="button" id="navigation-button-stop" class="nav-control nav-stop" data-testid="navigation-button-stop" aria-pressed="false">Stop</button>
-                    <div id="navigation-switch-mode" class="nav-switch" role="group" aria-labelledby="navigation-heading-mode" data-testid="navigation-switch-mode">
+                    <button type="button" id="navigation-button-stop" class="nav-control nav-stop" data-testid="navigation-button-stop">Stop</button>
+                    <div id="navigation-switch-mode" class="nav-switch" role="group" aria-labelledby="navigation-heading-mode" data-testid="navigation-switch-mode" hidden>
                         <button type="button" class="nav-control" data-drive-mode="preview" data-testid="navigation-button-mode-preview" aria-pressed="false">Preview</button>
                         <button type="button" class="nav-control" data-drive-mode="drive" data-testid="navigation-button-mode-drive" aria-pressed="false">Drive</button>
                     </div>
                     <p id="navigation-hint-mode" class="nav-hint" data-testid="navigation-hint-mode" hidden></p>
+                    <button type="button" id="navigation-button-release-stop" class="nav-control" data-testid="navigation-button-release-stop" hidden>Release stop</button>
                 </div>
                 <div>
                     <h2>Goal</h2>
