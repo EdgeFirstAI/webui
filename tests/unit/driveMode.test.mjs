@@ -91,16 +91,24 @@ function confirmer() {
 
 const settle = () => new Promise((resolve) => setImmediate(resolve))
 
-test('a mode the route takes and the controller reports is changed', async () => {
+test('a mode is sent and its wait for the status starts before the request is answered', () => {
     const source = gated()
     const status = confirmer()
     const modes = modeCommands(source, status.confirm)
     assert.equal(modes.wanted, null)
-    const drive = modes.set('drive')
+    modes.set('drive')
+    assert.deepEqual(source.modes(), ['drive'])
+    assert.deepEqual(status.asked.map((ask) => ask.mode), ['drive'])
     assert.equal(modes.wanted, 'drive')
+})
+
+test('a mode the route takes and the controller reports is changed', async () => {
+    const source = gated()
+    const status = confirmer()
+    const modes = modeCommands(source, status.confirm)
+    const drive = modes.set('drive')
     source.calls[0].answer()
     await settle()
-    assert.deepEqual(status.asked.map((ask) => ask.mode), ['drive'])
     assert.equal(modes.wanted, 'drive')
     status.asked[0].answer(true)
     assert.equal(await drive, 'changed')
@@ -119,20 +127,37 @@ test('a mode the route takes and the controller does not report is unconfirmed',
     assert.equal(modes.wanted, null)
 })
 
-test('a mode the route refuses has failed and is not looked for in the status', async () => {
+test('a mode the controller does not report is unconfirmed while its request is unanswered', async () => {
+    const source = gated()
+    const status = confirmer()
+    const modes = modeCommands(source, status.confirm)
+    const preview = modes.set('preview')
+    status.asked[0].answer(false)
+    assert.equal(await preview, 'unconfirmed')
+    const drive = modes.set('drive')
+    assert.deepEqual(source.modes(), ['preview'])
+    source.calls[0].answer()
+    await settle()
+    assert.deepEqual(source.modes(), ['preview', 'drive'])
+    source.calls[1].answer()
+    status.asked[1].answer(true)
+    assert.equal(await drive, 'changed')
+})
+
+test('a mode the route refuses has failed before its wait ends', async () => {
     const source = gated()
     const status = confirmer()
     const modes = modeCommands(source, status.confirm)
     const preview = modes.set('preview')
     source.calls[0].answer(500)
     assert.equal(await preview, 'failed')
-    assert.deepEqual(status.asked, [])
     assert.equal(modes.wanted, null)
 })
 
 test('modes asked for during a request wait for it and only the last one is sent', async () => {
     const source = gated()
-    const modes = modeCommands(source, async () => true)
+    const status = confirmer()
+    const modes = modeCommands(source, status.confirm)
     const first = modes.set('drive')
     const second = modes.set('preview')
     const third = modes.set('drive')
@@ -143,8 +168,10 @@ test('modes asked for during a request wait for it and only the last one is sent
     assert.equal(await third, 'superseded')
     source.calls[0].answer(500)
     assert.equal(await first, 'superseded')
+    await settle()
     assert.deepEqual(source.modes(), ['drive', 'preview'])
     source.calls[1].answer()
+    status.asked[1].answer(true)
     assert.equal(await fourth, 'changed')
     assert.equal(modes.wanted, null)
 })
@@ -162,7 +189,6 @@ test('a mode asked for while an earlier one waits for the status is sent at once
     assert.equal(await drive, 'superseded')
     assert.equal(modes.wanted, 'preview')
     source.calls[1].answer()
-    await settle()
     status.asked[1].answer(true)
     assert.equal(await preview, 'changed')
 })

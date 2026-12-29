@@ -37,10 +37,11 @@ export async function setDriveMode(source, mode) {
  *   controller reports the given mode.
  * @returns {{wanted: string|null, set: function(string): Promise<'changed'|'failed'|'unconfirmed'|'superseded'>}}
  *   `wanted` is the last mode asked for until `set` resolves for it, and null otherwise. `set` sends the mode
- *   at once unless a request is in flight; then it waits for that request and takes the place of a mode that
- *   already waits. It resolves 'changed' when the route takes the mode and `confirm` resolves true,
- *   'unconfirmed' when `confirm` resolves false, 'failed' when the route does not take the mode or the name is
- *   not a DRIVE_MODES entry, and 'superseded' when a later mode was asked for first.
+ *   at once unless a request is unanswered; then it waits for that answer and takes the place of a mode that
+ *   already waits. `confirm` is called when the mode is sent. `set` resolves 'failed' when the route does not
+ *   take the mode before `confirm` resolves or the name is not a DRIVE_MODES entry, otherwise 'changed' when
+ *   `confirm` resolves true and 'unconfirmed' when it resolves false, whether or not the request is answered
+ *   by then; and 'superseded' when a later mode was asked for first.
  */
 export function modeCommands(source, confirm) {
     let flying = false
@@ -49,17 +50,18 @@ export function modeCommands(source, confirm) {
     let wanted = null
     async function send(mode, asked) {
         flying = true
-        const taken = await setDriveMode(source, mode)
-        const next = waiting
-        waiting = null
-        flying = next !== null
-        if (next !== null) send(next.mode, next.asked).then(next.resolve)
-        if (asked !== latest) return 'superseded'
-        const confirmed = taken && (await confirm(mode))
+        const confirmed = confirm(mode).then((reported) => (reported ? 'changed' : 'unconfirmed'))
+        const answered = setDriveMode(source, mode).then((taken) => {
+            const next = waiting
+            waiting = null
+            flying = next !== null
+            if (next !== null) send(next.mode, next.asked).then(next.resolve)
+            return taken ? confirmed : 'failed'
+        })
+        const result = await Promise.race([answered, confirmed])
         if (asked !== latest) return 'superseded'
         wanted = null
-        if (!taken) return 'failed'
-        return confirmed ? 'changed' : 'unconfirmed'
+        return result
     }
     return {
         get wanted() {
