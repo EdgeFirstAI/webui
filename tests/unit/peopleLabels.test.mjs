@@ -300,6 +300,31 @@ test('a person beyond the radius with the instance of one who left is new, and n
     assert.deepEqual(find(body(3, 3), { stampMs: 200, previous: other }), [])
 })
 
+test('of two groups beside one person before, the nearer one is that person and the other is new', () => {
+    const previous = findTwice(body(3, 0, untracked(1)))
+    const [first] = ids(previous)
+    for (const [ys, places] of [[[0.2, -0.1], [false, true]], [[-0.1, 0.2], [true, false]]]) {
+        const people = find(ys.flatMap((y, i) => body(3, y, untracked(i + 1))), { stampMs: 100, previous })
+        assert.equal(new Set(ids(people)).size, 2)
+        assert.deepEqual(ids(people).map((id) => id === first), places)
+    }
+})
+
+test('a group within the radius of two people is the nearer one, whichever came first', () => {
+    for (const ys of [[0.4, -0.1], [-0.1, 0.4]]) {
+        const previous = find(ys.flatMap((y, i) => body(3, y, untracked(i + 1))))
+        const people = find(body(3, 0, untracked(1)), { stampMs: 100, previous })
+        assert.deepEqual(ids(people), [ids(previous)[ys.indexOf(-0.1)]])
+    }
+})
+
+test('a track is the same person though another was nearer', () => {
+    const tracked = (y, track) => body(3, y, { ...labelled, track })
+    const previous = findTwice([...tracked(0, 1), ...tracked(0.7, 2)])
+    const people = find([...body(3, 0), ...tracked(0.65, 1)], { stampMs: 100, previous })
+    assert.deepEqual(people.map(({ id, held }) => [id, held]), [[1, false]])
+})
+
 test('a missed person is kept though another person now has their instance', () => {
     const previous = findTwice([...body(3, 1, untracked(1)), ...body(3, -1, untracked(2))])
     const people = find([...body(3, 1), ...body(3, -1, untracked(1))], { stampMs: 100, previous })
@@ -406,6 +431,14 @@ test('a labelled person within the radius of a missed one ends the hold, and one
     for (const [radius, kept] of [[0.5, [8, 7]], [0.8, [8]]]) {
         const previous = findTwice(body(3, 0, labelled), { radius })
         assert.deepEqual(ids(find([...missed, ...other], { radius, stampMs: 100, previous })), kept, `${radius}`)
+    }
+})
+
+test('a labelled person within the radius of the last centre of a missed one ends the hold, though not of the new centre', () => {
+    const other = (y) => body(3, y, { ...labelled, track: 8 })
+    const previous = findTwice([...body(3, 0, labelled), ...other(0.7)])
+    for (const [y, kept] of [[0.4, [8]], [0.6, [8, 7]]]) {
+        assert.deepEqual(ids(find([...body(3, -0.15), ...other(y)], { stampMs: 100, previous })), kept, `${y}`)
     }
 })
 
