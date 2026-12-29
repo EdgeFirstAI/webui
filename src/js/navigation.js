@@ -127,7 +127,10 @@ const modeSwitch = document.getElementById('navigation-switch-mode')
 const modeButtons = document.querySelectorAll('button[data-drive-mode]')
 const stopButton = document.getElementById('navigation-button-stop')
 const releaseButton = document.getElementById('navigation-button-release-stop')
-const controllerWatch = createStatusWatch()
+const controllerWatch = createStatusWatch(() => {
+    const { controllerState, controllerStatus } = state.controller()
+    return controllerLines(controllerState, controllerStatus)
+})
 const modeHint = document.getElementById('navigation-hint-mode')
 const pinholeNote = document.getElementById('navigation-note-pinhole')
 const framesNote = document.getElementById('navigation-note-frames')
@@ -272,7 +275,6 @@ function updateNotes(vm) {
     for (const note of controllerNotes) setText(note, controllerText)
     if (drivesHint.hidden === controller.drives) drivesHint.hidden = !controller.drives
     const { driveMode, stopHeld } = controller
-    controllerWatch.update(controller)
     if (modeSwitch.hidden !== (driveMode === null)) modeSwitch.hidden = driveMode === null
     for (const button of modeButtons) {
         const pressed = String(button.dataset.driveMode === driveMode)

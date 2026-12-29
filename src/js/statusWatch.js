@@ -2,25 +2,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Keep the last of a stream of values and put a test to it after a time.
+ * Put a test to a value read after a time.
+ * @param {function(): *} read Gives the value as it is when called.
  * @param {object} [clock]
  * @param {typeof setTimeout} [clock.setTimer]
- * @returns {{holdsAfter: function(function(*): boolean, number): Promise<boolean>, update: function(*): void}}
- *   `update` gives the watch the next value. `holdsAfter(test, ms)` resolves after `ms` milliseconds with
- *   whether `test` holds for the last value given by then; false when none was given.
+ * @returns {{holdsAfter: function(function(*): boolean, number): Promise<boolean>}} `holdsAfter(test, ms)`
+ *   resolves after `ms` milliseconds with whether `test` holds for the value `read` gives then.
  */
-export function createStatusWatch({ setTimer = setTimeout } = {}) {
-    let last = null
-    let given = false
+export function createStatusWatch(read, { setTimer = setTimeout } = {}) {
     return {
         holdsAfter(test, ms) {
             return new Promise((resolve) => {
-                setTimer(() => resolve(given && Boolean(test(last))), ms)
+                setTimer(() => resolve(Boolean(test(read()))), ms)
             })
-        },
-        update(value) {
-            last = value
-            given = true
         },
     }
 }
