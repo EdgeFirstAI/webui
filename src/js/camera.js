@@ -15,7 +15,7 @@ import { readHeaderStampMs, stampToMs } from './stamp.js'
 import { sameTransform, sensorToCameraMatrix } from './projection.js'
 import { ENRICHED_COLOR_MODES } from './lidarColors.js'
 import createLidarOverlay, { overlayIdColor } from './lidarOverlay.js'
-import { cappedPixelRatio } from './pointLayer.js'
+import { drawingBufferSize } from './drawingBuffer.js'
 import createReconnectingSocket from './reconnectingSocket.js'
 import {
     TOPIC_POLL_MS, applyTopicPoll, classifyTopicResponse, createTopicGateState, decideSection, shouldPollTopics,
@@ -148,9 +148,6 @@ const scene = new THREE.Scene()
 scene.background = new THREE.Color(0x000000)
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, canvas: playerCanvas })
-renderer.setPixelRatio(cappedPixelRatio(window.devicePixelRatio))
-renderer.setSize(width, height)
-renderer.domElement.style.cssText = ''
 
 const camera = new THREE.PerspectiveCamera(46.4, width / height, 0.1, 1000)
 camera.rotation.z = PI
@@ -158,10 +155,23 @@ camera.rotation.x = PI
 
 const lidarOverlay = createLidarOverlay({ width, height })
 
-window.addEventListener('resize', () => {
-    const ratio = cappedPixelRatio(window.devicePixelRatio)
-    if (ratio !== renderer.getPixelRatio()) renderer.setPixelRatio(ratio)
-})
+// What has changed since the drawing buffer was last fitted
+let stageResized = true
+let fittedPixelRatio = 0
+new ResizeObserver(() => { stageResized = true }).observe(cameraStage)
+
+/** Fit the drawing buffer to the displayed stage, when that has changed. */
+function fitDrawingBuffer() {
+    if (!stageResized && window.devicePixelRatio === fittedPixelRatio) return
+    stageResized = false
+    fittedPixelRatio = window.devicePixelRatio
+    const buffer = drawingBufferSize({
+        width: cameraStage.clientWidth, height: cameraStage.clientHeight, pixelRatio: fittedPixelRatio,
+    })
+    if (buffer.width === playerCanvas.width && buffer.height === playerCanvas.height) return
+    renderer.setSize(buffer.width, buffer.height, false)
+    lidarOverlay.setDrawingHeight(buffer.height)
+}
 
 // Overlay canvas sizing
 boxCanvas.width = width
@@ -1310,6 +1320,7 @@ if (window.serviceCache) window.serviceCache.registerUpdateCallback(applySection
 // Animation Loop
 // ---------------------------------------------------------------------------
 renderer.setAnimationLoop(() => {
+    fitDrawingBuffer()
     const displayed = video.tick()
 
     const model = (boxEnabled || segEnabled) ? selectDerived(modelBuffer, displayed) : null

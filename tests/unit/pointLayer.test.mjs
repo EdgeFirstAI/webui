@@ -119,6 +119,31 @@ test('the point size is set in metres with a minimum in pixels', () => {
     assert.equal(uniforms.minPixels.value, 3)
 })
 
+test('the largest diameter comes from the point size range of the context, read once', () => {
+    const layer = createPointLayer({ capacity: 1 })
+    let reads = 0
+    const context = {
+        ALIASED_POINT_SIZE_RANGE: 33901,
+        getParameter(name) {
+            assert.equal(name, 33901)
+            reads++
+            return new Float32Array([1, 511])
+        },
+    }
+    const renderer = {
+        getContext: () => context,
+        getCurrentViewport: (v) => v.set(0, 0, 800, 600),
+        getPixelRatio: () => 1.5,
+    }
+    layer.object.onBeforeRender(renderer)
+    layer.object.onBeforeRender(renderer)
+    const { uniforms } = layer.object.material
+    assert.equal(uniforms.maxDiameter.value, 510)
+    assert.equal(uniforms.viewportHeight.value, 600)
+    assert.equal(uniforms.pixelRatio.value, 1.5)
+    assert.equal(reads, 1)
+})
+
 test('dispose frees the geometry and the material', () => {
     const layer = createPointLayer({ capacity: 1 })
     const freed = []
