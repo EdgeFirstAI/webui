@@ -13,7 +13,6 @@ function manualTimers() {
             timers.set(next, { fn, ms })
             return next++
         },
-        clearTimer: (id) => timers.delete(id),
         fire(id) {
             const timer = timers.get(id)
             timers.delete(id)
@@ -22,48 +21,62 @@ function manualTimers() {
     }
 }
 
-test('a watch resolves true at the first value its test holds for and drops its timer', async () => {
+test('the test is put to the last value given when the time has passed', async () => {
     const clock = manualTimers()
     const watch = createStatusWatch(clock)
-    const seen = watch.until((value) => value.mode === 'drive', 3000)
+    watch.update({ mode: 'preview' })
+    const drive = watch.holdsAfter((value) => value.mode === 'drive', 3000)
     assert.deepEqual([...clock.timers.values()].map((timer) => timer.ms), [3000])
     watch.update({ mode: 'preview' })
-    assert.equal(clock.timers.size, 1)
     watch.update({ mode: 'drive' })
-    assert.equal(await seen, true)
-    assert.equal(clock.timers.size, 0)
-})
-
-test('a watch resolves false when its time runs out and later values do not change it', async () => {
-    const clock = manualTimers()
-    const watch = createStatusWatch(clock)
-    let calls = 0
-    const seen = watch.until(() => {
-        calls++
-        return false
-    }, 500)
-    watch.update({})
     clock.fire(1)
-    assert.equal(await seen, false)
-    watch.update({})
-    assert.equal(calls, 1)
+    assert.equal(await drive, true)
 })
 
-test('a watch whose test already holds for the last value resolves true without a timer', async () => {
+test('a value that passed the test before the time and not at it does not count', async () => {
     const clock = manualTimers()
     const watch = createStatusWatch(clock)
     watch.update({ stopHeld: true })
-    assert.equal(await watch.until((value) => value.stopHeld, 3000), true)
-    assert.equal(clock.timers.size, 0)
+    const held = watch.holdsAfter((value) => value.stopHeld, 3000)
+    watch.update({ stopHeld: true })
+    watch.update({ stopHeld: false })
+    clock.fire(1)
+    assert.equal(await held, false)
 })
 
-test('each watch has its own test and time', async () => {
+test('the test is not put to anything before the time has passed', async () => {
     const clock = manualTimers()
     const watch = createStatusWatch(clock)
-    const held = watch.until((value) => value.stopHeld === true, 3000)
-    const drive = watch.until((value) => value.mode === 'drive', 1000)
-    watch.update({ stopHeld: true, mode: 'preview' })
-    assert.equal(await held, true)
+    let calls = 0
+    const seen = watch.holdsAfter(() => {
+        calls++
+        return true
+    }, 500)
+    watch.update({})
+    watch.update({})
+    assert.equal(calls, 0)
+    clock.fire(1)
+    assert.equal(await seen, true)
+    assert.equal(calls, 1)
+})
+
+test('without a value the answer is false and the test is not called', async () => {
+    const clock = manualTimers()
+    const watch = createStatusWatch(clock)
+    const seen = watch.holdsAfter(() => assert.fail('called'), 500)
+    clock.fire(1)
+    assert.equal(await seen, false)
+})
+
+test('each wait has its own test and time', async () => {
+    const clock = manualTimers()
+    const watch = createStatusWatch(clock)
+    const held = watch.holdsAfter((value) => value.stopHeld === true, 3000)
+    const drive = watch.holdsAfter((value) => value.mode === 'drive', 1000)
+    watch.update({ stopHeld: false, mode: 'drive' })
     clock.fire(2)
-    assert.equal(await drive, false)
+    assert.equal(await drive, true)
+    watch.update({ stopHeld: true, mode: 'preview' })
+    clock.fire(1)
+    assert.equal(await held, true)
 })

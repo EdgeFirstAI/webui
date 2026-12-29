@@ -7,7 +7,7 @@ export const STOP_PATH = '/api/navigation/stop'
 /** Sentence shown while the operator's stop is held. */
 export const STOP_HELD_HINT = 'The stop is held. Release it, then set a goal to drive.'
 
-/** Longest wait, in milliseconds, for the controller's status to show a stop or a mode that was asked for. */
+/** Time, in milliseconds, after which the controller's status is to show a stop or a mode that was asked for. */
 export const CONTROLLER_REPLY_MS = 3000
 
 async function succeeds(send) {
@@ -61,6 +61,42 @@ export function stopCommands(source) {
                 holdAgain = null
             })
             return releasing
+        },
+    }
+}
+
+/**
+ * Stop and release actions that warn when one is not carried out.
+ * @param {{request: function(string, string, object=): Promise<{status: number}>}} source
+ * @param {object} feedback
+ * @param {function(): Promise<boolean>} feedback.heldAfterWait Starts a wait and resolves, at its end, whether
+ *   the controller reports the stop as held.
+ * @param {function(string): void} feedback.warn Shows a warning.
+ * @returns {{stop: function(): void, release: function(): void}} `stop` holds the stop as stopCommands does
+ *   and starts a wait at once. It warns 'Stop not sent' when the hold is not taken, or else 'Stop not confirmed
+ *   by the controller' when the wait resolves false; neither after a later `stop` or `release`. `release`
+ *   releases the stop and warns 'Stop not released' when the release is not taken.
+ */
+export function stopControls(source, { heldAfterWait, warn }) {
+    const commands = stopCommands(source)
+    let latest = 0
+    return {
+        stop() {
+            const asked = ++latest
+            commands.hold().then((sent) => {
+                if (sent || asked !== latest) return
+                latest++
+                warn('Stop not sent')
+            })
+            heldAfterWait().then((held) => {
+                if (!held && asked === latest) warn('Stop not confirmed by the controller')
+            })
+        },
+        release() {
+            latest++
+            commands.release().then((released) => {
+                if (!released) warn('Stop not released')
+            })
         },
     }
 }

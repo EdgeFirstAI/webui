@@ -33,7 +33,8 @@ export async function setDriveMode(source, mode) {
 /**
  * Commands for the mode of the controller, sent one at a time with the last one asked for sent last.
  * @param {{request: function(string, string, object=): Promise<{status: number}>}} source
- * @param {function(string): Promise<boolean>} confirm Resolves whether the controller reports the given mode.
+ * @param {function(string): Promise<boolean>} confirm Starts a wait and resolves, at its end, whether the
+ *   controller reports the given mode.
  * @returns {{wanted: string|null, set: function(string): Promise<'changed'|'failed'|'unconfirmed'|'superseded'>}}
  *   `wanted` is the last mode asked for until `set` resolves for it, and null otherwise. `set` sends the mode
  *   at once unless a request is in flight; then it waits for that request and takes the place of a mode that

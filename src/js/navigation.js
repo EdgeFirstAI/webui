@@ -13,7 +13,7 @@ import { drawMap } from './mapView.js'
 import { bannerText, drawPath } from './pathView.js'
 import { controllerLines, reasonLines } from './navReasons.js'
 import { DRIVE_MODE_HINTS, modeCommands } from './driveMode.js'
-import { CONTROLLER_REPLY_MS, STOP_HELD_HINT, stopCommands } from './operatorStop.js'
+import { CONTROLLER_REPLY_MS, STOP_HELD_HINT, stopControls } from './operatorStop.js'
 import { createStatusWatch } from './statusWatch.js'
 import { createLiveBackdrop, createMockBackdrop } from './navBackdrop.js'
 import { canvasPoint, createGoalRequests, isClick, refusalText } from './navGoal.js'
@@ -193,7 +193,7 @@ function bindControls() {
         })
     }
     const modes = modeCommands(source, (mode) =>
-        controllerWatch.until((controller) => controller.driveMode === mode, CONTROLLER_REPLY_MS),
+        controllerWatch.holdsAfter((controller) => controller.driveMode === mode, CONTROLLER_REPLY_MS),
     )
     for (const button of modeButtons) {
         button.addEventListener('click', async () => {
@@ -205,22 +205,12 @@ function bindControls() {
             if (result === 'unconfirmed') window.showToast('The controller did not change mode', 'error')
         })
     }
-    const stops = stopCommands(source)
-    let confirmingStop = false
-    stopButton.addEventListener('click', async () => {
-        if (!(await stops.hold())) {
-            window.showToast('Stop not sent', 'error')
-            return
-        }
-        if (confirmingStop) return
-        confirmingStop = true
-        const held = await controllerWatch.until((controller) => controller.stopHeld, CONTROLLER_REPLY_MS)
-        confirmingStop = false
-        if (!held) window.showToast('Stop not confirmed by the controller', 'error')
+    const stops = stopControls(source, {
+        heldAfterWait: () => controllerWatch.holdsAfter((controller) => controller.stopHeld, CONTROLLER_REPLY_MS),
+        warn: (text) => window.showToast(text, 'error'),
     })
-    releaseButton.addEventListener('click', async () => {
-        if (!(await stops.release())) window.showToast('Stop not released', 'error')
-    })
+    stopButton.addEventListener('click', stops.stop)
+    releaseButton.addEventListener('click', stops.release)
     document.getElementById('navigation-button-clear-goal').addEventListener('click', async () => {
         if (!(await goalRequests.clear())) window.showToast('Goal not cleared', 'error')
     })

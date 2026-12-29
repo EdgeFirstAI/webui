@@ -2,7 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { answerStopRequest, holdStop, releaseStop, stopCommands, STOP_PATH } from '../../src/js/operatorStop.js'
+import {
+    answerStopRequest,
+    holdStop,
+    releaseStop,
+    stopCommands,
+    stopControls,
+    STOP_PATH,
+} from '../../src/js/operatorStop.js'
 
 function recorder(reply) {
     const calls = []
@@ -118,4 +125,84 @@ test('a hold is not held when the hold sent after a release fails', async () => 
     await new Promise((resolve) => setImmediate(resolve))
     source.calls[2].answer(500)
     assert.equal(await hold, false)
+})
+
+function page() {
+    const source = gated()
+    const waits = []
+    const warnings = []
+    const controls = stopControls(source, {
+        heldAfterWait: () => new Promise((resolve) => waits.push(resolve)),
+        warn: (text) => warnings.push(text),
+    })
+    return { source, waits, warnings, controls }
+}
+
+const settle = () => new Promise((resolve) => setImmediate(resolve))
+
+test('a stop is sent and its wait for the status starts before the request is answered', () => {
+    const { source, waits, controls } = page()
+    controls.stop()
+    assert.deepEqual(source.methods(), ['POST'])
+    assert.equal(waits.length, 1)
+})
+
+test('a stop the status shows as held after the wait warns of nothing', async () => {
+    const { source, waits, warnings, controls } = page()
+    controls.stop()
+    source.calls[0].answer()
+    waits[0](true)
+    await settle()
+    assert.deepEqual(warnings, [])
+})
+
+test('a stop the status does not show after the wait is warned of while its request is unanswered', async () => {
+    const { waits, warnings, controls } = page()
+    controls.stop()
+    waits[0](false)
+    await settle()
+    assert.deepEqual(warnings, ['Stop not confirmed by the controller'])
+})
+
+test('a stop the route refuses is warned of once', async () => {
+    const { source, waits, warnings, controls } = page()
+    controls.stop()
+    source.calls[0].answer(500)
+    await settle()
+    assert.deepEqual(warnings, ['Stop not sent'])
+    waits[0](false)
+    await settle()
+    assert.deepEqual(warnings, ['Stop not sent'])
+})
+
+test('a stop released before its wait ends is not warned of', async () => {
+    const { source, waits, warnings, controls } = page()
+    controls.stop()
+    source.calls[0].answer()
+    controls.release()
+    source.calls[1].answer()
+    waits[0](false)
+    await settle()
+    assert.deepEqual(warnings, [])
+})
+
+test('only the wait of the last stop warns', async () => {
+    const { source, waits, warnings, controls } = page()
+    controls.stop()
+    controls.stop()
+    assert.deepEqual(source.methods(), ['POST', 'POST'])
+    waits[0](false)
+    await settle()
+    assert.deepEqual(warnings, [])
+    waits[1](false)
+    await settle()
+    assert.deepEqual(warnings, ['Stop not confirmed by the controller'])
+})
+
+test('a release the route refuses is warned of', async () => {
+    const { source, warnings, controls } = page()
+    controls.release()
+    source.calls[0].answer(500)
+    await settle()
+    assert.deepEqual(warnings, ['Stop not released'])
 })

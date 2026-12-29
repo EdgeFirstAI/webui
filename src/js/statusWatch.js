@@ -2,39 +2,25 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Watch a stream of values for one that passes a test within a time.
+ * Keep the last of a stream of values and put a test to it after a time.
  * @param {object} [clock]
  * @param {typeof setTimeout} [clock.setTimer]
- * @param {typeof clearTimeout} [clock.clearTimer]
- * @returns {{until: function(function(*): boolean, number): Promise<boolean>, update: function(*): void}}
- *   `update` gives the watch the next value. `until(test, ms)` resolves true at once when `test` holds for the
- *   last value given, true at the first later value it holds for, and false when `ms` milliseconds pass first.
+ * @returns {{holdsAfter: function(function(*): boolean, number): Promise<boolean>, update: function(*): void}}
+ *   `update` gives the watch the next value. `holdsAfter(test, ms)` resolves after `ms` milliseconds with
+ *   whether `test` holds for the last value given by then; false when none was given.
  */
-export function createStatusWatch({ setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
-    const watches = new Set()
+export function createStatusWatch({ setTimer = setTimeout } = {}) {
     let last = null
     let given = false
     return {
-        until(test, ms) {
-            if (given && test(last)) return Promise.resolve(true)
+        holdsAfter(test, ms) {
             return new Promise((resolve) => {
-                const watch = { test, resolve, timer: null }
-                watch.timer = setTimer(() => {
-                    watches.delete(watch)
-                    resolve(false)
-                }, ms)
-                watches.add(watch)
+                setTimer(() => resolve(given && Boolean(test(last))), ms)
             })
         },
         update(value) {
             last = value
             given = true
-            for (const watch of [...watches]) {
-                if (!watch.test(value)) continue
-                watches.delete(watch)
-                clearTimer(watch.timer)
-                watch.resolve(true)
-            }
         },
     }
 }
