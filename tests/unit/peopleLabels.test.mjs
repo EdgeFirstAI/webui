@@ -1,0 +1,262 @@
+// Copyright (C) 2025 Au-Zone Technologies Inc. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { DEFAULT_RADIUS_M, HOLD_MS, findPeople, parseClassRadius, publishedPeople } from '../../src/js/peopleLabels.js'
+
+const PERSON = 0
+const NONE = 255
+const FLOOR_Z = -0.3
+const SENSOR = [0, 0, FLOOR_Z + 1]
+
+const range = (from, to, step) => Array.from({ length: Math.round((to - from) / step) + 1 }, (_, i) => from + i * step)
+
+/** The half of an upright cylinder toward the sensor, a point each `step` metres in height. */
+function body(x, y, { radius = 0.2, low = 0.15, high = 1.7, step = 0.05, ...labels } = {}) {
+    const facing = Math.atan2(-y, -x)
+    return range(low, high, step).flatMap((h) => range(-1.4, 1.4, 0.2).map((a) => ({
+        x: x + radius * Math.cos(facing + a), y: y + radius * Math.sin(facing + a), z: FLOOR_Z + h, ...labels,
+    })))
+}
+
+const sheet = (xs, ys, zs, labels = {}) => xs.flatMap((x) => ys.flatMap((y) => zs.map((h) => ({ x, y, z: FLOOR_Z + h, ...labels }))))
+
+function scanOf(points, stampMs = 0) {
+    const get = (name, other) => points.map((p) => p[name] ?? other)
+    return {
+        stampMs,
+        count: points.length,
+        positions: new Float32Array(points.flatMap((p) => [p.x, p.y, p.z])),
+        ranges: new Float32Array(points.map((p) => Math.hypot(p.x - SENSOR[0], p.y - SENSOR[1], p.z - SENSOR[2]))),
+        classes: get('label', NONE),
+        instances: get('instance', 0),
+        tracks: get('track', 0),
+        personClass: PERSON,
+    }
+}
+
+const find = (points, { stampMs = 0, ...options } = {}) => findPeople(scanOf(points, stampMs), { radius: 0.5, floorZ: FLOOR_Z, ...options })
+const labelled = { label: PERSON, instance: 1, track: 7 }
+const ids = (people) => people.map((p) => p.id)
+
+/** How many of a list of points, given as its place in the scan, a person has. */
+const share = (person, from, count) => person.indices.filter((i) => i >= from && i < from + count).length
+
+for (const [text, label, metres] of [
+    ['person=0.5', 'person', 0.5],
+    ['person=0.4', 'person', 0.4],
+    ['Person = 0.4 , chair=0.6', 'person', 0.4],
+    ['Person = 0.4 , chair=0.6', 'CHAIR', 0.6],
+    ['\t person\t=\t1 ', 'person', 1],
+    ['traffic light=1.0', 'Traffic Light', 1],
+    ['person=0.1', 'person', 0.1],
+    ['person=3.0', 'person', 3],
+    ['none', 'person', null],
+    [' NONE ', 'person', null],
+    ['chair=0.6', 'person', null],
+    ['person=0.6', 'chair', null],
+    [undefined, 'person', 0.5],
+    [null, 'person', 0.5],
+    ['', 'person', 0.5],
+    [' \t', 'person', 0.5],
+    ['', 'chair', null],
+]) {
+    test(`${JSON.stringify(text)} gives ${label} ${metres}`, () => assert.equal(parseClassRadius(text, label), metres))
+}
+
+for (const text of [
+    'person', 'person=', '=0.4', 'person=0.05', 'person=3.01', 'person=0.4,PERSON=0.3', 'person=0.4,', ',person=0.4', 'person=0.4,none',
+    'person=.4', 'person=1.', 'person=+0.4', 'person=-0.4', 'person=4e-1', 'person=0.4m', 'person=0,4', 'person=0x1', 'person=0.4=0.4',
+    'person=\u00a00.4', 'person=0.4\n', 'person=0.4;chair=1', 'person=0.4,chair', 'person=0.4,chair=9',
+]) {
+    test(`the malformed ${JSON.stringify(text)} gives the default`, () => {
+        assert.equal(parseClassRadius(text, 'person'), DEFAULT_RADIUS_M)
+        assert.equal(parseClassRadius(text, 'chair'), null)
+    })
+}
+
+test('a person has their points and their centre', () => {
+    const points = body(3, 1, labelled)
+    const [person, ...others] = find(points, { stampMs: 40 })
+    assert.equal(others.length, 0)
+    assert.equal(person.id, 7)
+    assert.equal(person.seenMs, 40)
+    assert.equal(person.indices.length, points.length)
+    assert.ok(Math.hypot(person.x - 3, person.y - 1) < 0.2)
+})
+
+test('a chair 0.3 m from a person stays unlabelled', () => {
+    const person = body(3, 0, labelled)
+    const chair = sheet(range(2.9, 3.3, 0.05), range(0.5, 0.9, 0.05), range(0.15, 0.9, 0.05))
+    const [found] = find([...person, ...chair])
+    assert.equal(found.indices.length, person.length)
+    assert.equal(share(found, 0, person.length), person.length)
+})
+
+test('a chair whose points carry the label too loses those outside the radius', () => {
+    const person = body(3, 0, labelled)
+    const chair = sheet(range(3.7, 4, 0.05), range(0, 0.4, 0.05), range(0.15, 0.9, 0.05), labelled)
+    const [found] = find([...person, ...chair])
+    assert.equal(share(found, person.length, chair.length), 0)
+})
+
+test('a wall 0.3 m behind a person stays unlabelled, with the label on it or not', () => {
+    const person = body(3, 0, labelled)
+    for (const labels of [{}, labelled]) {
+        const wall = sheet([3.55], range(-1.5, 1.5, 0.05), range(0.15, 2.4, 0.05), labels)
+        const [found] = find([...person, ...wall])
+        assert.equal(share(found, 0, person.length), person.length)
+        assert.equal(share(found, person.length, wall.length), 0)
+    }
+})
+
+test('points of a person that the camera left out are filled in', () => {
+    const points = body(3, 0).map((p) => (p.z - FLOOR_Z > 0.6 ? { ...p, ...labelled } : p))
+    assert.equal(find(points)[0].indices.length, points.length)
+})
+
+test('the fill goes one cell past the middle of the person', () => {
+    const person = body(3, 0, labelled)
+    const { x, y } = find(person)[0]
+    const at = (dy) => ({ x, y: y + dy, z: FLOOR_Z + 1 })
+    const row = range(-0.45, 0.45, 0.05).map(at)
+    const taken = find([...person, ...row])[0].indices.filter((i) => i >= person.length).map((i) => Math.abs(row[i - person.length].y - y))
+    assert.ok(Math.max(...taken) > 0.2 && Math.max(...taken) < 0.4)
+})
+
+test('the fill needs ten points to start from', () => {
+    const column = (count) => range(0, count - 1, 1).map((i) => ({ x: 3, y: 0, z: FLOOR_Z + 0.5 + i * 0.05, ...labelled }))
+    const missed = { x: 3.05, y: 0.02, z: FLOOR_Z + 1 }
+    assert.equal(find([...column(9), missed])[0].indices.length, 9)
+    assert.equal(find([...column(10), missed])[0].indices.length, 11)
+})
+
+test('points with another class are never filled in', () => {
+    const person = body(3, 0, labelled)
+    const other = body(3, 0, { radius: 0.21, label: 2 })
+    assert.equal(find([...person, ...other])[0].indices.length, person.length)
+})
+
+test('only heights from 0.10 to 2.2 m above the floor are taken', () => {
+    const heights = [0.05, 0.09, 0.101, 1, 2.199, 2.21, 2.5]
+    const points = [...body(3, 0, labelled), ...heights.map((h) => ({ x: 2.8, y: 0, z: FLOOR_Z + h, ...labelled }))]
+    const first = points.length - heights.length
+    assert.deepEqual(find(points)[0].indices.filter((i) => i >= first).map((i) => heights[i - first]), [0.101, 1, 2.199])
+})
+
+test('two people 0.6 m apart stay two, each missed point going to the nearer one', () => {
+    const left = body(3, 0.3, { ...labelled, track: 1 })
+    const right = body(3, -0.3, { ...labelled, track: 2 })
+    const between = range(-0.15, 0.15, 0.02).filter((y) => Math.abs(y) > 0.005).map((y) => ({ x: 2.9, y, z: FLOOR_Z + 1 }))
+    const people = find([...left, ...right, ...between])
+    assert.deepEqual(ids(people), [1, 2])
+    assert.equal(share(people[0], 0, left.length), left.length)
+    assert.equal(share(people[1], left.length, right.length), right.length)
+    const first = left.length + right.length
+    for (const [k, sign] of [[0, 1], [1, -1]]) {
+        const filled = people[k].indices.filter((i) => i >= first)
+        assert.ok(filled.length > 2)
+        for (const i of filled) assert.equal(Math.sign(between[i - first].y), sign)
+    }
+})
+
+test('people without a track are told apart by instance', () => {
+    const people = find([...body(3, 1, { label: PERSON, instance: 1 }), ...body(3, -1, { label: PERSON, instance: 2 })])
+    assert.equal(people.length, 2)
+    assert.equal(new Set(ids(people)).size, 2)
+    assert.ok(ids(people).every((id) => id < 0))
+})
+
+test('a person without a track keeps their id from scan to scan, whatever their instance', () => {
+    const at = (y, instance) => body(3, y, { label: PERSON, instance })
+    const first = find([...at(1, 1), ...at(-1, 2)])
+    const second = find([...at(-0.9, 1), ...at(1.1, 2)], { stampMs: 100, previous: first })
+    assert.deepEqual(ids(second), ids(first).reverse())
+    const third = find([...at(-0.8, 1), ...at(1.2, 2), ...at(3, 3)], { stampMs: 200, previous: second })
+    assert.deepEqual(ids(third).slice(0, 2), ids(second))
+    assert.ok(!ids(second).includes(third[2].id))
+})
+
+test('labels that are already clean stay as they are', () => {
+    const chair = sheet(range(3, 3.4, 0.05), range(0.35, 0.8, 0.05), range(0.15, 0.9, 0.05))
+    const raw = [...body(3, 0).map((p) => (p.z - FLOOR_Z > 0.6 ? { ...p, ...labelled } : p)), ...chair]
+    const once = find(raw)[0].indices
+    const clean = raw.map((p, i) => ({ ...p, label: once.includes(i) ? PERSON : NONE, track: once.includes(i) ? 7 : 0 }))
+    assert.deepEqual(find(clean)[0].indices, once)
+})
+
+test('a person the camera misses is kept for 1.2 s and moves with their points', () => {
+    let previous = find(body(3, 0, labelled))
+    for (let stampMs = 100; stampMs <= HOLD_MS; stampMs += 100) {
+        const y = stampMs / 2000
+        const points = body(3, y)
+        previous = find(points, { stampMs, previous })
+        assert.deepEqual(ids(previous), [7], `${stampMs}`)
+        assert.equal(previous[0].seenMs, 0)
+        assert.ok(Math.abs(previous[0].y - y) < 0.1, `${stampMs}: ${previous[0].y}`)
+        assert.ok(previous[0].indices.length > points.length * 0.8)
+    }
+    assert.deepEqual(find(body(3, 0.6), { stampMs: HOLD_MS + 1, previous }), [])
+})
+
+test('a missed person goes at once when their points do', () => {
+    const previous = find(body(3, 0, labelled))
+    assert.deepEqual(find(sheet(range(3.6, 4, 0.05), range(-1, 1, 0.05), [1]), { stampMs: 100, previous }), [])
+    const few = body(3, 0).slice(0, 10)
+    assert.deepEqual(find(few.slice(1), { stampMs: 100, previous }), [])
+    assert.equal(find(few, { stampMs: 100, previous }).length, 1)
+})
+
+test('a chair beside a missed person stays unlabelled', () => {
+    const previous = find(body(3, 0, labelled))
+    const person = body(3, 0)
+    const chair = sheet(range(2.9, 3.3, 0.05), range(0.5, 0.9, 0.05), range(0.15, 0.9, 0.05))
+    const [kept] = find([...person, ...chair], { stampMs: 100, previous })
+    assert.equal(share(kept, person.length, chair.length), 0)
+})
+
+test('a person who gets another track is not kept beside themselves', () => {
+    const previous = find(body(3, 0, labelled))
+    assert.deepEqual(ids(find(body(3, 0.1, { ...labelled, track: 8 }), { stampMs: 100, previous })), [8])
+})
+
+test('a missed person takes no point of a labelled one', () => {
+    const left = (labels) => body(3, 0.3, labels)
+    const right = body(3, -0.3, { ...labelled, track: 2 })
+    const previous = find([...left({ ...labelled, track: 1 }), ...right])
+    const people = find([...left(), ...right], { stampMs: 100, previous })
+    assert.deepEqual(ids(people).sort(), [1, 2])
+    const all = people.flatMap((p) => p.indices)
+    assert.equal(new Set(all).size, all.length)
+    assert.equal(share(people.find((p) => p.id === 2), left().length, right.length), right.length)
+})
+
+test('a scan stamped before the last labels keeps nobody', () => {
+    const previous = find(body(3, 0, labelled), { stampMs: 5000 })
+    assert.deepEqual(find(body(3, 0), { stampMs: 100, previous }), [])
+})
+
+test('without a floor height, a radius or a class for people nobody is found', () => {
+    const points = body(3, 0, labelled)
+    assert.deepEqual(find(points, { floorZ: null }), [])
+    assert.deepEqual(find(points, { radius: null }), [])
+    assert.deepEqual(findPeople({ ...scanOf(points), personClass: null }, { radius: 0.5, floorZ: FLOOR_Z }), [])
+})
+
+test('the radius limits the points', () => {
+    const points = sheet([3], range(-1, 1, 0.05), [1], labelled)
+    for (const radius of [0.1, 0.3, 1]) {
+        const [{ indices, y }] = find(points, { radius })
+        assert.ok(indices.every((i) => Math.abs(points[i].y - y) <= radius + 1e-6))
+        assert.ok(Math.abs(indices.length - (2 * radius) / 0.05) <= 1.5, `${radius}: ${indices.length}`)
+    }
+})
+
+test('published people have every labelled point and no other', () => {
+    const person = body(3, 0, labelled)
+    const spill = sheet([5], range(-0.3, 0.3, 0.1), [0], labelled)
+    const [published, ...others] = publishedPeople(scanOf([...person, ...spill, ...body(3, 0.02)]))
+    assert.equal(others.length, 0)
+    assert.equal(published.indices.length, person.length + spill.length)
+    assert.equal(share(published, 0, person.length + spill.length), person.length + spill.length)
+})

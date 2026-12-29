@@ -235,6 +235,11 @@ Serve `src/` as above and open `/navigation.html?source=mock&layout=3d`. Repeat 
 12. Clear the site's stored data and open `/navigation.html?source=mock` with the browser's network view open; none of `layout3d.js`, `nav3d.js` and `scanWorker.js` is requested until 3D is chosen
 13. Block requests for `layout3d.js` in the browser's developer tools and open the 3D layout; the side by side layout is shown with a note, and Stop, Preview, Drive and Clear goal work
 14. With "Robot turning a corner", choose another layout for three seconds and then 3D again; the trail has no gap
+15. "Person beside a chair" and "Person in front of a wall": the person is a red surface with red points and a red ring on the floor; the chair and the wall stay teal. Turn on "Labels as published": there is no ring or surface, and the points behind and under the person turn red too
+16. "Two people 0.6 m apart": there are two people, each with a ring
+17. "Person the camera misses for a second": the person keeps their colour and ring from 3 to 4 s and from 6 to 7 s, while the list of obstacles reads "unknown"
+18. Swap with "Person standing on the plan": people are see-through red over the camera, the path passes behind them, and the ring is on the floor. Turn "Label radius" off; the rings go in both views
+19. On a device, save `CLASS_RADIUS` as `person=0.8` and come back to the page; the rings are 0.8 m in radius. With `none` there are no rings
 
 ### Configuration Pages Testing
 
@@ -509,6 +514,8 @@ data-testid="<page>-<element>-<name>"
 - `navigation-legend-3d` - Legend, closed by default; `navigation-button-legend` opens it
 - `navigation-toggle-trail` - Trail of the module; disabled without odometry, when `navigation-note-trail` reads "Needs odometry"
 - `navigation-toggle-pulse` - Wave through the scan
+- `navigation-toggle-rings` - "Label radius": rings around people in the 3D layout, on by default
+- `navigation-toggle-published` - "Labels as published": people's points as labelled, without cleaning or rings; off by default
 - `navigation-banner-obstructed-3d`, `navigation-banner-state-3d`, `navigation-note-advisory-3d`, `navigation-note-controller-3d`, `navigation-note-map-3d`, `navigation-note-pinhole-3d`, `navigation-note-frames-3d` - Banners and notes of the 3D layout, over whichever view is the main one, with the texts of those over the path view and the map
 - `navigation-note-scan` - "No live scan"
 - `navigation-note-camera` - "No camera"

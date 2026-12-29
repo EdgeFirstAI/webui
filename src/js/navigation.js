@@ -50,6 +50,7 @@ const COLOR_PROPERTIES = {
     sceneTrail: '--color-nav-3d-trail',
     sceneRobot: '--color-nav-3d-robot',
     sceneEdge: '--color-nav-3d-edge',
+    scenePerson: '--color-nav-3d-person',
     sceneText: '--color-nav-3d-text',
 }
 
@@ -456,7 +457,8 @@ function frame(timeMs) {
         const pictured = backdrop.paint(pathSurface.ctx, pathSurface, viewModel, colors)
         const drawn = { ...viewSettings(), ribbon: !routeOverlay.working }
         pathView = pictured ? drawPath(pathSurface.ctx, pathSurface, viewModel, drawn, colors) : null
-        if (pathView) routeOverlay.draw({ widthPx: pathCanvas.width, heightPx: pathCanvas.height }, viewModel, drawn, colors, timeMs / 1000)
+        const people = scene ? layout3d.overImage : null
+        if (pathView) routeOverlay.draw({ widthPx: pathCanvas.width, heightPx: pathCanvas.height }, viewModel, drawn, colors, timeMs / 1000, people)
         else routeOverlay.clear()
     }
     updateNotes(viewModel)

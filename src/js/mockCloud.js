@@ -61,7 +61,8 @@ const inBox = (box, bearing, rise) => Math.abs(bearing - box.bearing) <= box.hal
  * One scan of a level floor and the people and boxes on it, cast ray by ray. A point is labelled by the nearest
  * object whose box in the camera image holds it, so labels reach the floor and the things behind.
  * @param {object} options Lengths in metres, angles in radians.
- * @param {{id: number, classId: number, x: number, y: number, radius: number, heightM: number}[]} options.discs
+ * @param {{id: number, classId: number, x: number, y: number, radius: number, heightM: number, missed?: boolean}[]} options.discs
+ *   One with classId noClass, or missed by the camera, gives points and no labels.
  * @param {{x: number, y: number, yaw: number}} options.pose Place and heading of the sensor on the floor.
  * @param {number} options.heightM The sensor's height above the floor.
  * @param {{fovRad: number, rangeM: number}} options.sensor
@@ -79,7 +80,7 @@ export function castScan({ discs, pose, heightM, sensor, noClass, random }) {
         return { ...d, x: cos * dx + sin * dy, y: cos * dy - sin * dx }
     })
     const cylinders = seen.flatMap(cylindersOf)
-    const boxes = seen.map((d) => boxOf(d, heightM)).filter(Boolean).sort((a, b) => a.distance - b.distance)
+    const boxes = seen.filter((d) => d.classId !== noClass && !d.missed).map((d) => boxOf(d, heightM)).filter(Boolean).sort((a, b) => a.distance - b.distance)
     const points = []
     for (let column = 0; column < COLUMNS; column++) {
         const bearing = sensor.fovRad * ((column + 0.5) / COLUMNS - 0.5)

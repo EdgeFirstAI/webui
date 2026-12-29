@@ -107,8 +107,8 @@ test('without WebGL 2 the view is not working and draws nothing', () => {
     assert.equal(view.draw(viewModel, {}, {}, {}, 0), null)
 })
 
-const COLORS = Object.fromEntries(['Background', 'Free', 'Occupied', 'Robot', 'Scan', 'Edge', 'Plan', 'Text', 'Goal', 'Pulse', 'Trail'].map((name) => [`scene${name}`, '#808080']))
-const LAYERS = { plan: true, goal: true, footprint: true, trail: true, pulse: true }
+const COLORS = Object.fromEntries(['Background', 'Free', 'Occupied', 'Robot', 'Scan', 'Edge', 'Plan', 'Text', 'Goal', 'Pulse', 'Trail', 'Person'].map((name) => [`scene${name}`, '#808080']))
+const LAYERS = { plan: true, goal: true, footprint: true, trail: true, pulse: true, rings: true }
 
 function working() {
     const canvas = { width: 800, height: 600, style: {}, addEventListener() {} }
@@ -119,11 +119,12 @@ function working() {
     const draw = ({ frameId = 'odom', displayMs = 1000, module = { x: 0, y: 0, yaw: 0 }, seconds = 0, settings = {} } = {}) => view.draw({
         ...viewModel, grid: { header: { frameId }, info: INFO, data: new Int8Array(24) }, mapStale: false, goal: null,
         plannerState: 'following', planIncomplete: false, clearLength: 10,
-    }, { module, heightM: 1, displayMs }, { layers: LAYERS, footprintWidthM: 0.5, ...settings }, COLORS, seconds)
+    }, { module, heightM: 1, displayMs, moved: [] }, { layers: LAYERS, footprintWidthM: 0.5, ...settings }, COLORS, seconds)
     return { view, gl, draw }
 }
 
-const SCAN = { stampMs: 1000, positions: new Float32Array([1, 2, 0]), count: 1 }
+const SCAN = { stampMs: 1000, positions: new Float32Array([1, 2, 0]), count: 1, labels: new Uint8Array(1) }
+const NOBODY = { people: [], surfaces: [] }
 
 test('the path drawn goes through the published plan, whatever the curve gain of the page', () => {
     const { gl, draw } = working()
@@ -136,7 +137,7 @@ test('the path drawn goes through the published plan, whatever the curve gain of
 test('a scan is drawn for 500 ms on either side of its stamp', () => {
     const { view, draw } = working()
     draw()
-    view.showScan(SCAN, [0, 0, 1])
+    view.showScan(SCAN, [0, 0, 1], NOBODY)
     for (const [displayMs, shown] of [[1000, true], [1500, true], [1501, false], [500, true], [499, false], [null, false]]) {
         draw({ displayMs })
         assert.equal(view.scanShown, shown, `${displayMs}`)
@@ -147,7 +148,7 @@ test('a change of frame drops the scan and moves the view at once', () => {
     const { view, draw } = working()
     draw()
     const from = view.viewpoint.eye.map((v) => v)
-    view.showScan(SCAN, [0, 0, 1])
+    view.showScan(SCAN, [0, 0, 1], NOBODY)
     draw({ seconds: 0.016 })
     assert.equal(view.scanShown, true)
     draw({ frameId: 'map', module: { x: 5, y: 0, yaw: 0 }, seconds: 0.032 })

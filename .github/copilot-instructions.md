@@ -77,7 +77,11 @@ The WebSRV backend subscribes to Zenoh topics and bridges them to WebSocket endp
 | `layout3d.js` | `createLayout3d()`: the part of the Navigation page only its 3D layout uses. `navigation.js` imports it when the layout is first chosen; nothing else that `navigation.js` imports may import the 3D modules. |
 | `nav3d.js` | `createNav3d()`: the Navigation page's 3D view: scene, viewpoints and the floor point under a click. Draws with `floorLayer.js`, `robotLayer.js`, `routeLayer.js`, `pointLayer.js` and `glowPass.js`. |
 | `glowPass.js` | `createGlowPass()`: draws a scene in linear light with a glow around its bright parts. |
-| `scanWorker.js` | Web Worker with its own connection to `fusion/lidar` or `lidar/points`: decodes whole scans, keeps them by stamp and places the one to show in the grid's frame. No DOM or Three.js. |
+| `scanWorker.js` | Web Worker with its own connection to `fusion/lidar` or `lidar/points`: decodes whole scans, keeps them by stamp, places the one to show in the grid's frame and finds the people in it. No DOM or Three.js. |
+| `peopleLabels.js` | `findPeople()`: the points of each labelled person in a scan, cleaned within the label radius; `parseClassRadius()`: a radius from fusion's `CLASS_RADIUS`. Pure. |
+| `personSurface.js` | `personSurface()`: triangles through one person's points, with gaps where the scan has none. Pure. |
+| `peopleTrack.js` | `createPeopleTrack()`: the people of each scan and their places between scans. Pure. |
+| `peopleLayer.js` | `createPeopleLayer()`: people's surfaces, points and label radius rings, in 3D or over the camera image. |
 | `scanFeed.js` | The page's side of `scanWorker.js`; opens the stream only while the 3D view is shown. Pure (worker injectable). |
 | `poseTrack.js` / `tfTracks.js` | Poses by stamp, interpolated and carried on for 100 ms, for one transform and for chains of `tf` and `tf_static`. Pure. |
 | `sceneClock.js` | Display time without a video, for the 3D view. Pure. |

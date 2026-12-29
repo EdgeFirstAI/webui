@@ -7,6 +7,7 @@ const LOOP_AFTER_CHECK_S = 3
 
 const PERSON = 0
 const BOX = 2
+const UNLABELLED = 255
 
 const GOAL = { x: 10, y: 0 }
 const deg = (d) => (d * Math.PI) / 180
@@ -18,6 +19,11 @@ const standing = (x, y, extra = {}) => person([{ x, y }], { speed: 0, static: tr
 const box = (x, y, extra = {}) => ({
     classId: BOX, radius: 0.4, heightM: 0.6, speed: 0, waypoints: [{ x, y }], loop: false, static: true, ...extra,
 })
+
+/** Something the camera has no label for. */
+const thing = (x, y, radius, heightM) => ({ classId: UNLABELLED, radius, heightM, speed: 0, waypoints: [{ x, y }], loop: false, static: true })
+const chair = (x, y) => [thing(x, y, 0.24, 0.45), thing(x + 0.2, y, 0.06, 0.9)]
+const wall = (x, fromY, toY) => Array.from({ length: Math.round((toY - fromY) / 0.12) + 1 }, (_, i) => thing(x, fromY + i * 0.12, 0.1, 2.4))
 
 /** A line of people across the floor at x, each waiting waitS at its y in `from`, then walking to its y in `to`. */
 const line = (x, from, to, waitS = 0) => from.map((y, i) => person(
@@ -116,6 +122,29 @@ const SCENES = {
         robot: { speed: 1, waypoints: [{ x: 0, y: 0 }, { x: 6, y: 0 }, { x: 6, y: 5 }, { x: 12, y: 5 }] },
         goal: { x: 14, y: 5 },
         people: [box(9, 1.5)],
+    }),
+    chair: () => base({
+        title: 'Person beside a chair',
+        checkS: 5,
+        people: [standing(4, 0.8, { radius: 0.22 }), ...chair(4, 0.25)],
+    }),
+    wall: () => base({
+        title: 'Person in front of a wall',
+        checkS: 5,
+        goal: { x: 3.5, y: -2 },
+        people: [standing(4, 0, { radius: 0.22 }), ...wall(4.65, -1.5, 1.5)],
+    }),
+    pair: () => base({
+        title: 'Two people 0.6 m apart',
+        checkS: 5,
+        people: [standing(4, 1.1, { radius: 0.2 }), standing(4, 0.5, { radius: 0.2, heightM: 1.6 })],
+    }),
+    missed: () => base({
+        title: 'Person the camera misses for a second',
+        checkS: 8,
+        gridFrameId: 'odom',
+        robot: { speed: 0.3, waypoints: [{ x: 0, y: 0 }, { x: 4, y: 0 }] },
+        people: [person([{ x: 5, y: -2 }, { x: 5, y: 3 }], { speed: 0.6, radius: 0.22, missedS: [[3, 4], [6, 7]] })],
     }),
     geometry: () => base({
         title: 'Finer grid, different origin',

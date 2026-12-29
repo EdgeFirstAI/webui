@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { CdrReader } from './Cdr.js'
 import StampBuffer from './StampBuffer.js'
+import { NO_CLASS } from './navCodec.js'
+import { findPeople, publishedPeople } from './peopleLabels.js'
+import { personSurface } from './personSurface.js'
 import { parsePointCloud2, readField } from './pointcloud2.js'
 import { CARRY_MS, applyPose, createPoseTrack, isFixedFrame } from './poseTrack.js'
 import createReconnectingSocket from './reconnectingSocket.js'
@@ -11,6 +14,7 @@ import { stampToMs } from './stamp.js'
 // each display time with the scan to show. No DOM or three.js dependency.
 
 const SCANS_KEPT = 32
+const MOST_PEOPLE = 255
 
 function readHeader(buffer) {
     const reader = new CdrReader(new DataView(buffer))
@@ -18,11 +22,15 @@ function readHeader(buffer) {
     return { stampMs, frameId: reader.string() }
 }
 
-/** The points of a cloud that have a position, in the cloud's own frame. */
+/** The points of a cloud that have a position, in the cloud's own frame, and their labels. */
 function decodePoints(cloud) {
-    const { x, y, z } = cloud.fieldMap
+    const { x, y, z, vision_class: visionClass, instance_id: instance, track_id: track } = cloud.fieldMap
     if (!x || !y || !z) throw new RangeError('point position')
     const positions = new Float32Array(cloud.totalPoints * 3)
+    const ranges = new Float32Array(cloud.totalPoints)
+    const classes = new Uint16Array(cloud.totalPoints).fill(NO_CLASS)
+    const instances = new Uint32Array(cloud.totalPoints)
+    const tracks = new Uint32Array(cloud.totalPoints)
     let count = 0
     for (let i = 0; i < cloud.totalPoints; i++) {
         const px = readField(cloud, i, x)
@@ -32,9 +40,13 @@ function decodePoints(cloud) {
         positions[count * 3] = px
         positions[count * 3 + 1] = py
         positions[count * 3 + 2] = pz
+        ranges[count] = Math.hypot(px, py, pz)
+        if (visionClass) classes[count] = readField(cloud, i, visionClass)
+        if (instance) instances[count] = readField(cloud, i, instance)
+        if (track) tracks[count] = readField(cloud, i, track)
         count++
     }
-    return { positions, count }
+    return { positions, ranges, classes, instances, tracks, count }
 }
 
 function placed({ positions, count }, pose) {
@@ -61,26 +73,38 @@ function placed({ positions, count }, pose) {
  *   ignored. Times are header stamps in ms, lengths metres.
  *   `open` {url} connects to a point cloud topic in place of any connection before it.
  *   `message` {buffer} is one point cloud message, as from the connection.
- *   `view` {displayMs, frame, poses} asks for the scan at a time in the grid's frame; poses are new samples
- *   `{stampMs, p, q}` of the scan's frame in the grid's frame.
- *   `settings` keeps the fields it carries.
+ *   `view` {displayMs, frame, floorZ, poses} asks for the scan at a time in the grid's frame; floorZ is the height of
+ *   the floor there, null when unknown, and poses are new samples `{stampMs, p, q}` of the scan's frame in the
+ *   grid's frame.
+ *   `settings` keeps the fields it carries: `radius` of people, null for none; `personClass`, the `vision_class` of
+ *   people, null for none; and `labelsAsPublished`, true to take the labels as they are. After a change of these the
+ *   scan to show is sent again.
  *   `close` ends the connection and drops the scans.
- *   The page is sent `arrived` {stampMs, frameId} for each scan received, `scan` {stampMs, positions, count} when
- *   the scan to show changes, x, y and z of each point in the grid's frame, and `state` {connected, packed,
- *   topicHasReflect} on each change of the connection. The scan to show is the newest at or before the display
- *   time that has a pose no more than CARRY_MS from a sample; in a frame that moves with the robot any pose will
- *   do.
+ *   The page is sent `arrived` {stampMs, frameId} for each scan received, `scan` {stampMs, positions, count, labels}
+ *   when the scan to show changes, x, y and z of each point in the grid's frame and its person's place in `people`
+ *   plus 1, or 0; `people` {stampMs, people, surfaces} before the scan it belongs to, and for the scan after the shown
+ *   one once its pose is known; and `state` {connected, packed, topicHasReflect} on each change of the connection.
+ *   people are `{id, x, y, radius, held}`: the centre in the grid's frame, and whether the person is kept without
+ *   labels. radius is null when the labels are as published: when asked for, without a radius or without a floor
+ *   height. surfaces are `{id, positions, indices}` from personSurface. Scans without people are sent no `people`
+ *   but the first.
+ *   The scan to show is the newest at or before the display time that has a pose no more than CARRY_MS from a
+ *   sample; in a frame that moves with the robot any pose will do.
  */
 export function createScanWorker(post, { openSocket = createReconnectingSocket } = {}) {
     const scans = new StampBuffer({ capacity: SCANS_KEPT })
     const poses = createPoseTrack()
-    const settings = {}
+    const settings = { radius: null, personClass: null, labelsAsPublished: false }
     let state = { connected: false, packed: false, topicHasReflect: false }
     let stateSent = false
     let warned = false
     let socket = null
     let frame = null
+    let floorZ = null
     let shown = null
+    let found = { stampMs: -Infinity, people: [] }
+    let peopleSent = false
+    let lastPeopleMs = -Infinity
 
     function setState(change) {
         const next = { ...state, ...change }
@@ -104,17 +128,68 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
         }
     }
 
+    function forget() {
+        if (shown !== null && lastPeopleMs >= shown) peopleSent = true
+        shown = null
+        found = { stampMs: -Infinity, people: [] }
+        for (const { value } of scans.entries) value.placed = null
+    }
+
     function disconnect() {
         socket?.stop()
         socket = null
         scans.clear()
-        shown = null
+        forget()
+        peopleSent = false
+        lastPeopleMs = -Infinity
     }
 
     function poseOf(stampMs) {
         const pose = poses.at(stampMs)
         if (isFixedFrame(frame)) return pose && pose.pastMs <= CARRY_MS ? pose : null
         return pose ?? poses.entries[0]?.value ?? null
+    }
+
+    function peopleOf(scan) {
+        const { radius, labelsAsPublished } = settings
+        const cleaned = !labelsAsPublished && radius !== null && floorZ !== null
+        if (!cleaned) return { cleaned, people: publishedPeople(scan) }
+        const previous = found.stampMs < scan.stampMs ? found.people : []
+        const people = findPeople(scan, { radius, floorZ, previous })
+        found = { stampMs: scan.stampMs, people }
+        return { cleaned, people }
+    }
+
+    function sendPeople(stampMs, points, pose, { cleaned, people }) {
+        if (people.length === 0 && !peopleSent) return
+        peopleSent = people.length > 0
+        if (peopleSent) lastPeopleMs = stampMs
+        const surfaces = []
+        for (const { id, indices } of cleaned ? people : []) {
+            const surface = personSurface(points.positions, indices, pose)
+            if (surface) surfaces.push({ id, ...surface })
+        }
+        post({
+            type: 'people',
+            stampMs,
+            people: people.map(({ id, x, y, seenMs }) => ({ id, x, y, radius: cleaned ? settings.radius : null, held: seenMs < stampMs })),
+            surfaces,
+        }, surfaces.flatMap(({ positions, indices }) => [positions.buffer, indices.buffer]))
+    }
+
+    /** Place a scan in the grid's frame and find and send its people, once. */
+    function place({ stampMs, value }, pose) {
+        if (value.placed) return value.placed
+        const positions = placed(value, pose)
+        const result = peopleOf({ ...value, stampMs, positions, personClass: settings.personClass })
+        result.people = result.people.slice(0, MOST_PEOPLE)
+        const labels = new Uint8Array(value.count)
+        result.people.forEach(({ indices }, k) => {
+            for (const i of indices) labels[i] = k + 1
+        })
+        sendPeople(stampMs, value, pose, result)
+        value.placed = { positions, labels }
+        return value.placed
     }
 
     function show(displayMs) {
@@ -125,12 +200,19 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
             if (stampMs === shown) return
             const pose = poseOf(stampMs)
             if (!pose) continue
-            const positions = placed(value, pose)
+            const { positions, labels } = place(entries[i], pose)
             shown = stampMs
             scans.dropBefore(stampMs)
-            post({ type: 'scan', stampMs, positions, count: value.count }, [positions.buffer])
+            post({ type: 'scan', stampMs, positions, count: value.count, labels }, [positions.buffer, labels.buffer])
             return
         }
+    }
+
+    function prepareNext() {
+        const next = scans.entries.find(({ stampMs }) => stampMs > shown)
+        if (shown === null || !next || next.value.placed) return
+        const pose = poseOf(next.stampMs)
+        if (pose && !(isFixedFrame(frame) && pose.pastMs > 0)) place(next, pose)
     }
 
     const handlers = {
@@ -154,13 +236,18 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
             if (view.frame !== frame) {
                 frame = view.frame
                 poses.clear()
-                shown = null
+                forget()
             }
+            if ((view.floorZ === null) !== (floorZ === null)) forget()
+            floorZ = view.floorZ
             for (const { stampMs, p, q } of view.poses) poses.push(stampMs, { p, q })
             show(view.displayMs)
+            prepareNext()
         },
         settings(changed) {
-            Object.assign(settings, changed)
+            const now = { ...settings, ...changed }
+            if (['radius', 'personClass', 'labelsAsPublished'].some((name) => now[name] !== settings[name])) forget()
+            Object.assign(settings, now)
         },
         close() {
             disconnect()

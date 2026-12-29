@@ -49,7 +49,7 @@ test('a scan is reported as it arrives and shown when the display reaches it', (
     assert.equal(scan.stampMs, MS + 100)
     assert.equal(scan.count, 1)
     assert.deepEqual([...scan.positions.subarray(0, 3)], [1.5, 2, 4])
-    assert.deepEqual(transfers[sent.indexOf(scan)], [scan.positions.buffer])
+    assert.deepEqual(transfers[sent.indexOf(scan)], [scan.positions.buffer, scan.labels.buffer])
 })
 
 test('points turn with the pose of their own stamp', () => {
@@ -175,4 +175,144 @@ test('settings, hidden and unknown messages are taken without an answer', () => 
     const { worker, sent } = make()
     for (const message of [{ type: 'settings', quality: 3 }, { type: 'hidden' }, { type: 'later' }]) worker(message)
     assert.deepEqual(sent, [])
+})
+
+const FLOOR_BELOW_SENSOR = 1
+
+/** The side of a person toward the sensor, seen from 1 m above the floor. */
+const standing = (y, labels = { vision_class: 0, instance_id: 1, track_id: 7 }) => Array.from({ length: 30 }, (_, row) => (
+    Array.from({ length: 15 }, (_, column) => ({ x: 3, y: y + (column - 7) * 0.02, z: 0.2 + row * 0.05 - FLOOR_BELOW_SENSOR, ...labels }))
+)).flat()
+const NOBODY = [{ x: 6, y: 0, z: 0, vision_class: 255 }]
+const unlabelled = (y) => standing(y, { vision_class: 255 })
+
+function makePeople(settings = {}) {
+    const made = make()
+    made.worker({ type: 'settings', quality: 0, radius: 0.5, personClass: 0, labelsAsPublished: false, ...settings })
+    const scan = (ms, points) => made.worker({ type: 'message', buffer: cloud(ms, points) })
+    const poses = [0, 100, 200, 300, 400, 500].map((ms) => made.pose(ms, 0))
+    return { ...made, scan, poses }
+}
+
+test('people are sent before their scan, whose labels give their places', () => {
+    const { scan, view, poses, of, sent, transfers } = makePeople()
+    scan(100, [...standing(1), ...standing(-1, { vision_class: 0, track_id: 9 }), { x: 6, y: 0, z: 0, vision_class: 255 }])
+    view(100, { poses })
+    const [message] = of('people')
+    const [{ labels, count, stampMs }] = of('scan')
+    assert.ok(sent.indexOf(message) < sent.findIndex((m) => m.type === 'scan'))
+    assert.equal(message.stampMs, stampMs)
+    assert.deepEqual(message.people.map(({ id, radius, held }) => ({ id, radius, held })), [{ id: 7, radius: 0.5, held: false }, { id: 9, radius: 0.5, held: false }])
+    assert.ok(Math.abs(message.people[0].y - 1) < 0.05)
+    assert.equal(count, 901)
+    assert.deepEqual([labels[0], labels[449], labels[450], labels[899], labels[900]], [1, 1, 2, 2, 0])
+    assert.deepEqual(message.surfaces.map(({ id }) => id), [7, 9])
+    const { positions, indices } = message.surfaces[0]
+    assert.ok(indices.length > 300 && Math.max(...indices) < positions.length / 3)
+    assert.deepEqual(transfers[sent.indexOf(message)], message.surfaces.flatMap((s) => [s.positions.buffer, s.indices.buffer]))
+})
+
+test('a surface is in the frame of the grid', () => {
+    const { scan, view, pose, of } = makePeople()
+    scan(100, standing(0))
+    view(100, { poses: [pose(100, 10, LEFT)] })
+    const [{ people, surfaces }] = of('people')
+    assert.ok(Math.abs(people[0].x - 10) < 0.05 && Math.abs(people[0].y - 3) < 0.05)
+    const { positions } = surfaces[0]
+    for (let i = 0; i < positions.length; i += 3) {
+        assert.ok(Math.abs(positions[i] - 10) < 0.3 && Math.abs(positions[i + 1] - 3) < 0.1 && positions[i + 2] > 0)
+    }
+})
+
+test('the people of the next scan are sent once its pose is known', () => {
+    const { scan, view, pose, of } = makePeople()
+    scan(100, standing(0))
+    scan(200, standing(0.1))
+    view(100, { poses: [pose(50, 0), pose(100, 0)] })
+    assert.deepEqual(of('people').map((m) => m.stampMs), [MS + 100])
+    view(110, { poses: [pose(210, 0)] })
+    view(120)
+    assert.deepEqual(of('people').map((m) => m.stampMs), [MS + 100, MS + 200])
+    assert.equal(of('scan').length, 1)
+    view(200)
+    assert.equal(of('scan').length, 2)
+    assert.equal(of('people').length, 2)
+})
+
+test('a missed person is held, and an empty list is sent once when they go', () => {
+    const { scan, view, poses, of } = makePeople()
+    scan(0, standing(0))
+    scan(100, unlabelled(0.05))
+    scan(200, NOBODY)
+    scan(300, NOBODY)
+    for (const ms of [0, 100, 200, 300]) view(ms, { poses })
+    assert.deepEqual(of('people').map((m) => m.people.map(({ id, held }) => [id, held])), [[[7, false]], [[7, true]], []])
+    assert.equal(of('scan')[1].labels[0], 1)
+})
+
+test('scans without people send none', () => {
+    const { scan, view, poses, of } = makePeople()
+    scan(100, NOBODY)
+    view(100, { poses })
+    assert.equal(of('people').length, 0)
+    assert.deepEqual([...of('scan')[0].labels], [0])
+})
+
+for (const [name, settings, extra] of [
+    ['labels as published', { labelsAsPublished: true }, {}],
+    ['no radius', { radius: null }, {}],
+    ['no floor height', {}, { floorZ: null }],
+]) {
+    test(`with ${name} the labelled points stay as they are, without surface, radius or hold`, () => {
+        const { scan, view, poses, of } = makePeople(settings)
+        const far = { x: 6, y: 0, z: 0, vision_class: 0, track_id: 7 }
+        scan(100, [...standing(0), far, ...unlabelled(0.01)])
+        scan(200, unlabelled(0))
+        for (const ms of [100, 200]) view(ms, { poses, ...extra })
+        const [first, second] = of('people')
+        assert.deepEqual(first.people.map(({ id, radius, held }) => ({ id, radius, held })), [{ id: 7, radius: null, held: false }])
+        assert.deepEqual([first.surfaces, second.people], [[], []])
+        const { labels } = of('scan')[0]
+        assert.deepEqual([labels[0], labels[450], labels[451]], [1, 1, 0])
+    })
+}
+
+test('a change of the settings of people sends the shown scan again, and one of the quality does not', () => {
+    const { worker, scan, view, poses, of } = makePeople()
+    scan(100, standing(0))
+    view(100, { poses })
+    worker({ type: 'settings', quality: 3 })
+    view(110)
+    assert.equal(of('scan').length, 1)
+    worker({ type: 'settings', radius: null })
+    view(120)
+    assert.deepEqual(of('scan').map((m) => m.stampMs), [MS + 100, MS + 100])
+    assert.equal(of('people').at(-1).people[0].radius, null)
+    worker({ type: 'settings', personClass: null })
+    view(130)
+    assert.deepEqual(of('people').at(-1).people, [])
+})
+
+test('people gone from the shown scan after a change are taken back though the next scan has none', () => {
+    const { worker, scan, view, poses, of } = makePeople()
+    scan(100, standing(0))
+    scan(200, NOBODY)
+    view(100, { poses })
+    assert.deepEqual(of('people').map((m) => m.people.length), [1, 0])
+    worker({ type: 'settings', personClass: 5 })
+    view(110)
+    assert.deepEqual(of('people').at(-1), { type: 'people', stampMs: MS + 100, people: [], surfaces: [] })
+})
+
+test('a cloud without labels has nobody', () => {
+    const { worker, view, poses, of } = makePeople()
+    const { buffer } = encodePointCloud2({
+        header: { stamp: { sec: EPOCH_S, nanosec: 100e6 }, frameId: 'lidar' },
+        fields: ['x', 'y', 'z'].map((name) => ({ name, datatype: 7, count: 1 })),
+        points: standing(0),
+    }).slice()
+    worker({ type: 'message', buffer })
+    view(100, { poses })
+    assert.equal(of('people').length, 0)
+    assert.equal(of('scan')[0].count, 450)
 })

@@ -165,7 +165,7 @@ for (const [name, options, breakIt] of FAILURES) {
         page.document.querySelector(`[data-drive-mode="${mode}"]`).dispatch('click')
         await page.run(500)
         assert.equal(pressed(mode), true)
-        assert.deepEqual(page.requests.map(({ method, path }) => `${method} ${path}`), REQUESTS)
+        assert.deepEqual(page.requests.filter(({ method }) => method !== 'GET').map(({ method, path }) => `${method} ${path}`), REQUESTS)
 
         report(page, () => ({ sensorObstructed: true }))
         await page.run(100)
@@ -243,4 +243,73 @@ test('the clock of the video gets the stamps of the scans, until the layout is l
     assert.deepEqual(forgotten, [])
     layout.hide()
     assert.deepEqual(forgotten, ['fusion/lidar'])
+})
+
+const lastSetting = (page, name) => page.workers[0].posted.filter((m) => m.type === 'settings' && name in m).at(-1)?.[name]
+
+for (const [name, reply, metres] of [
+    ['a setting', { status: 200, body: { CLASS_RADIUS: 'person=0.4' } }, 0.4],
+    ['a list of words', { status: 200, body: { CLASS_RADIUS: ['person=0.7,', 'chair', '=', '1'] } }, 0.7],
+    ['none', { status: 200, body: { CLASS_RADIUS: 'none' } }, null],
+    ['no person', { status: 200, body: { CLASS_RADIUS: 'chair=0.4' } }, null],
+    ['a number', { status: 200, body: { CLASS_RADIUS: 4 } }, 0.5],
+    ['no such setting', { status: 200, body: {} }, 0.5],
+    ['a refusal', { status: 403, body: { CLASS_RADIUS: 'none' } }, 0.5],
+    ['no reply', { status: 0, body: null }, 0.5],
+]) {
+    test(`the radius is read again when the page gets the focus: ${name}`, async () => {
+        const page = await open3d({ query: '&scene=pair' })
+        page.debug.transport.request = async (method, path) => {
+            assert.equal(`${method} ${path}`, 'GET /api/config/fusion')
+            return reply
+        }
+        await page.run(300)
+        assert.equal(lastSetting(page, 'radius'), 0.5)
+        globalThis.window.dispatch('focus')
+        await page.run(300)
+        assert.equal(lastSetting(page, 'radius'), metres)
+        assert.equal(page.debug.layout3d.overImage.count, 2)
+    })
+}
+
+test('the radius is read as the 3D view opens and never by the other layouts', async () => {
+    const reads = (page) => page.requests.filter(({ path }) => path === '/api/config/fusion').length
+    const page = await openPage({ query: '&scene=pair' })
+    await page.run(300)
+    globalThis.window.dispatch('focus')
+    await page.run(100)
+    assert.equal(reads(page), 0)
+    choose(page, '3d')
+    await page.loaded()
+    assert.equal(reads(page), 1)
+})
+
+test('the label radius is shown by default and the published labels are not, and both have a toggle', async () => {
+    const page = await open3d({ query: '&scene=pair' })
+    await page.run(500)
+    const ring = () => page.debug.layout3d.overImage.object.children[0].children[2].visible
+    assert.equal(ring(), true)
+    assert.equal(lastSetting(page, 'labelsAsPublished'), false)
+    assert.equal(lastSetting(page, 'personClass'), 0)
+    const set = async (name, checked) => {
+        const toggle = page.get(`navigation-toggle-${name}`)
+        assert.equal(page.shown(toggle.closest('label')), true)
+        assert.equal(toggle.checked, !checked)
+        toggle.checked = checked
+        toggle.dispatch('change')
+        await page.run(300)
+    }
+    await set('rings', false)
+    assert.equal(ring(), false)
+    await set('rings', true)
+    await set('published', true)
+    assert.equal(lastSetting(page, 'labelsAsPublished'), true)
+    assert.equal(ring(), false)
+    assert.equal(page.debug.layout3d.overImage.count, 2)
+})
+
+test('the page never calls the label radius a safety distance or a clearance', () => {
+    const html = readFileSync(new URL('../navigation.html', SCRIPTS), 'utf8')
+    assert.match(html, /Label radius/)
+    assert.doesNotMatch(html, /safety|clearance|keep-out/i)
 })

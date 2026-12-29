@@ -58,7 +58,7 @@ const FRAGMENT_SHADER = `
         float radius = length(gl_PointCoord - 0.5) * (vDiameter + 1.0);
         float coverage = clamp(vDiameter * 0.5 - radius + 0.5, 0.0, 1.0);
         if (coverage <= 0.0) discard;
-        #ifdef ADDED
+        #ifdef MULTIPLIED
         pc_fragColor = vec4(linearToOutputTexel(vec4(vColor, 1.0)).rgb * coverage, coverage);
         #else
         pc_fragColor = linearToOutputTexel(vec4(vColor, coverage));
@@ -77,7 +77,7 @@ const OPAQUE = {
 }
 
 const ADDED = {
-    defines: { ADDED: 1 },
+    defines: { MULTIPLIED: 1 },
     transparent: true,
     depthWrite: false,
     blending: THREE.CustomBlending,
@@ -85,7 +85,15 @@ const ADDED = {
     blendDst: THREE.OneFactor,
 }
 
-function createMaterial({ added, light }) {
+const LAID = {
+    defines: { MULTIPLIED: 1 },
+    transparent: true,
+    blending: THREE.CustomBlending,
+    blendSrc: THREE.OneFactor,
+    blendDst: THREE.OneMinusSrcAlphaFactor,
+}
+
+function createMaterial({ added, laid, light }) {
     return new THREE.ShaderMaterial({
         uniforms: {
             ...light?.uniforms,
@@ -98,7 +106,7 @@ function createMaterial({ added, light }) {
         vertexShader: vertexShader(light?.glsl ?? UNLIT),
         fragmentShader: FRAGMENT_SHADER,
         glslVersion: THREE.GLSL3,
-        ...(added ? ADDED : OPAQUE),
+        ...(added ? ADDED : laid ? LAID : OPAQUE),
     })
 }
 
@@ -111,13 +119,15 @@ function createMaterial({ added, light }) {
  * @param {object} options
  * @param {number} options.capacity points the buffers hold before they grow
  * @param {boolean} [options.added] add the points' light to what is behind them, without hiding it
+ * @param {boolean} [options.laid] draw smooth points with their share of the canvas's alpha, multiplied into the colour,
+ *   after the opaque objects of the scene
  * @param {{glsl: string, uniforms: Object<string, {value: *}>}} [options.light] a GLSL function
  *   `vec3 lit(vec3 color, vec3 place)` that gives the colour a point is drawn in, from its colour and position,
  *   with the uniforms it declares
  */
-export function createPointLayer({ capacity, added = false, light }) {
+export function createPointLayer({ capacity, added = false, laid = false, light }) {
     const geometry = new THREE.BufferGeometry()
-    const material = createMaterial({ added, light })
+    const material = createMaterial({ added, laid, light })
     const object = new THREE.Points(geometry, material)
     const viewport = new THREE.Vector4()
     object.frustumCulled = false
@@ -141,7 +151,7 @@ export function createPointLayer({ capacity, added = false, light }) {
 
     function readLimits(gl) {
         material.uniforms.maxDiameter.value = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1] - 1
-        if (!added && gl.getParameter(gl.SAMPLES) === 0) {
+        if (!added && !laid && gl.getParameter(gl.SAMPLES) === 0) {
             // Without samples the coverage in alpha weighs the colour
             material.alphaToCoverage = false
             material.blendSrc = THREE.SrcAlphaFactor

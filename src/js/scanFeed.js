@@ -12,8 +12,10 @@ import { SCAN_TOPICS, scanUrl } from './scanTopic.js'
  * @param {function(string, function(ArrayBuffer): void): function(): void} options.subscribe Subscribes to a key
  *   and returns the function that ends it. The buffers are handed over to the worker.
  * @param {{protocol: string, host: string}} options.location The page's location.
- * @param {function({stampMs: number, positions: Float32Array, count: number}): void} options.onScan Called with
- *   the scan to show, in the grid's frame, when it changes.
+ * @param {function({stampMs: number, positions: Float32Array, count: number, labels: Uint8Array}): void} options.onScan
+ *   Called with the scan to show, in the grid's frame, when it changes.
+ * @param {function({stampMs: number, people: object[], surfaces: object[]}): void} options.onPeople Called with the
+ *   people of a scan, before the scan.
  * @param {function(string, number): void} options.onArrived Called with the topic and stamp of each scan received.
  * @returns {{show: function(): void, hide: function(): void, view: function(object, object): void,
  *   settings: function(object): void, topic: string, frameId: (string|null), newestMs: (number|null), shown: boolean}}
@@ -23,7 +25,7 @@ import { SCAN_TOPICS, scanUrl } from './scanTopic.js'
  *   frameId is the frame of the newest scan received. newestMs is the stamp of the newest scan received since the
  *   stream was opened, null before one.
  */
-export function createScanFeed({ createWorker, topicWatch, subscribe, location, onScan, onArrived }) {
+export function createScanFeed({ createWorker, topicWatch, subscribe, location, onScan, onPeople, onArrived }) {
     let worker = null
     let shown = false
     let topic = SCAN_TOPICS[0]
@@ -42,6 +44,8 @@ export function createScanFeed({ createWorker, topicWatch, subscribe, location, 
             onArrived(topic, newestMs)
         } else if (data.type === 'scan') {
             onScan(data)
+        } else if (data.type === 'people') {
+            onPeople(data)
         }
     }
 

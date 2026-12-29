@@ -228,7 +228,10 @@ export async function openPage({ query = '', stored = {}, webgl = 'fake', worker
         }
     }
     const location = new URL(`http://127.0.0.1/navigation.html?source=mock${query}`)
+    const listeners = new Element('window')
     const window = {
+        addEventListener: (name, listener) => listeners.addEventListener(name, listener),
+        dispatch: (name) => listeners.dispatch(name),
         location, devicePixelRatio: 1, showToast() {}, matchMedia: () => ({ matches: false, addEventListener() {} }),
     }
     const localStorage = { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)) }

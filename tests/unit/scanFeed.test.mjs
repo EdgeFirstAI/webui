@@ -29,6 +29,7 @@ function make({ mock = false } = {}) {
         },
         location: { protocol: 'https:', host: 'maivin.local' },
         onScan: (scan) => events.push(['scan', scan.stampMs]),
+        onPeople: ({ stampMs, people }) => events.push(['people', stampMs, people.length]),
         onArrived: (topic, stampMs) => events.push(['arrived', topic, stampMs]),
     })
     const say = (data) => workers[0].onmessage({ data })
@@ -158,4 +159,15 @@ test('a worker that cannot be made leaves the feed closed', () => {
     assert.throws(feed.show)
     assert.equal(feed.shown, false)
     feed.hide()
+})
+
+test('the people of a scan are passed on while the view shows', () => {
+    const { feed, say, events } = make()
+    feed.show()
+    say({ type: 'people', stampMs: 5, people: [{ id: 1 }], surfaces: [] })
+    assert.deepEqual(events.at(-1), ['people', 5, 1])
+    feed.hide()
+    const { length } = events
+    say({ type: 'people', stampMs: 6, people: [], surfaces: [] })
+    assert.equal(events.length, length)
 })
