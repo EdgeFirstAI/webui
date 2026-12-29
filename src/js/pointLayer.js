@@ -113,11 +113,18 @@ export function createPointLayer({ capacity }) {
     // Fixed bounds, read only when the renderer sorts objects
     geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1)
 
-    object.onBeforeRender = (renderer) => {
-        if (!material.uniforms.maxDiameter.value) {
-            const gl = renderer.getContext()
-            material.uniforms.maxDiameter.value = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1] - 1
+    function readLimits(gl) {
+        material.uniforms.maxDiameter.value = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1] - 1
+        if (gl.getParameter(gl.SAMPLES) === 0) {
+            // Without samples the coverage in alpha weighs the colour
+            material.alphaToCoverage = false
+            material.blendSrc = THREE.SrcAlphaFactor
+            material.blendDst = THREE.OneMinusSrcAlphaFactor
         }
+    }
+
+    object.onBeforeRender = (renderer) => {
+        if (!material.uniforms.maxDiameter.value) readLimits(renderer.getContext())
         renderer.getCurrentViewport(viewport)
         material.uniforms.viewportHeight.value = viewport.w
         material.uniforms.pixelRatio.value = renderer.getPixelRatio()

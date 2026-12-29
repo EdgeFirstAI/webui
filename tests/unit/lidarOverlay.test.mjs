@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import createLidarOverlay from '../../src/js/lidarOverlay.js'
+import { srgbToLinear } from '../../src/js/colorMaps.js'
+import createLidarOverlay, { overlayIdColor } from '../../src/js/lidarOverlay.js'
 import { projectToImage, sensorToCameraMatrix } from '../../src/js/projection.js'
 import { mirrorCssTransform } from '../../src/js/viewMirror.js'
 import { LAYOUTS, encodePointCloud } from './fixtures/pointCloud.mjs'
@@ -263,6 +264,19 @@ test('unassigned and background points are hidden', () => {
         shownOf(overlayOf(points, { layout, mode: 'vision_class', isBackground, drawBackground: true }), 6),
         [1, 1, 1, 1, 1, 1],
     )
+})
+
+test('unsigned ids of any size have the colour of their id', () => {
+    const ids = [2147483647, 2147483648, 4294967295]
+    const linear = ids.flatMap((id) => {
+        const { r, g, b } = overlayIdColor(id)
+        assert.notDeepEqual({ r, g, b }, overlayIdColor(0))
+        return [r, g, b].map((c) => Math.fround(srgbToLinear(Math.fround(c))))
+    })
+    for (const [layout, mode, field] of [['clusters', 'cluster', 'cluster_id'], ['fusion', 'track_id', 'track_id']]) {
+        const points = ids.map((id) => ({ x: 5, y: 0, z: 0, [field]: id }))
+        assert.deepEqual(colorsOf(overlayOf(points, { layout, mode }), 3), linear, mode)
+    }
 })
 
 test('a cloud that cannot be parsed is reported once and draws nothing', () => {

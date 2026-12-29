@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { extractFieldArray, parsePointCloud2 } from '../../src/js/pointcloud2.js'
+import { POINT_FIELD_DATATYPE } from '../../src/js/vocabulary.js'
+import { LAYOUTS, encodePointCloud } from './fixtures/pointCloud.mjs'
 import { DISTANCE_RANGE_M, colorPoints, distanceFraction } from '../../src/js/lidarColors.js'
 
 const rgb = (r, g, b) => ({ r, g, b })
@@ -21,7 +24,7 @@ function paint(mode, { ids = null, positions = [3, 0, 0, 0, 15, 0, 0, 0, 90], pa
     const colors = new Float32Array(count * 3).fill(-1)
     const visible = new Uint8Array(count).fill(9)
     colorPoints({
-        mode, positions: Float32Array.from(positions), ids: ids && Int32Array.from(ids), count,
+        mode, positions: Float32Array.from(positions), ids: Array.isArray(ids) ? Int32Array.from(ids) : ids, count,
         palette: { ...PALETTE, ...palette }, colors, visible, ...filters,
     })
     const points = Array.from({ length: count }, (_, i) => [...colors.slice(i * 3, i * 3 + 3)])
@@ -78,8 +81,19 @@ test('class and id colours come from the palette', () => {
     assert.deepEqual(paint('instance_id', { ids: [1, 2, 3] }).points, [[0, 1, 0], [0, 2, 0], [0, 3, 0]])
 })
 
-test('track ids are read as unsigned', () => {
-    assert.deepEqual(paint('track_id', { ids: [-294967296, 1, 1] }).points[0], [0, 4000000000, 0])
+test('ids reach the palette with their sign and range', () => {
+    const { INT32, UINT32 } = POINT_FIELD_DATATYPE
+    for (const [mode, field] of [['cluster', 'cluster_id'], ['track_id', 'track_id'], ['instance_id', 'instance_id']]) {
+        for (const [type, ids] of [[UINT32, [2147483647, 2147483648, 4294967295]], [INT32, [2147483647, -1, -2147483648]]]) {
+            const cloud = encodePointCloud([...LAYOUTS.xyz, [field, type]], ids.map((id) => ({ [field]: id })))
+            const seen = []
+            paint(mode, {
+                ids: extractFieldArray(parsePointCloud2(cloud), field),
+                palette: { id: (id) => { seen.push(id); return GREY } },
+            })
+            assert.deepEqual(seen, ids, `${mode} datatype ${type}`)
+        }
+    }
 })
 
 test('points without ids are treated as id 0', () => {
