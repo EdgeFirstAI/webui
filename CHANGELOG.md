@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A request the Navigation page sends to the unit, such as a goal, a mode or a stop, fails when it is not answered within ten seconds, so that one that stalls is reported and does not hold up the next (EDGEAI-3241).
 - A Navigation Settings page and tile under Settings (EDGEAI-3231). The page sets how the module is mounted (height above the floor, headroom), the size of the robot (radius, preferred distance from obstacles, free radius round it), the reach and memory of the map, and the planner's goal range, field of view and path options. It checks each value against what the costmap and planner services accept before saving, saves only the values that changed, and says which service a save restarts. The tile is shown when the costmap service is enabled.
 
+- The planned path over the camera on the Navigation page is animated. It has bright edges and a soft glow, and pulses move along it toward the goal while the planner is following it. A new route sweeps out from the robot while the old one fades to blue. Remembered floor keeps its dashes and the part being replanned stays faded. The path is drawn still when the system asks for reduced motion, and as a flat ribbon in a browser without WebGL 2.
+
 ### Changed
 
 - The LiDAR page and the camera page's LiDAR overlay draw round points that are larger when nearer and sharp on high-density screens, up to a pixel ratio of 2.

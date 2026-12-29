@@ -14,6 +14,7 @@ import { bannerText, drawPath } from './pathView.js'
 import { controllerLines, reasonLines } from './navReasons.js'
 import { DRIVE_MODE_HINTS, modeCommands } from './driveMode.js'
 import { CONTROLLER_REPLY_MS, STOP_HELD_HINT, stopControls } from './operatorStop.js'
+import { createRouteOverlay } from './routeOverlay.js'
 import { createStatusWatch } from './statusWatch.js'
 import { createLiveBackdrop, createMockBackdrop } from './navBackdrop.js'
 import { canvasPoint, createGoalRequests, isClick, refusalText } from './navGoal.js'
@@ -118,6 +119,8 @@ const mapCanvas = document.getElementById('navigation-canvas-map')
 const pathCanvas = document.getElementById('navigation-canvas-path')
 const mapSurface = { canvas: mapCanvas, ctx: mapCanvas.getContext('2d'), widthPx: 0, heightPx: 0, dpr: 1 }
 const pathSurface = { canvas: pathCanvas, ctx: pathCanvas.getContext('2d'), widthPx: 0, heightPx: 0, dpr: 1 }
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
+const routeOverlay = createRouteOverlay(document.getElementById('navigation-canvas-route'), { still: () => reducedMotion.matches })
 const stateBanners = document.querySelectorAll('[data-banner="state"]')
 const obstructedBanners = document.querySelectorAll('[data-banner="obstructed"]')
 const advisoryNotes = document.querySelectorAll('[data-banner="advisory"]')
@@ -331,7 +334,10 @@ function frame(timeMs) {
     if ((!tabbed || settings.tab === 'path') && pathSurface.widthPx > 0 && pathSurface.heightPx > 0) {
         prepare(pathSurface)
         const pictured = backdrop.paint(pathSurface.ctx, pathSurface, viewModel, colors)
-        pathView = pictured ? drawPath(pathSurface.ctx, pathSurface, viewModel, viewSettings(), colors) : null
+        const drawn = { ...viewSettings(), ribbon: !routeOverlay.working }
+        pathView = pictured ? drawPath(pathSurface.ctx, pathSurface, viewModel, drawn, colors) : null
+        if (pathView) routeOverlay.draw({ widthPx: pathCanvas.width, heightPx: pathCanvas.height }, viewModel, drawn, colors, timeMs / 1000)
+        else routeOverlay.clear()
     }
     updateNotes(viewModel)
     updatePanels(timeMs, fps)
@@ -348,6 +354,7 @@ if (transport.controls) {
     })
     transport.controls.onRestart(() => {
         state = createNavState({ now: source.now })
+        routeOverlay.reset()
     })
 }
 

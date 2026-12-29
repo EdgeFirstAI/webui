@@ -192,6 +192,26 @@ Accept the self-signed certificate when prompted.
 - Cluster mode: Distinct colours per cluster ID (requires cluster topic)
 - Vision Class mode: Segmentation mask colours per class (requires fusion topic)
 
+### Navigation Path Testing
+
+The Navigation page runs without a device on simulated data. Serve `src/` with any static file server and open `/navigation.html?source=mock`:
+
+```bash
+cd src && python3 -m http.server 8000 --bind 127.0.0.1
+```
+
+Choose the scene in the bar at the top, or with `&scene=` in the address. Repeat in both themes and in the three layouts:
+
+1. "Empty floor": the path has bright edges and pulses that move toward the goal
+2. "Box placed on the plan": while replanning the pulses stop and the path past the box is faded; then the new route sweeps out from the robot and the old one fades to blue
+3. "Goal behind a standing person": the path stops short of the goal and has no pulses
+4. "Person crossing the plan": edges are dashed where the path crosses remembered floor
+5. "Robot turning a corner": the pulses do not jump while the robot drives
+6. "Planner stops publishing": the path disappears when the banner reads "Stale"
+7. Click the floor on and beside the path; the goal moves to the click
+8. Turn on the system's reduced-motion setting; the path is drawn whole and nothing on it moves
+9. In the browser console, run `document.getElementById('navigation-canvas-route').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()`; the flat gold ribbon replaces the animated path
+
 ### Configuration Pages Testing
 
 1. Navigate to Settings (`/config/settings`)
@@ -310,7 +330,7 @@ The stamp, buffer, clock, frame and tile modules, and the overlay modules (`proj
 node --test "tests/unit/*.test.mjs"
 ```
 
-`pointLayer.js` and `lidarOverlay.js` import Three.js, which loads in Node.js without a browser; their tests check the buffers, the matrices and the pixels the points land on, not the shader. `tests/unit/fixtures/pointCloud.mjs` encodes PointCloud2 messages for them.
+`pointLayer.js`, `lidarOverlay.js`, `routeLayer.js` and `routeOverlay.js` import Three.js, which loads in Node.js without a browser; their tests check the buffers, the uniforms, the matrices and the pixels the points land on, not the shaders. `tests/unit/fixtures/pointCloud.mjs` encodes PointCloud2 messages for them.
 
 Quote the glob; Node 24 does not accept a bare directory argument.
 
@@ -450,6 +470,10 @@ data-testid="<page>-<element>-<name>"
 - `grid-mirror` - View mirror selector (Off, Horizontal, Vertical, Both); mirrors the drawn grid and points, saved across reloads
 - `grid-fusion-warning` - Hint banner when the selected source is not publishing
 - `grid-unavailable` - Overlay when radar data is not being received
+
+**Navigation Page (`navigation.html`):**
+- `navigation-canvas-path` - Camera image with the goal, corridor and obstacle points; takes the goal clicks
+- `navigation-canvas-route` - Animated path over it; passes clicks through, hidden while WebGL 2 is not available
 
 **Settings Page (`config/settings.html`):**
 - `settings-card-recorder`

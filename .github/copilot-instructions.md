@@ -70,6 +70,9 @@ The WebSRV backend subscribes to Zenoh topics and bridges them to WebSocket endp
 | `pointLayer.js` | `createPointLayer()`: round points sized by distance in one Three.js `Points` object whose buffers are updated in place. Used by the LiDAR page and the camera page's LiDAR overlay. |
 | `lidarColors.js` | LiDAR colour modes for both pages: colour and visibility of each point, with the fixed 0-30 m distance scale. Pure. |
 | `lidarOverlay.js` | `createLidarOverlay()`: the camera page's LiDAR points as a WebGL pass with a pinhole camera from the calibration. |
+| `routeStrip.js` | Strip of floor along a planned path, new-route detection and the length drawn solid in each planner state. Pure. |
+| `routeLayer.js` | `createRouteLayer()`: the animated planned path as Three.js meshes, from a strip, the planner's state and a clock. Independent of the view. |
+| `routeOverlay.js` | `createRouteOverlay()`: the route layer over the Navigation page's camera image, on a transparent WebGL canvas with a pinhole camera from the calibration. |
 | `grid.js` | Radar point cloud viewer on a polar range/bearing grid with source, colour mode, and elevation controls. |
 | `pointColors.js` | Shared colour helpers (Turbo, distance, cluster ID, diverging speed, theme-aware fixed) for the LiDAR and Radar viewers; re-exports the pure maps from `colorMaps.js`. |
 | `colorMaps.js` | Turbo, distance, neutral grey and diverging colour maps. Pure. |
