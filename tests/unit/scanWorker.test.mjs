@@ -376,6 +376,35 @@ test('after a close the first scan without people takes back those sent before i
     assert.deepEqual(of('people').map((m) => m.people.length), [1, 0])
 })
 
+test('of more than 255 people the first 255 are sent, and the points of the others have no person', () => {
+    const { scan, view, poses, of } = makePeople()
+    const places = Array.from({ length: 257 }, (_, i) => ({ x: 2 + (i % 16) * 1.5, y: Math.floor(i / 16) * 1.5, z: 0, vision_class: 0, track_id: i + 1 }))
+    scan(0, places)
+    view(0, { poses })
+    assert.deepEqual(of('people')[0].people.map(({ id }) => id), places.slice(0, 255).map((p) => p.track_id))
+    assert.deepEqual([...of('scan')[0].labels], places.map((_, i) => (i < 255 ? i + 1 : 0)))
+})
+
+test('scans whose people cannot be found are shown as published, with one message', () => {
+    const { worker, scan, view, poses, sent } = makePeople({ radius: 1e12 })
+    const errors = []
+    const { error } = console
+    console.error = (...parts) => errors.push(parts.join(' '))
+    try {
+        for (const ms of [0, 100, 200]) scan(ms, standing(0))
+        for (const ms of [0, 100, 110]) view(ms, { poses })
+        assert.deepEqual(shownBy(sent), [0, 100].map((ms) => [ms, [[null, false]], 0, true]))
+        worker({ type: 'settings', radius: 0.5 })
+        view(120)
+        view(200)
+        assert.deepEqual(shownBy(sent).slice(2), [100, 200].map((ms) => [ms, [[0.5, false]], 1, true]))
+    } finally {
+        console.error = error
+    }
+    assert.equal(errors.length, 1)
+    assert.match(errors[0], /people/)
+})
+
 test('a cloud without labels has nobody', () => {
     const { worker, view, poses, of } = makePeople()
     const { buffer } = encodePointCloud2({

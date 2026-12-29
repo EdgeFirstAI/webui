@@ -96,6 +96,58 @@ test('a person has their points and their centre', () => {
     assert.ok(Math.hypot(person.x - 3, person.y - 1) < 0.2)
 })
 
+const SENSOR_HEIGHT_M = SENSOR[2] - FLOOR_Z
+const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-5, `${a} != ${b}`)
+
+/** Points at places `[x, y]`, at the height of the sensor. */
+const level = (places, labels = {}) => places.map(([x, y]) => ({ x, y, z: FLOOR_Z + SENSOR_HEIGHT_M, ...labels }))
+
+/** Whether each of the points after the first `count` belongs to a person. */
+const takenAfter = (people, points, count) => points.slice(count).map((_, i) => people.some((p) => p.indices.includes(count + i)))
+
+test('the centre is the median of the points less than the radius beyond the 15th percentile of the range', () => {
+    const places = [[1, 0], [1.1, 0], [1.3, 0], [1.4, 0], [1.5, 0], [1.65, 0.002], [1.69, 0.02], [1.71, 0.3], [1.88, 0], [1.95, 0], [3, 0]]
+    const [person] = find(level(places, labelled))
+    near(person.x, 1.4)
+    near(person.y, 0)
+    assert.deepEqual(person.indices, [0, 1, 2, 3, 4, 5, 6, 7, 8])
+    const [even] = find(level([[1, 0], [1.1, 0.1], [1.2, 0.3], [1.3, 0.9]], labelled), { radius: 1 })
+    near(even.x, 1.15)
+    near(even.y, 0.2)
+})
+
+test('the fill starts from points within 0.3 m of the centre and reaches the next 0.1 m cell, counted from the centre', () => {
+    const offsets = [-0.05, 0.05, -0.05, 0.05, -0.05, 0.05]
+    const core = level([...offsets.flatMap((x) => offsets.map((y) => [2 + x, y])), [2, 0.28], [2, -0.28], [2, 0.35], [2, -0.35]], labelled)
+    const probes = [
+        [1.81, 0.05, true], [1.79, 0.05, false], [2.19, 0.05, true], [2.21, 0.05, false],
+        [2.05, 0.39, true], [2.05, 0.41, false], [2.05, -0.39, true], [2.05, -0.41, false], [2.15, 0.15, true], [2.15, 0.25, true], [2.25, 0.25, false],
+    ]
+    const points = [...core, ...level(probes)]
+    const people = find(points)
+    near(people[0].x, 2)
+    near(people[0].y, 0)
+    assert.deepEqual(takenAfter(people, points, core.length), probes.map(([, , taken]) => taken))
+})
+
+test('a point exactly at the radius belongs to the person, labelled or not', () => {
+    const offsets = [-0.1875, 0.1875]
+    const core = level(range(1, 6, 1).flatMap(() => offsets.map((y) => [2, y])), labelled)
+    const points = [...core, ...level([[1.75, 0], [2.25, 0], [1.7499, 0], [2.2501, 0]], labelled), ...level([[2, 0.25], [2, 0.2501]])]
+    const people = find(points, { radius: 0.25 })
+    assert.deepEqual([people[0].x, people[0].y], [2, 0])
+    assert.deepEqual(takenAfter(people, points, core.length), [true, true, false, false, true, false])
+})
+
+test('a point as far from two people belongs to the one whose points come first', () => {
+    const at = (y, track) => level(range(1, 6, 1).flatMap(() => [[2, y - 0.125], [2, y + 0.125]]), { ...labelled, track })
+    for (const [first, second] of [[at(0.25, 9), at(-0.25, 4)], [at(-0.25, 4), at(0.25, 9)]]) {
+        const people = find([...first, ...second, ...level([[2, 0]])])
+        assert.deepEqual(people.map(({ id, y }) => [id, Math.abs(y)]), [[first[0].track, 0.25], [second[0].track, 0.25]])
+        assert.deepEqual(people.map(({ indices }) => indices.includes(first.length + second.length)), [true, false])
+    }
+})
+
 test('a chair 0.3 m from a person stays unlabelled', () => {
     const person = body(3, 0, labelled)
     const chair = sheet(range(2.9, 3.3, 0.05), range(0.5, 0.9, 0.05), range(0.15, 0.9, 0.05))
@@ -351,6 +403,14 @@ test('a labelled person within the radius of a missed one ends the hold, and one
     for (const [radius, kept] of [[0.5, [8, 7]], [0.8, [8]]]) {
         const previous = findTwice(body(3, 0, labelled), { radius })
         assert.deepEqual(ids(find([...missed, ...other], { radius, stampMs: 100, previous })), kept, `${radius}`)
+    }
+})
+
+test('a labelled person within the radius of the new centre of a missed one ends the hold', () => {
+    for (const [y, kept] of [[0.6, [8]], [0.7, [8, 7]]]) {
+        const previous = findTwice(body(3, 0, labelled))
+        const people = find([...body(3, 0.15), ...body(3, y, { ...labelled, track: 8 })], { stampMs: 100, previous })
+        assert.deepEqual(ids(people), kept, `${y}`)
     }
 })
 

@@ -85,9 +85,9 @@ function placed({ positions, count }, pose) {
  *   plus 1, or 0; `people` {stampMs, people, surfaces} before the scan it belongs to, and for the scan after the shown
  *   one once its pose is known; and `state` {connected, packed, topicHasReflect} on each change of the connection.
  *   people are `{id, x, y, radius, held}`: the centre in the grid's frame, and whether the person is kept without
- *   labels. radius is null when the labels are as published: when asked for, without a radius or without a floor
- *   height. surfaces are `{id, positions, indices}` from personSurface. A scan without people is sent no `people`
- *   when the newest sent at or before its stamp had none.
+ *   labels. radius is null when the labels are as published: when asked for, without a radius, without a floor height
+ *   or when finding the people fails. surfaces are `{id, positions, indices}` from personSurface. A scan without
+ *   people is sent no `people` when the newest sent at or before its stamp had none.
  *   The scan to show is the newest at or before the display time that has a pose no more than CARRY_MS from a
  *   sample; in a frame that moves with the robot any pose will do.
  */
@@ -98,6 +98,7 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
     let state = { connected: false, packed: false, topicHasReflect: false }
     let stateSent = false
     let warned = false
+    let peopleFailed = false
     let socket = null
     let frame = null
     let floorZ = null
@@ -147,28 +148,39 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
         return pose ?? poses.entries[0]?.value ?? null
     }
 
-    function peopleOf(scan) {
-        const { radius, labelsAsPublished } = settings
-        const cleaned = !labelsAsPublished && radius !== null && floorZ !== null
-        if (!cleaned) return { cleaned, people: publishedPeople(scan) }
+    /** The people of a scan with their points and surfaces. radius is null for the labels as published. */
+    function cleanedPeople(scan, points, pose) {
+        const { radius } = settings
         const before = followed.stampMs < scan.stampMs ? followed.known : []
         const { people, known } = findPeople(scan, { radius, floorZ, known: before })
-        followed = { stampMs: scan.stampMs, known }
-        return { cleaned, people }
-    }
-
-    function sendPeople(stampMs, points, pose, { cleaned, people }) {
-        if (people.length === 0 && !peopleSent.atOrBefore(stampMs, Infinity)?.value) return
-        peopleSent.push(stampMs, people.length)
         const surfaces = []
-        for (const { id, indices } of cleaned ? people : []) {
+        for (const { id, indices } of people.slice(0, MOST_PEOPLE)) {
             const surface = personSurface(points.positions, indices, pose)
             if (surface) surfaces.push({ id, ...surface })
         }
+        followed = { stampMs: scan.stampMs, known }
+        return { people, surfaces, radius }
+    }
+
+    function peopleOf(scan, points, pose) {
+        if (!settings.labelsAsPublished && settings.radius !== null && floorZ !== null) {
+            try {
+                return cleanedPeople(scan, points, pose)
+            } catch (error) {
+                if (!peopleFailed) console.error('LiDAR people not found, labels shown as published:', error)
+                peopleFailed = true
+            }
+        }
+        return { people: publishedPeople(scan), surfaces: [], radius: null }
+    }
+
+    function sendPeople(stampMs, { people, surfaces, radius }) {
+        if (people.length === 0 && !peopleSent.atOrBefore(stampMs, Infinity)?.value) return
+        peopleSent.push(stampMs, people.length)
         post({
             type: 'people',
             stampMs,
-            people: people.map(({ id, x, y, held }) => ({ id, x, y, radius: cleaned ? settings.radius : null, held })),
+            people: people.map(({ id, x, y, held }) => ({ id, x, y, radius, held })),
             surfaces,
         }, surfaces.flatMap(({ positions, indices }) => [positions.buffer, indices.buffer]))
     }
@@ -177,13 +189,13 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
     function place({ stampMs, value }, pose) {
         if (value.placed) return value.placed
         const positions = placed(value, pose)
-        const result = peopleOf({ ...value, stampMs, positions, personClass: settings.personClass })
+        const result = peopleOf({ ...value, stampMs, positions, personClass: settings.personClass }, value, pose)
         result.people = result.people.slice(0, MOST_PEOPLE)
         const labels = new Uint8Array(value.count)
         result.people.forEach(({ indices }, k) => {
             for (const i of indices) labels[i] = k + 1
         })
-        sendPeople(stampMs, value, pose, result)
+        sendPeople(stampMs, result)
         value.placed = { positions, labels }
         return value.placed
     }

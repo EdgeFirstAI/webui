@@ -252,6 +252,8 @@ for (const [name, leave, back] of ABSENCES) {
         leave(page)
         await page.run(32, { drawing: !page.document.hidden })
         back(page)
+        await page.run(16)
+        assert.equal(page.debug.layout3d.overImage, null)
         await page.run(1000)
         assert.equal(root(page).dataset.layout, '3d')
         assert.equal(page.debug.layout3d.overImage.count, 2)
@@ -346,6 +348,21 @@ for (const [name, reply, metres] of [
         assert.equal(page.debug.layout3d.overImage.count, 2)
     })
 }
+
+test('an answer that comes after the answer to a later reading of the radius is dropped', async () => {
+    const page = await open3d({ query: '&scene=pair' })
+    await page.run(300)
+    const answers = []
+    page.debug.transport.request = () => new Promise((resolve) => answers.push((text) => resolve({ status: 200, body: { CLASS_RADIUS: text } })))
+    globalThis.window.dispatch('focus')
+    globalThis.window.dispatch('focus')
+    assert.equal(answers.length, 2)
+    answers[1]('person=0.4')
+    await page.run(100)
+    answers[0]('person=0.9')
+    await page.run(300)
+    assert.equal(lastSetting(page, 'radius'), 0.4)
+})
 
 test('the radius is read as the 3D view opens and never by the other layouts', async () => {
     const reads = (page) => page.requests.filter(({ path }) => path === '/api/config/fusion').length
