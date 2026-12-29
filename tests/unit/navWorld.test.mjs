@@ -482,3 +482,30 @@ test('a world with a robot reports it in AUTO, following while a goal is held', 
     const idle = find(world.step(), 'controller/status')
     assert.deepEqual([idle.state, idle.robotMode, idle.verdict], ['idle', ROBOT_MODE.AUTO, undefined])
 })
+
+test('a world in preview reports the mode, idle with the reason while a goal is held', () => {
+    const world = createWorld(makeScene({ gridFrameId: 'odom', people: [], robot: { speed: 1, waypoints: [{ x: 0, y: 0 }, { x: 0, y: 1 }] } }))
+    assert.equal(find(world.step(), 'controller/status').state, 'following')
+    world.setMode('preview')
+    const preview = find(world.step(), 'controller/status')
+    assert.deepEqual([preview.mode, preview.state, preview.reason.code, preview.verdict], [CONTROLLER_MODE.PREVIEW, 'idle', REASON_CODE.PREVIEW, undefined])
+    world.clearGoal()
+    const empty = find(world.step(), 'controller/status')
+    assert.deepEqual([empty.mode, empty.state, empty.reason], [CONTROLLER_MODE.PREVIEW, 'idle', undefined])
+})
+
+test('a world switched back to drive follows the goal it holds', () => {
+    const world = createWorld(makeScene({ gridFrameId: 'odom', people: [], robot: { speed: 1, waypoints: [{ x: 0, y: 0 }, { x: 0, y: 1 }] } }))
+    world.step()
+    world.setMode('preview')
+    world.step()
+    world.setMode('drive')
+    const held = find(world.step(), 'controller/status')
+    assert.deepEqual([held.mode, held.state, held.verdict, held.reason], [CONTROLLER_MODE.DRIVE, 'following', CONTROLLER_VERDICT.ADMIT, undefined])
+})
+
+test('a world given a mode that is not a drive mode keeps its mode', () => {
+    const world = createWorld(makeScene({ people: [], goal: null }))
+    world.setMode('watch')
+    assert.equal(find(world.step(), 'controller/status').mode, CONTROLLER_MODE.DRIVE)
+})

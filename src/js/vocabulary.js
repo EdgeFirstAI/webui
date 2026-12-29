@@ -108,6 +108,7 @@ export const REASON_CODE = Object.freeze({
     HOLDING: 95,
     AT_PASSAGE: 96,
     MANUAL_OVERRIDE: 97,
+    PREVIEW: 98,
     MAP_STARTED: 100,
     POSES_STARTED: 101,
     POSES_LOST: 102,
@@ -143,6 +144,7 @@ export const CONTROLLER_MODE = Object.freeze({
     UNKNOWN: 0,
     WATCH: 1,
     DRIVE: 2,
+    PREVIEW: 3,
 })
 
 /**

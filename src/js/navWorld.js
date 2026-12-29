@@ -19,6 +19,7 @@ const BASE_FOOTPRINT = 'base_footprint'
 const CAMERA_FRAME = 'camera_optical'
 const LIDAR_FRAME = 'lidar'
 const LAYERS_EVERY = 5
+const CONTROLLER_MODES = { preview: CONTROLLER_MODE.PREVIEW, drive: CONTROLLER_MODE.DRIVE }
 const PLANNING_UPDATES = 3
 const REPLANNING_UPDATES = 6
 const STATIC_EVERY = 30
@@ -127,11 +128,13 @@ function blocks({ disc, bearing, half, dist }, cellBearing, range, x, y) {
  *   planner's footprint width in metres in place of the scene's.
  * @returns {{step: function(): Array<{key: string, message: object}>, timeMs: number, stampMs: number,
  *   setGoal: function({x: number, y: number, yaw?: number}): object, clearGoal: function(): void,
- *   setPolicy: function(object): void, truth: function(): object}}
+ *   setPolicy: function(object): void, setMode: function(string): void, truth: function(): object}}
  *   step() advances STEP_MS and returns the messages of that step, each ready for CODECS[key].encode.
  *   The controller status of a scene with a robot has the robot in its automatic mode, following while a goal
  *   is held and idle without one; of a scene without a robot it has the robot's mode unknown, paused for not
- *   being in its automatic mode while a goal is held and idle without one.
+ *   being in its automatic mode while a goal is held and idle without one. setMode takes 'preview' or 'drive',
+ *   'drive' at the start, and leaves the mode for another name. In preview the controller status is idle, with
+ *   the preview reason while a goal is held. After a switch to drive the goal it holds is followed.
  *   timeMs is simulated time in ms from 0; stampMs is EPOCH_SEC * 1000 + timeMs. setGoal and clearGoal
  *   apply on the next step; setGoal returns the PoseStamped that step publishes. setPolicy takes
  *   {memory: 'forget'|'hold'|'always', holdS = 5, planThroughRemembered = true}. truth() returns
@@ -188,6 +191,7 @@ export function createWorld(scene, { seed = 1, footprintWidthM } = {}) {
     let stepCount = 0
     let nextEvent = 0
     let goal = null
+    let controllerMode = CONTROLLER_MODE.DRIVE
     let pendingGoal = scene.goal ? { x: scene.goal.x, y: scene.goal.y, yaw: 0 } : undefined
     let plannerRunning = true
     let firstStamp = null
@@ -358,8 +362,9 @@ export function createWorld(scene, { seed = 1, footprintWidthM } = {}) {
     }
 
     function controllerStatus(statusHead) {
-        const message = { ...statusHead, mode: CONTROLLER_MODE.DRIVE, state: 'idle', robotMode: scene.robot ? ROBOT_MODE.AUTO : ROBOT_MODE.UNKNOWN }
+        const message = { ...statusHead, mode: controllerMode, state: 'idle', robotMode: scene.robot ? ROBOT_MODE.AUTO : ROBOT_MODE.UNKNOWN }
         if (!goal) return message
+        if (controllerMode === CONTROLLER_MODE.PREVIEW) return { ...message, reason: { ...NO_REASON, code: REASON_CODE.PREVIEW } }
         if (scene.robot) return { ...message, state: 'following', verdict: CONTROLLER_VERDICT.ADMIT }
         return { ...message, state: 'paused', reason: { ...NO_REASON, code: REASON_CODE.NOT_IN_AUTO } }
     }
@@ -461,6 +466,10 @@ export function createWorld(scene, { seed = 1, footprintWidthM } = {}) {
             pendingGoal = null
         },
         setPolicy,
+        setMode(name) {
+            const next = CONTROLLER_MODES[name]
+            if (next !== undefined) controllerMode = next
+        },
         truth() {
             const discs = discsAt(timeMs).map(({ x, y, radius, heightM, classId }) => ({ x, y, radius, heightM, classId }))
             return { discs, robot: robotAt(timeMs / 1000) }

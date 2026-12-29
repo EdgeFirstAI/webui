@@ -25,7 +25,7 @@ esac
 
 SCHEMAS_TAG="v4.0.0"
 SCHEMAS_URL="https://raw.githubusercontent.com/EdgeFirstAI/schemas/${SCHEMAS_TAG}/crates/schemas/src/sensor_msgs/mod.rs"
-NAVIGATION_REF="c36b7d26fe770f1bf147c3a2bba4eaafcfeb63ad"
+NAVIGATION_REF="b5af2334ea71d7a87808d42b9a7fe2d392a8da3c"
 NAVIGATION_URL="https://raw.githubusercontent.com/EdgeFirstAI/schemas/${NAVIGATION_REF}/edgefirst_msgs/msg"
 PLANNER_STATUS_URL="${NAVIGATION_URL}/PlannerStatus.msg"
 REASON_URL="${NAVIGATION_URL}/Reason.msg"

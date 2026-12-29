@@ -5,6 +5,7 @@ import { createWorld, STEP_MS } from './navWorld.js'
 import { DEFAULT_SCENE, getScene, sceneNames } from './navScenes.js'
 import { GOAL_PATH } from './navGoal.js'
 import { answerGoalRequest } from './goalRoute.js'
+import { answerModeRequest } from './driveMode.js'
 
 export { GOAL_PATH }
 
@@ -33,7 +34,8 @@ const knownScene = (name) => (sceneNames().includes(name) ? name : DEFAULT_SCENE
  *   ms, advancing only when steps run and never going back. displayStampMs is the stamp of the latest step in ms,
  *   or null before one. truth is the current world's truth. request answers POST and DELETE on GOAL_PATH: 200
  *   with `{frame_id, x, y, yaw}`, 204, 400 with `{error}` for a body without finite x and y, 405 for another
- *   method and 404 for another path. controls holds `scene`, `setScene(name)`, `restart()`, `loop`,
+ *   method and 404 for another path; and POST on MODE_PATH as answerModeRequest, setting the mode of the
+ *   world's controller. controls holds `scene`, `setScene(name)`, `restart()`, `loop`,
  *   `setLoop(on)`, `onRestart(listener)`, `paused`, `pause()`, `resume()`, `stepOnce()`, `speed`, `setSpeed(x)`
  *   (one of SPEEDS), `policy` and `setPolicy(p)`. setScene starts the world again with the named scene and its
  *   policy; restart starts it again with the same scene and policy; with loop on (the default) the world starts
@@ -132,7 +134,8 @@ export function createMockTransport({
 
     function route(method, path, body) {
         const planner = { setGoal: (goal) => world.setGoal(goal), clearGoal: () => world.clearGoal() }
-        return answerGoalRequest(method, path, body, planner) ?? { status: 404, body: null }
+        const controller = { setMode: (mode) => world.setMode(mode) }
+        return answerGoalRequest(method, path, body, planner) ?? answerModeRequest(method, path, body, controller) ?? { status: 404, body: null }
     }
 
     const controls = {

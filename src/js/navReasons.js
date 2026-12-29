@@ -18,7 +18,7 @@ const SUBJECTS = {
 }
 
 const NO_LINES = Object.freeze({ text: null, advisory: null })
-const NO_CONTROLLER_LINES = Object.freeze({ mode: null, text: null, drives: false })
+const NO_CONTROLLER_LINES = Object.freeze({ mode: null, text: null, drives: false, driveMode: null })
 
 function subjectOf(reason) {
     return reason.label ? reason.label.replaceAll('_', ' ') : SUBJECTS[reason.subject] ?? null
@@ -102,6 +102,12 @@ const CONTROLLER_REASONS = {
     [REASON_CODE.ARRIVED]: () => 'Arrived',
     [REASON_CODE.NOT_IN_AUTO]: () => 'Paused until the robot is in AUTO',
     [REASON_CODE.MANUAL_OVERRIDE]: () => 'Paused: driven from the transmitter',
+    [REASON_CODE.PREVIEW]: () => 'Preview: the path is not driven',
+}
+
+const DRIVE_MODE_NAMES = {
+    [CONTROLLER_MODE.DRIVE]: 'drive',
+    [CONTROLLER_MODE.PREVIEW]: 'preview',
 }
 
 const sentence = (table, reason) => table[reason?.code]?.(reason) ?? null
@@ -168,20 +174,24 @@ function controllerReasonText(status) {
  * The controller's status as lines for the Navigation page.
  * @param {string} controllerState The view model's controller state.
  * @param {object|null|undefined} status The controller status as decodeControllerStatus gives it.
- * @returns {{mode: (string|null), text: (string|null), drives: boolean}} `mode` names the mode of the robot's
+ * @returns {{mode: (string|null), text: (string|null), drives: boolean, driveMode: (string|null)}} `mode` names the mode of the robot's
  *   motion controller, null for a code with no name. `text` is the sentence of the status's reason: of a
  *   controller reason its own, of a cause of the planner that there is no path to follow. For no reason and for
- *   a code with no sentence it is the state in words, null when the state is 'idle' or 'unknown'. `drives` is
- *   true when the controller publishes the robot's commands and the robot is in its automatic mode. Without a
- *   status or when the state is 'no_data' every line is null and `drives` false; when the state is 'stale'
- *   `text` says the controller is not responding, `mode` is null and `drives` false.
+ *   a code with no sentence it is 'Preview' while the controller is in its preview mode, otherwise the state in
+ *   words, null when the state is 'idle' or 'unknown'. `drives` is true when the controller publishes the
+ *   robot's commands and the robot is in its automatic mode. `driveMode` is the DRIVE_MODES entry of the
+ *   controller's mode, null for another mode. Without a status or when the state is 'no_data' every line and
+ *   `driveMode` are null and `drives` false; when the state is 'stale' the same holds but `text` says the
+ *   controller is not responding.
  */
 export function controllerLines(controllerState, status) {
     if (!status || controllerState === 'no_data') return NO_CONTROLLER_LINES
-    if (controllerState === 'stale') return { mode: null, text: 'Controller not responding', drives: false }
+    if (controllerState === 'stale') return { ...NO_CONTROLLER_LINES, text: 'Controller not responding' }
+    const preview = status.mode === CONTROLLER_MODE.PREVIEW
     return {
         mode: ROBOT_MODES[status.robotMode] ?? null,
-        text: controllerReasonText(status) ?? CONTROLLER_STATE_TEXT[controllerState] ?? null,
+        text: controllerReasonText(status) ?? (preview ? 'Preview' : CONTROLLER_STATE_TEXT[controllerState] ?? null),
         drives: status.mode === CONTROLLER_MODE.DRIVE && status.robotMode === ROBOT_MODE.AUTO,
+        driveMode: DRIVE_MODE_NAMES[status.mode] ?? null,
     }
 }

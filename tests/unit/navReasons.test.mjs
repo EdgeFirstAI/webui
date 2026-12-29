@@ -194,12 +194,15 @@ test('the rerouted payload from the planner service reads as rerouting around pe
 })
 
 test('no controller status gives no controller lines', () => {
-    assert.deepEqual(controllerLines('no_data', null), { mode: null, text: null, drives: false })
-    assert.deepEqual(controllerLines('no_data', controller('following')), { mode: null, text: null, drives: false })
+    assert.deepEqual(controllerLines('no_data', null), { mode: null, text: null, drives: false, driveMode: null })
+    assert.deepEqual(controllerLines('no_data', controller('following')), { mode: null, text: null, drives: false, driveMode: null })
 })
 
 test('a stale controller status says the controller is not responding', () => {
-    assert.deepEqual(controllerLines('stale', controller('following')), { mode: null, text: 'Controller not responding', drives: false })
+    assert.deepEqual(
+        controllerLines('stale', controller('following')),
+        { mode: null, text: 'Controller not responding', drives: false, driveMode: null },
+    )
 })
 
 test('the robot mode has a line of its own', () => {
@@ -279,6 +282,21 @@ test('payloads from the controller service give their lines', () => {
     }
     for (const [name, [mode, text, drives]] of Object.entries(cases)) {
         const decoded = fromController(name)
-        assert.deepEqual(controllerLines(decoded.state, decoded), { mode, text, drives }, name)
+        assert.deepEqual(controllerLines(decoded.state, decoded), { mode, text, drives, driveMode: 'drive' }, name)
     }
+})
+
+test('the drive mode follows the mode of the controller', () => {
+    const driveMode = (mode) => controllerLines('idle', controller('idle', { mode })).driveMode
+    assert.equal(driveMode(CONTROLLER_MODE.DRIVE), 'drive')
+    assert.equal(driveMode(CONTROLLER_MODE.PREVIEW), 'preview')
+    assert.equal(driveMode(CONTROLLER_MODE.WATCH), null)
+    assert.equal(driveMode(CONTROLLER_MODE.UNKNOWN), null)
+})
+
+test('a controller in preview says so, with a goal held and without one', () => {
+    const preview = (fields) => controllerLines('idle', controller('idle', { mode: CONTROLLER_MODE.PREVIEW, ...fields }))
+    assert.deepEqual(preview({}), { mode: 'Robot in AUTO', text: 'Preview', drives: false, driveMode: 'preview' })
+    assert.equal(preview({ reason: reason({ code: REASON_CODE.PREVIEW }) }).text, 'Preview: the path is not driven')
+    assert.equal(preview({ reason: reason({ code: REASON_CODE.OPERATOR_STOP }) }).text, 'Stopped by an operator: set a goal to drive again')
 })
