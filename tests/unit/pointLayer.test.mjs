@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import * as THREE from '../../src/js/three.js'
 import { cappedPixelRatio, createPointLayer, grownCapacity } from '../../src/js/pointLayer.js'
 
 const NAMES = ['position', 'color', 'shown']
@@ -117,6 +118,64 @@ test('the point size is set in metres with a minimum in pixels', () => {
     const { uniforms } = layer.object.material
     assert.equal(uniforms.metres.value, 0.05)
     assert.equal(uniforms.minPixels.value, 3)
+})
+
+/** A renderer whose context has the given sample count and records what it is asked for. */
+function fakeRenderer({ samples = 4, largestPoint = 511 } = {}) {
+    const values = { ALIASED_POINT_SIZE_RANGE: new Float32Array([1, largestPoint]), SAMPLES: samples }
+    const reads = []
+    const context = {
+        ALIASED_POINT_SIZE_RANGE: 'ALIASED_POINT_SIZE_RANGE',
+        SAMPLES: 'SAMPLES',
+        getParameter(name) { reads.push(name); return values[name] },
+    }
+    return {
+        reads,
+        getContext: () => context,
+        getCurrentViewport: (v) => v.set(0, 0, 800, 600),
+        getPixelRatio: () => 1.5,
+    }
+}
+
+test('the largest diameter comes from the point size range of the context', () => {
+    const layer = createPointLayer({ capacity: 1 })
+    layer.object.onBeforeRender(fakeRenderer({ largestPoint: 511 }))
+    const { uniforms } = layer.object.material
+    assert.equal(uniforms.maxDiameter.value, 510)
+    assert.equal(uniforms.viewportHeight.value, 600)
+    assert.equal(uniforms.pixelRatio.value, 1.5)
+})
+
+test('the limits of the context are read once', () => {
+    const layer = createPointLayer({ capacity: 1 })
+    const renderer = fakeRenderer()
+    layer.object.onBeforeRender(renderer)
+    layer.object.onBeforeRender(renderer)
+    assert.deepEqual(renderer.reads.sort(), ['ALIASED_POINT_SIZE_RANGE', 'SAMPLES'])
+})
+
+test('edges are smoothed by samples, or by blending where there are none', () => {
+    for (const [samples, alphaToCoverage, blendSrc, blendDst] of [
+        [4, true, THREE.OneFactor, THREE.ZeroFactor],
+        [0, false, THREE.SrcAlphaFactor, THREE.OneMinusSrcAlphaFactor],
+    ]) {
+        const layer = createPointLayer({ capacity: 1 })
+        layer.object.onBeforeRender(fakeRenderer({ samples }))
+        const { material } = layer.object
+        assert.equal(material.alphaToCoverage, alphaToCoverage)
+        assert.deepEqual([material.blendSrc, material.blendDst], [blendSrc, blendDst])
+        assert.deepEqual([material.blendSrcAlpha, material.blendDstAlpha], [THREE.ZeroFactor, THREE.OneFactor])
+    }
+})
+
+test('added points add their light with and without samples', () => {
+    for (const samples of [4, 0]) {
+        const layer = createPointLayer({ capacity: 1, added: true })
+        layer.object.onBeforeRender(fakeRenderer({ samples }))
+        const { material } = layer.object
+        assert.equal(material.uniforms.maxDiameter.value, 510)
+        assert.deepEqual([material.blendSrc, material.blendDst], [THREE.OneFactor, THREE.OneFactor])
+    }
 })
 
 test('dispose frees the geometry and the material', () => {

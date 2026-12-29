@@ -379,7 +379,8 @@ LiDAR overlay (`lidarOverlay.js`):
 - The buffers are written only when the selected scan or a colour setting changes; a change of calibration changes only the matrices.
 - Points nearer than 0.01 m or farther than 1000 m along the optical axis, behind the camera or with non-finite coordinates are not drawn. Nearer points cover farther ones.
 - Points are not corrected for the robot's motion between the scan and the frame.
-- The renderer's drawing buffer is 1920×1080 times the screen's pixel ratio, at most 2.
+- The renderer's drawing buffer is the stage's displayed size times the screen's pixel ratio, with the ratio held between 1 and 2, the width between 1920 and 3840 and the height between 1080 and 2160 (`drawingBufferSize()` in `drawingBuffer.js`). It follows changes of the stage's size and of the ratio. The points' smallest diameter follows the buffer's height, so it stays the same on the image.
+- A point centred just outside the image shows the part of its dot that reaches into it, unless the GPU discards points by their centre.
 
 Radar overlay (`radarOverlay.js` for the logic, `camera.js` for the wiring):
 
@@ -396,7 +397,7 @@ A mode whose field is missing from a sample falls back to Range. Points are fill
 
 The LiDAR page and the Camera page's LiDAR overlay draw with the same two modules.
 
-- `pointLayer.js`: `createPointLayer({ capacity, added, light })` owns one Three.js `Points` object with position, colour and visibility buffers. `update()` copies a scan into them in place. A scan larger than the capacity replaces the buffers once with ones at least twice as large. Points are round, with a diameter set by `setSize()` in metres that scales with distance and never falls below a minimum number of pixels times the pixel ratio (the screen's, at most 2). Points hide what is behind them, or with `added` add their light to it, and `light` gives a shader function for their colour.
+- `pointLayer.js`: `createPointLayer({ capacity, added, light })` owns one Three.js `Points` object with position, colour and visibility buffers. `update()` copies a scan into them in place. A scan larger than the capacity replaces the buffers once with ones at least twice as large. Points are round, with a diameter set by `setSize()` in metres that scales with distance and never falls below a minimum number of pixels times the renderer's pixel ratio, nor exceeds the largest point the GPU draws. Their edges are smoothed by the canvas's samples (alpha to coverage), or by blending when the browser gives it none. Points hide what is behind them, or with `added` add their light to it, and `light` gives a shader function for their colour. The LiDAR page's renderer uses the screen's pixel ratio, at most 2; the Camera page's uses 1.
 - `lidarColors.js`: the colour modes. It fills the colour and the visibility of each point from the positions, the mode's field and the page's palette. Distance colours span a fixed 0 to 30 m, so a colour means the same distance in every scan. The Noise and Ground filters, and the points the Camera page leaves out (background, no track, no instance), clear the point's visibility.
 
 | | LiDAR page | Camera page |
@@ -422,11 +423,11 @@ The 2D canvas holds the video, corridor, goal and obstacle points (`drawPath()` 
 | Following | Bright edges and a soft glow, with pulses 1.2 m apart moving toward the goal at 1.6 m/s |
 | Replanning | No pulses; faded past the length known to be clear |
 | Path incomplete | No pulses; ends where the plan ends |
-| Stale, no data | Not drawn |
-| Any other state without a path | Not drawn; the last path fades |
+| No goal, with a plan | No pulses |
+| Any other state | Not drawn; the last path is removed at once |
 
 - **Remembered floor** has dashed edges in the text colour. It is looked up where the plan is, not where the curve is drawn.
-- **A new route** sweeps out from its start in 0.9 s while the one before it fades to soft blue over 1.3 s. Any other change of the plan updates the strip in place, and the pulses keep their places on the floor.
+- **A new route** sweeps out from its start in 0.9 s while the one before it fades to soft blue over 1.3 s. A route that comes less than 0.9 s after another new one starts at the length already shown, and is whole when the first sweep would have ended, so no path is short of its end for longer than one sweep. Any other change of the plan updates the strip in place, and the pulses keep their places on the floor.
 - **Reduced motion:** with the system setting on, the path has no pulses, sweep or fade.
 
 ## Navigation in 3D

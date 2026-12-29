@@ -71,11 +71,15 @@ test('aimCamera puts a floor point on its pixel of the image', () => {
 })
 
 test('without WebGL 2 the overlay is not working, hides its canvas and draws nothing', () => {
-    const canvas = { hidden: false, getContext: () => null }
+    let contexts = 0
+    const canvas = { hidden: false, width: 300, height: 150, getContext: () => (contexts++, null) }
     const overlay = createRouteOverlay(canvas)
     assert.equal(overlay.working, false)
     assert.equal(canvas.hidden, true)
     overlay.draw({ widthPx: 100, heightPx: 100 }, viewModel(), { layers: { plan: true } }, {}, 0)
     overlay.clear()
     overlay.reset()
+    assert.equal(overlay.working, false)
+    assert.equal(contexts, 1)
+    assert.deepEqual([canvas.hidden, canvas.width, canvas.height], [true, 300, 150])
 })

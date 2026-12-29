@@ -20,6 +20,7 @@ const vertexShader = (light) => `
     uniform float minPixels;
     uniform float pixelRatio;
     uniform float viewportHeight;
+    uniform float maxDiameter;
 
     in vec3 color;
     in float shown;
@@ -39,7 +40,7 @@ const vertexShader = (light) => `
         vColor = lit(color, position);
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
         float pixelsPerMetre = abs(projectionMatrix[1][1]) * viewportHeight * 0.5 / gl_Position.w;
-        vDiameter = max(metres * pixelsPerMetre, minPixels * pixelRatio);
+        vDiameter = min(max(metres * pixelsPerMetre, minPixels * pixelRatio), maxDiameter);
         // One extra pixel for the smoothed edge
         gl_PointSize = vDiameter + 1.0;
     }
@@ -92,6 +93,7 @@ function createMaterial({ added, light }) {
             minPixels: { value: 2 },
             pixelRatio: { value: 1 },
             viewportHeight: { value: 1 },
+            maxDiameter: { value: 0 },
         },
         vertexShader: vertexShader(light?.glsl ?? UNLIT),
         fragmentShader: FRAGMENT_SHADER,
@@ -137,7 +139,18 @@ export function createPointLayer({ capacity, added = false, light }) {
     // Fixed bounds, read only when the renderer sorts objects
     geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1)
 
+    function readLimits(gl) {
+        material.uniforms.maxDiameter.value = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1] - 1
+        if (!added && gl.getParameter(gl.SAMPLES) === 0) {
+            // Without samples the coverage in alpha weighs the colour
+            material.alphaToCoverage = false
+            material.blendSrc = THREE.SrcAlphaFactor
+            material.blendDst = THREE.OneMinusSrcAlphaFactor
+        }
+    }
+
     object.onBeforeRender = (renderer) => {
+        if (!material.uniforms.maxDiameter.value) readLimits(renderer.getContext())
         renderer.getCurrentViewport(viewport)
         material.uniforms.viewportHeight.value = viewport.w
         material.uniforms.pixelRatio.value = renderer.getPixelRatio()

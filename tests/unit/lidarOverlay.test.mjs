@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import createLidarOverlay from '../../src/js/lidarOverlay.js'
+import { srgbToLinear } from '../../src/js/colorMaps.js'
+import createLidarOverlay, { overlayIdColor } from '../../src/js/lidarOverlay.js'
 import { projectToImage, sensorToCameraMatrix } from '../../src/js/projection.js'
-import { mirrorScale } from '../../src/js/viewMirror.js'
+import { mirrorCssTransform } from '../../src/js/viewMirror.js'
 import { LAYOUTS, encodePointCloud } from './fixtures/pointCloud.mjs'
 
 const WIDTH = 1920
@@ -116,34 +117,66 @@ test('points on or behind the camera plane are not drawn', () => {
     for (const [, i] of behind) assert.equal(drawn.has(i), false)
 })
 
-test('points stay on the same pixels in a mirrored view', () => {
-    const points = ringScan()
-    const page = { width: 1280, height: 720 }
-    for (const mode of ['horizontal', 'vertical', 'both']) {
-        const { x, y } = mirrorScale(mode)
-        const displayed = (pixels) => new Map([...pixels].map(([i, p]) => [i, {
-            u: page.width / 2 + x * (p.u * page.width / WIDTH - page.width / 2),
-            v: page.height / 2 + y * (p.v * page.height / HEIGHT - page.height / 2),
+// A LiDAR at the camera, facing the same way. The two points are at pixels
+// (700, 520) and (1100, 680) of the image.
+const LEVEL_MATRIX = sensorToCameraMatrix(
+    { translation: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
+    { translation: { x: 0, y: 0, z: 0 }, rotation: { x: -0.5, y: 0.5, z: -0.5, w: 0.5 } },
+)
+const LEVEL_STATE = {
+    cloud: encodePointCloud(LAYOUTS.xyz, [{ x: 10, y: 2, z: 1 }, { x: 5, y: -1, z: -0.5 }]),
+    matrix: LEVEL_MATRIX,
+    intrinsics: { fx: 1000, fy: 800, cx: 900, cy: 600 },
+    ...SETTINGS,
+}
+
+function assertAt(pixels, expected) {
+    assert.deepEqual([...pixels.keys()], expected.map((_, i) => i))
+    expected.forEach(([u, v], i) => {
+        const p = pixels.get(i)
+        assert.ok(Math.hypot(p.u - u, p.v - v) < 0.01, `point ${i}: ${p.u},${p.v} and ${u},${v}`)
+    })
+}
+
+test('points are at their known places in a mirrored view', () => {
+    const overlay = createLidarOverlay({ width: WIDTH, height: HEIGHT })
+    overlay.update(LEVEL_STATE)
+    const stage = { width: 1280, height: 720 }
+    for (const [mode, expected] of [
+        ['none', [[466.667, 346.667], [733.333, 453.333]]],
+        ['horizontal', [[813.333, 346.667], [546.667, 453.333]]],
+        ['vertical', [[466.667, 373.333], [733.333, 266.667]]],
+        ['both', [[813.333, 373.333], [546.667, 266.667]]],
+    ]) {
+        const [x, y] = (mirrorCssTransform(mode).match(/-?\d+/g) ?? [1, 1]).map(Number)
+        const displayed = new Map([...overlayPixels(overlay, { x: 0, y: 0, ...stage })].map(([i, p]) => [i, {
+            u: stage.width / 2 + x * (p.u - stage.width / 2),
+            v: stage.height / 2 + y * (p.v - stage.height / 2),
         }]))
-        assertSamePixels(displayed(onImage(overlayPixels(overlayOf(points)))), displayed(expectedPixels(points)))
+        assertAt(displayed, expected)
     }
 })
 
-test('points stay on the video when it is letterboxed or stretched', () => {
-    const points = ringScan()
-    const expected = expectedPixels(points)
-    for (const viewport of [
-        { x: 0, y: 150, width: 1600, height: 900 },
-        { x: 240, y: 0, width: 1440, height: 810 },
-        { x: 0, y: 0, width: 1000, height: 1000 },
+test('points are at their known places in a letterboxed or stretched viewport', () => {
+    const overlay = createLidarOverlay({ width: WIDTH, height: HEIGHT })
+    overlay.update(LEVEL_STATE)
+    for (const [viewport, expected] of [
+        [{ x: 0, y: 150, width: 1600, height: 900 }, [[583.333, 583.333], [916.667, 716.667]]],
+        [{ x: 240, y: 0, width: 1440, height: 810 }, [[765, 390], [1065, 510]]],
+        [{ x: 0, y: 0, width: 1000, height: 1000 }, [[364.583, 481.481], [572.917, 629.63]]],
     ]) {
-        const inViewport = new Map([...expected].map(([i, p]) => [i, {
-            u: viewport.x + p.u * viewport.width / WIDTH,
-            v: viewport.y + p.v * viewport.height / HEIGHT,
-        }]))
-        const drawn = overlayPixels(overlayOf(points), viewport)
-        assertSamePixels(new Map([...drawn].filter(([i]) => expected.has(i))), inViewport)
+        assertAt(overlayPixels(overlay, viewport), expected)
     }
+})
+
+test('the smallest point keeps its size on the image at any drawing height', () => {
+    const overlay = createLidarOverlay({ width: WIDTH, height: HEIGHT })
+    const { minPixels } = overlay.object.material.uniforms
+    assert.equal(minPixels.value, 4)
+    overlay.setDrawingHeight(2160)
+    assert.equal(minPixels.value, 8)
+    overlay.setDrawingHeight(1620)
+    assert.equal(minPixels.value, 6)
 })
 
 test('NaN positions and an empty scan draw nothing', () => {
@@ -231,6 +264,19 @@ test('unassigned and background points are hidden', () => {
         shownOf(overlayOf(points, { layout, mode: 'vision_class', isBackground, drawBackground: true }), 6),
         [1, 1, 1, 1, 1, 1],
     )
+})
+
+test('unsigned ids of any size have the colour of their id', () => {
+    const ids = [2147483647, 2147483648, 4294967295]
+    const linear = ids.flatMap((id) => {
+        const { r, g, b } = overlayIdColor(id)
+        assert.notDeepEqual({ r, g, b }, overlayIdColor(0))
+        return [r, g, b].map((c) => Math.fround(srgbToLinear(Math.fround(c))))
+    })
+    for (const [layout, mode, field] of [['clusters', 'cluster', 'cluster_id'], ['fusion', 'track_id', 'track_id']]) {
+        const points = ids.map((id) => ({ x: 5, y: 0, z: 0, [field]: id }))
+        assert.deepEqual(colorsOf(overlayOf(points, { layout, mode }), 3), linear, mode)
+    }
 })
 
 test('a cloud that cannot be parsed is reported once and draws nothing', () => {

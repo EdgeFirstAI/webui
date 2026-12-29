@@ -13,6 +13,7 @@ import { pinholeProjectionMatrix } from './projection.js'
 import { mask_colors } from './utils.js'
 
 const INITIAL_CAPACITY = 65536
+// minPixels is in pixels of the camera image
 const POINT_SIZE = { metres: 0.025, minPixels: 4 }
 const NEAR_M = 0.01
 const FAR_M = 1000
@@ -51,7 +52,7 @@ export function overlayIdColor(id) {
  */
 export default function createLidarOverlay({ width, height, logger = console }) {
     const layer = createPointLayer({ capacity: INITIAL_CAPACITY })
-    layer.setSize(POINT_SIZE)
+    setDrawingHeight(height)
     const { object } = layer
     object.matrixAutoUpdate = false
     object.visible = false
@@ -156,6 +157,11 @@ export default function createLidarOverlay({ width, height, logger = console }) 
         }
     }
 
+    /** Keep the smallest point's size on the image when the drawing buffer is `pixels` high. */
+    function setDrawingHeight(pixels) {
+        layer.setSize({ metres: POINT_SIZE.metres, minPixels: POINT_SIZE.minPixels * pixels / height })
+    }
+
     /** Draw the points over what the renderer has already drawn. */
     function render(renderer) {
         if (!object.visible) return
@@ -172,5 +178,5 @@ export default function createLidarOverlay({ width, height, logger = console }) 
         scan = null
     }
 
-    return { object, camera, update, render, clear }
+    return { object, camera, update, setDrawingHeight, render, clear }
 }

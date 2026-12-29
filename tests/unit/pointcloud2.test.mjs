@@ -3,6 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { atLeast, extractFieldArray, extractPositions, parsePointCloud2 } from '../../src/js/pointcloud2.js'
+import { POINT_FIELD_DATATYPE } from '../../src/js/vocabulary.js'
 import { LAYOUTS, encodePointCloud } from './fixtures/pointCloud.mjs'
 
 const POINTS = [
@@ -18,6 +19,18 @@ test('fields are read by name at any point step', () => {
         assert.deepEqual([...extractFieldArray(parsed, 'vision_class')], [2, 1])
         assert.deepEqual([...extractFieldArray(parsed, 'instance_id')], [3, 9])
     }
+})
+
+test('32-bit integer fields keep their sign and range', () => {
+    const { INT32, UINT32 } = POINT_FIELD_DATATYPE
+    const values = (type, ids) => {
+        const cloud = encodePointCloud([...LAYOUTS.xyz, ['id', type]], ids.map((id) => ({ id })))
+        return [...extractFieldArray(parsePointCloud2(cloud), 'id')]
+    }
+    const unsigned = [0, 2147483647, 2147483648, 4294967295]
+    const signed = [-2147483648, -1, 0, 2147483647]
+    assert.deepEqual(values(UINT32, unsigned), unsigned)
+    assert.deepEqual(values(INT32, signed), signed)
 })
 
 test('positions are written into an array that is long enough', () => {

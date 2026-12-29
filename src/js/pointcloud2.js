@@ -75,7 +75,8 @@ export function readField(parsed, pointIndex, field) {
 }
 
 /**
- * Extract all values of a single named field into an Int32Array.
+ * Extract all values of a single named field into a Uint32Array for a UINT32
+ * field, else an Int32Array.
  *
  * Returns an empty Int32Array if the field is not found.
  */
@@ -84,9 +85,9 @@ export function extractFieldArray(parsed, fieldName) {
     if (!field) return new Int32Array(0)
 
     const { totalPoints, pointStep, littleEndian, dataView } = parsed
-    const values = new Int32Array(totalPoints)
     const fieldOffset = field.offset
     const dt = field.datatype
+    const values = dt === UINT32 ? new Uint32Array(totalPoints) : new Int32Array(totalPoints)
 
     for (let i = 0; i < totalPoints; i++) {
         const o = i * pointStep + fieldOffset
