@@ -242,12 +242,22 @@ test('the people of the next scan are sent once its pose is known', () => {
 test('a missed person is held, and an empty list is sent once when they go', () => {
     const { scan, view, poses, of } = makePeople()
     scan(0, standing(0))
-    scan(100, unlabelled(0.05))
-    scan(200, NOBODY)
+    scan(100, standing(0))
+    scan(200, unlabelled(0.05))
     scan(300, NOBODY)
-    for (const ms of [0, 100, 200, 300]) view(ms, { poses })
-    assert.deepEqual(of('people').map((m) => m.people.map(({ id, held }) => [id, held])), [[[7, false]], [[7, true]], []])
-    assert.equal(of('scan')[1].labels[0], 1)
+    scan(400, NOBODY)
+    for (const ms of [0, 100, 200, 300, 400]) view(ms, { poses })
+    assert.deepEqual(of('people').map((m) => m.people.map(({ id, held }) => [id, held])), [[[7, false]], [[7, false]], [[7, true]], []])
+    assert.equal(of('scan')[2].labels[0], 1)
+})
+
+test('a label seen in a single scan leaves no person and no ring after it', () => {
+    const { scan, view, poses, of } = makePeople()
+    scan(0, standing(0))
+    scan(100, unlabelled(0))
+    for (const ms of [0, 100]) view(ms, { poses })
+    assert.deepEqual(of('people').map((m) => m.people.length), [1, 0])
+    assert.equal(of('scan')[1].labels.some((label) => label !== 0), false)
 })
 
 test('scans without people send none', () => {

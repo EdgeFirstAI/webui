@@ -37,6 +37,10 @@ function scanOf(points, stampMs = 0) {
 
 const find = (points, { stampMs = 0, ...options } = {}) => findPeople(scanOf(points, stampMs), { radius: 0.5, floorZ: FLOOR_Z, ...options })
 const labelled = { label: PERSON, instance: 1, track: 7 }
+/** The people of the second of two scans of the same points. */
+const findTwice = (points, { stampMs = 0, ...options } = {}) => (
+    find(points, { ...options, stampMs, previous: find(points, { ...options, stampMs: stampMs - 100 }) })
+)
 const ids = (people) => people.map((p) => p.id)
 
 /** How many of a list of points, given as its place in the scan, a person has. */
@@ -185,8 +189,26 @@ test('labels that are already clean stay as they are', () => {
     assert.deepEqual(find(clean)[0].indices, once)
 })
 
+test('a label seen in one scan is not kept, and one seen in two is', () => {
+    const labels = body(3, 0, labelled)
+    const once = find(labels)
+    assert.equal(once.length, 1)
+    const after = find(body(3, 0), { stampMs: 100, previous: once })
+    assert.deepEqual(after, [])
+    assert.deepEqual(find(body(3, 0), { stampMs: 200, previous: after }), [])
+    const twice = find(labels, { stampMs: 100, previous: once })
+    assert.deepEqual(ids(find(body(3, 0), { stampMs: 200, previous: twice })), [7])
+})
+
+test('a person without a track is kept after two scans too', () => {
+    const labels = { label: PERSON, instance: 1 }
+    const once = find(body(3, 0, labels))
+    const twice = find(body(3, 0.1, { ...labels, instance: 2 }), { stampMs: 100, previous: once })
+    assert.deepEqual(ids(find(body(3, 0.1), { stampMs: 200, previous: twice })), ids(once))
+})
+
 test('a person the camera misses is kept for 1.2 s and moves with their points', () => {
-    let previous = find(body(3, 0, labelled))
+    let previous = findTwice(body(3, 0, labelled))
     for (let stampMs = 100; stampMs <= HOLD_MS; stampMs += 100) {
         const y = stampMs / 2000
         const points = body(3, y)
@@ -200,7 +222,7 @@ test('a person the camera misses is kept for 1.2 s and moves with their points',
 })
 
 test('a missed person walking at 1.5 m/s keeps their points and centre', () => {
-    let previous = find(body(3, 0, labelled))
+    let previous = findTwice(body(3, 0, labelled))
     for (let stampMs = 100; stampMs <= HOLD_MS; stampMs += 100) {
         const y = (1.5 * stampMs) / 1000
         const points = body(3, y)
@@ -211,7 +233,7 @@ test('a missed person walking at 1.5 m/s keeps their points and centre', () => {
 })
 
 test('a missed person goes at once when their points do', () => {
-    const previous = find(body(3, 0, labelled))
+    const previous = findTwice(body(3, 0, labelled))
     assert.deepEqual(find(sheet(range(3.6, 4, 0.05), range(-1, 1, 0.05), [1]), { stampMs: 100, previous }), [])
     const few = body(3, 0).slice(0, 10)
     assert.deepEqual(find(few.slice(1), { stampMs: 100, previous }), [])
@@ -219,7 +241,7 @@ test('a missed person goes at once when their points do', () => {
 })
 
 test('a chair beside a missed person stays unlabelled', () => {
-    const previous = find(body(3, 0, labelled))
+    const previous = findTwice(body(3, 0, labelled))
     const person = body(3, 0)
     const chair = sheet(range(2.9, 3.3, 0.05), range(0.5, 0.9, 0.05), range(0.15, 0.9, 0.05))
     const [kept] = find([...person, ...chair], { stampMs: 100, previous })
@@ -227,7 +249,7 @@ test('a chair beside a missed person stays unlabelled', () => {
 })
 
 test('a chair 0.3 m outside the circle of a missed person stays unlabelled', () => {
-    const previous = find(body(3, 0, labelled))
+    const previous = findTwice(body(3, 0, labelled))
     const person = body(3, 0)
     const chair = sheet(range(2.8, 3.2, 0.05), range(0.8, 1.2, 0.05), range(0.15, 0.9, 0.05))
     const [kept] = find([...person, ...chair], { stampMs: 100, previous })
@@ -236,7 +258,7 @@ test('a chair 0.3 m outside the circle of a missed person stays unlabelled', () 
 })
 
 test('a person whose track number changes is one person and is not kept as well', () => {
-    const previous = find(body(3, 0, labelled))
+    const previous = findTwice(body(3, 0, labelled))
     const half = body(3, 0.1).map((p, i) => (i % 2 === 0 ? { ...p, ...labelled, track: 8 } : p))
     const people = find(half, { stampMs: 100, previous })
     assert.deepEqual(people.map(({ id, seenMs }) => [id, seenMs]), [[8, 100]])
@@ -246,20 +268,20 @@ test('a labelled person within the radius of a missed one ends the hold, and one
     const missed = body(3, 0)
     const other = body(3, 0.7, { ...labelled, track: 8 })
     for (const [radius, kept] of [[0.5, [8, 7]], [0.8, [8]]]) {
-        const previous = find(body(3, 0, labelled), { radius })
+        const previous = findTwice(body(3, 0, labelled), { radius })
         assert.deepEqual(ids(find([...missed, ...other], { radius, stampMs: 100, previous })), kept, `${radius}`)
     }
 })
 
 test('labels of the same track outside the height band end the hold', () => {
-    const previous = find(body(3, 0, labelled))
+    const previous = findTwice(body(3, 0, labelled))
     assert.deepEqual(find([...body(3, 0), { x: 3, y: 0, z: FLOOR_Z, ...labelled }], { stampMs: 100, previous }), [])
 })
 
 test('a missed person takes no point of a labelled one', () => {
     const left = (labels) => body(3, 0.3, labels)
     const right = body(3, -0.3, { ...labelled, track: 2 })
-    const previous = find([...left({ ...labelled, track: 1 }), ...right])
+    const previous = findTwice([...left({ ...labelled, track: 1 }), ...right])
     const people = find([...left(), ...right], { stampMs: 100, previous })
     assert.deepEqual(ids(people).sort(), [1, 2])
     const all = people.flatMap((p) => p.indices)
@@ -268,7 +290,7 @@ test('a missed person takes no point of a labelled one', () => {
 })
 
 test('a scan stamped before the last labels keeps nobody', () => {
-    const previous = find(body(3, 0, labelled), { stampMs: 5000 })
+    const previous = findTwice(body(3, 0, labelled), { stampMs: 5000 })
     assert.deepEqual(find(body(3, 0), { stampMs: 100, previous }), [])
 })
 

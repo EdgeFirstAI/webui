@@ -22,6 +22,8 @@ const CELL_M = 0.1
 const FILL_REACH = 1
 const MIN_CORE = 10
 
+/** Fewest scans with labels after which a person is kept without them. */
+const MIN_SCANS = 2
 /** How many times the centre of a kept person is taken in one scan. */
 const HELD_PASSES = 3
 /** Farthest a person without a track moves between two scans, metres. */
@@ -174,7 +176,10 @@ function findLabelled(scan, { radius, previous }, claims) {
         if (core.length >= MIN_CORE) claims.fill(centre, core, places.length)
         places.push({ track, ...centre })
     }
-    return identify(places, previous).map((person) => ({ ...person, seenMs: scan.stampMs }))
+    const scansOf = new Map(previous.map(({ id, scans }) => [id, scans]))
+    return identify(places, previous).map((person) => (
+        { ...person, seenMs: scan.stampMs, scans: (scansOf.get(person.id) ?? 0) + 1 }
+    ))
 }
 
 /** The points around a person without labels and their centre, null when too few are left. */
@@ -200,13 +205,13 @@ function keepMissed(scan, { radius, previous }, people, claims) {
     }
     for (const last of previous) {
         const age = stampMs - last.seenMs
-        if (age < 0 || age > HOLD_MS) continue
+        if (last.scans < MIN_SCANS || age < 0 || age > HOLD_MS) continue
         const near = ({ x, y }) => labelled.some((p) => Math.hypot(p.x - x, p.y - y) <= radius)
         if (tracks.has(last.id) || labelled.some(({ id }) => id === last.id) || near(last)) continue
         const kept = followMissed(scan, last, unclassed, claims)
         if (!kept || near(kept.centre)) continue
         claims.fill(kept.centre, kept.core, people.length)
-        people.push({ id: last.id, ...kept.centre, seenMs: last.seenMs })
+        people.push({ id: last.id, ...kept.centre, seenMs: last.seenMs, scans: last.scans })
     }
 }
 
@@ -215,8 +220,9 @@ function keepMissed(scan, { radius, previous }, people, claims) {
  *
  * The points labelled as people are taken by track, or by instance without one. Of each group, the points within the
  * radius of its centre stay, and points without a class join from the floor cells at and beside the middle of the
- * person. A person of `previous` without labels is kept for up to HOLD_MS after the last ones, while MIN_CORE points
- * without a class remain around their centre and no labelled person is within the radius of it.
+ * person. A person of `previous` who has had labels in MIN_SCANS scans is kept without them for up to HOLD_MS after the
+ * last ones, while MIN_CORE points without a class remain around their centre and no labelled person is within the
+ * radius of it.
  * @param {object} scan
  * @param {number} scan.stampMs Header stamp, ms.
  * @param {number} scan.count Points.
@@ -230,10 +236,10 @@ function keepMissed(scan, { radius, previous }, people, claims) {
  * @param {number|null} options.radius Metres.
  * @param {number|null} options.floorZ Height of the floor in the frame of the positions, metres.
  * @param {object[]} [options.previous] The result for the scan before.
- * @returns {{id: number, x: number, y: number, indices: number[], seenMs: number}[]} The centre of each person on the
- *   floor, metres; their points, each belonging to one person at most; and the stamp of the last scan that labelled
- *   them, ms. id is the track, or a negative number that stays while the person is followed. Empty without a radius
- *   or a floor height.
+ * @returns {{id: number, x: number, y: number, indices: number[], seenMs: number, scans: number}[]} The centre of each
+ *   person on the floor, metres; their points, each belonging to one person at most; the stamp of the last scan that
+ *   labelled them, ms; and the number of scans that have, since they were first in a result. id is the track, or a
+ *   negative number that stays while the person is followed. Empty without a radius or a floor height.
  */
 export function findPeople(scan, { radius, floorZ, previous = [] }) {
     if (radius === null || floorZ === null) return []
@@ -250,7 +256,8 @@ export function findPeople(scan, { radius, floorZ, previous = [] }) {
 /**
  * The people of a scan exactly as its points are labelled.
  * @param {object} scan As findPeople takes it.
- * @returns {object[]} As findPeople; x and y are the medians of the points, and id is new for each scan without a track.
+ * @returns {object[]} As findPeople; x and y are the medians of the points, id is new for each scan without a track, and
+ *   there is no count of scans.
  */
 export function publishedPeople(scan) {
     const places = labelledGroups(scan).map(({ track, indices }) => ({ track, ...middleOf(scan, indices), indices }))
