@@ -22,7 +22,7 @@ const CELL_M = 0.1
 const FILL_REACH = 1
 const MIN_CORE = 10
 
-/** Fewest scans with labels in the last HOLD_MS for which a person is kept without them. */
+/** Fewest scans with labels, in the HOLD_MS up to the last of them, for which a person is kept without labels. */
 const MIN_SCANS = 2
 /** How many times the centre of a kept person is taken in one scan. */
 const HELD_PASSES = 3
@@ -85,16 +85,13 @@ function labelledGroups({ count, classes, instances, tracks, personClass }) {
     for (let i = 0; i < count; i++) {
         if (classes[i] !== personClass) continue
         const key = tracks[i] === 0 ? `instance ${instances[i]}` : tracks[i]
-        if (!groups.has(key)) groups.set(key, { track: tracks[i], instance: instances[i], indices: [] })
+        if (!groups.has(key)) groups.set(key, { track: tracks[i], indices: [] })
         groups.get(key).indices.push(i)
     }
     return [...groups.values()]
 }
 
-/**
- * Which person each group is: the one with its track, else the nearest within the radius, else the one with its instance
- * when neither has a track. A person is one group at most.
- */
+/** Which person each group is: the one with its track, else the nearest within the radius. A person is one group at most. */
 function matchGroups(groups, known, radius) {
     const people = new Map()
     const free = new Set(known)
@@ -109,7 +106,6 @@ function matchGroups(groups, known, radius) {
     pairs.sort((a, b) => a.distance - b.distance)
     matchWhere(({ group, person }) => group.track !== 0 && group.track === person.id)
     matchWhere(({ distance }) => distance <= radius)
-    matchWhere(({ group, person }) => group.track === 0 && group.instance === person.instance)
     return people
 }
 
@@ -160,7 +156,7 @@ function createClaims(scan, { radius, floorZ }) {
 /** Take the points of each group, and give the groups with their centres. */
 function placeGroups(scan, groups, radius, claims) {
     const { ranges } = scan
-    return groups.map(({ track, instance, candidates }, k) => {
+    return groups.map(({ track, candidates }, k) => {
         const limit = quantile(candidates.map((i) => ranges[i]), NEAR_QUANTILE) + radius
         const core = candidates.filter((i) => ranges[i] < limit)
         const centre = middleOf(scan, core)
@@ -169,22 +165,21 @@ function placeGroups(scan, groups, radius, claims) {
             if (distance <= radius) claims.take(i, distance, k)
         }
         if (core.length >= MIN_CORE) claims.fill(centre, core, k)
-        return { track, instance, ...centre }
+        return { track, ...centre }
     })
 }
 
-/** The people the groups are. `labelledMs` are the stamps of the scans that labelled each one. */
+/** The people the groups are. `labelledMs` are the stamps of the scans of the last HOLD_MS that labelled each one. */
 function identify(placed, matches, known, stampMs) {
     let fresh = Math.min(0, ...known.map(({ id }) => id))
     return placed.map((group) => {
-        const { track, instance, x, y } = group
+        const { track, x, y } = group
         const before = matches.get(group)
         return {
             id: track || (before?.id ?? --fresh),
-            instance: track === 0 ? instance : null,
             x,
             y,
-            labelledMs: [...(before?.labelledMs ?? []), stampMs],
+            labelledMs: [...(before?.labelledMs ?? []).filter((ms) => stampMs - ms <= HOLD_MS), stampMs],
             lost: false,
         }
     })
@@ -213,7 +208,7 @@ function keepMissed(scan, { outside, labelled, missed, radius }, claims) {
         if (classes[i] === NO_CLASS && claims.inBand(i)) unclassed.push(i)
     }
     const near = ({ x, y }) => labelled.some((p) => Math.hypot(p.x - x, p.y - y) <= radius)
-    const grouped = ({ id, instance }) => outside.some((g) => (g.track === 0 ? g.instance === instance : g.track === id))
+    const grouped = ({ id }) => outside.some(({ track }) => track === id)
     let kept = labelled.length
     return missed.map((person) => {
         if (person.lost || person.labelledMs.length < MIN_SCANS) return person
@@ -229,9 +224,10 @@ function keepMissed(scan, { outside, labelled, missed, radius }, claims) {
  *
  * The points labelled as people are taken by track, or by instance without one. Of each group, the points within the
  * radius of its centre stay, and points without a class join from the floor cells at and beside the middle of the
- * person. A group with the track or instance of a person of the scans before, or within the radius of their centre, is
- * that person. A person without a group is kept while MIN_SCANS scans of the last HOLD_MS have labelled them, MIN_CORE
- * points without a class remain around their centre and no labelled person is within the radius of it.
+ * person. A group with the track of a person of the scans before, else the nearest within the radius of their centre, is
+ * that person. A person without a group is kept for up to HOLD_MS after their last labels, when MIN_SCANS scans of the
+ * HOLD_MS up to those had labels, while MIN_CORE points without a class remain around their centre and no labelled
+ * person is within the radius of it.
  * @param {object} scan
  * @param {number} scan.stampMs Header stamp, ms.
  * @param {number} scan.count Points.
@@ -256,9 +252,10 @@ export function findPeople(scan, { radius, floorZ, known = [] }) {
     const claims = createClaims(scan, { radius, floorZ })
     const groups = labelledGroups(scan).map((group) => ({ ...group, candidates: group.indices.filter(claims.inBand) }))
     const outside = groups.filter(({ candidates }) => candidates.length === 0)
-    const recent = known.map((person) => (
-        { ...person, labelledMs: person.labelledMs.filter((ms) => ms <= stampMs && stampMs - ms <= HOLD_MS) }
-    )).filter(({ labelledMs }) => labelledMs.length > 0)
+    const recent = known.filter(({ labelledMs }) => {
+        const age = stampMs - labelledMs.at(-1)
+        return age >= 0 && age <= HOLD_MS
+    })
     const placed = placeGroups(scan, groups.filter(({ candidates }) => candidates.length > 0), radius, claims)
     const matches = matchGroups(placed, recent, radius)
     const labelled = identify(placed, matches, recent, stampMs)
