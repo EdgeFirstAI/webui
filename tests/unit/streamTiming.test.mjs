@@ -314,15 +314,20 @@ test('the topic is read from the connection address', () => {
     assert.equal(topicOf('/api/rt/lidar/points'), 'lidar/points')
 })
 
-/** A stand-in for the browser window that records its timers. */
+/**
+ * A stand-in for the browser window that records its timers. Each reading of
+ * its clock is 0.5 ms after the last, which `elapsedMs` holds.
+ */
 function fakeWindow(search) {
     const intervals = []
-    return {
+    const win = {
         location: { search },
-        performance: { timeOrigin: START_MS, now: () => 0 },
+        performance: { timeOrigin: START_MS, now: () => (win.elapsedMs += 0.5) },
         setInterval: (fn, ms) => { intervals.push({ fn, ms }) },
         intervals,
+        elapsedMs: 2500,
     }
+    return win
 }
 
 function fakeSocket(readyState) {
@@ -358,12 +363,33 @@ test('one ping a second goes to the open connection', () => {
     assert.deepEqual(first.sent, [])
     first.readyState = 1
     ping.fn()
-    assert.deepEqual(first.sent, [`{"ping":${START_MS}}`])
+    const firstPingMs = START_MS + win.elapsedMs
+    assert.deepEqual(first.sent, [`{"ping":${firstPingMs}}`])
+    win.elapsedMs += 1000
     const second = fakeSocket(1)
     timing.connected(second)
     ping.fn()
     assert.equal(first.sent.length, 1)
-    assert.equal(second.sent.length, 1)
+    assert.deepEqual(second.sent, [`{"ping":${START_MS + win.elapsedMs}}`])
+    assert.ok(JSON.parse(second.sent[0]).ping - firstPingMs >= 1000)
+})
+
+test('scan times are the time origin plus the time since it', () => {
+    const win = fakeWindow('?timing=true')
+    const timing = startStreamTiming({ page: 'lidar', win })
+    timing.connectionUrl(LIDAR_URL)
+    const expected = {}
+    const scan = timing.scanArrived(scanMessage(100, 1))
+    expected.arrivedMs = START_MS + win.elapsedMs
+    win.elapsedMs += 6
+    timing.scanDecoded(scan)
+    expected.decodedMs = START_MS + win.elapsedMs
+    win.elapsedMs += 11
+    timing.frame(16)
+    expected.drawnMs = START_MS + win.elapsedMs
+    const [{ arrivedMs, decodedMs, drawnMs }] = win.streamTiming.report().scans
+    assert.deepEqual({ arrivedMs, decodedMs, drawnMs }, expected)
+    assert.ok(START_MS < arrivedMs && arrivedMs < decodedMs && decodedMs < drawnMs)
 })
 
 test('memory is sampled every ten seconds where the browser reports it', () => {
@@ -372,7 +398,7 @@ test('memory is sampled every ten seconds where the browser reports it', () => {
     startStreamTiming({ page: 'lidar', win })
     const [sample] = win.intervals.filter((t) => t.ms === 10000)
     sample.fn()
-    assert.deepEqual(win.streamTiming.report().memory, [{ atMs: START_MS, usedBytes: 81200000 }])
+    assert.deepEqual(win.streamTiming.report().memory, [{ atMs: START_MS + win.elapsedMs, usedBytes: 81200000 }])
 })
 
 test('long tasks are recorded where the browser reports them', () => {
