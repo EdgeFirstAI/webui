@@ -9,6 +9,7 @@ import { mask_colors } from './utils.js'
 import { distanceColor, clusterColor, getFixedColor, neutralGrey, resolveIsDark, getBgColorFromCSS } from './pointColors.js'
 import { parsePointCloud2, extractFieldArray } from './pointcloud2.js'
 import { loadMirror, mirrorScale, saveMirror } from './viewMirror.js'
+import { startStreamTiming } from './streamTiming.js'
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -38,6 +39,7 @@ let showNoise = true
 let showGround = true
 let drawBackground = false
 let lastPositions = null  // Float32Array of original XYZ positions
+const streamTiming = startStreamTiming({ page: 'lidar' })  // null unless the page has ?timing=true
 
 // ---------------------------------------------------------------------------
 // DOM references
@@ -97,8 +99,9 @@ function handleResize() {
 window.addEventListener('resize', handleResize)
 handleResize()
 
-function animate() {
+function animate(frameMs) {
     requestAnimationFrame(animate)
+    if (frameMs !== undefined) streamTiming?.frame(frameMs)
     controls.update()
     renderer.render(scene, camera)
 }
@@ -403,8 +406,9 @@ function connectSocket() {
     }
 
     const topic = getActiveTopic()
-    socket = new WebSocket(topic)
+    socket = new WebSocket(streamTiming ? streamTiming.connectionUrl(topic) : topic)
     socket.binaryType = 'arraybuffer'
+    streamTiming?.connected(socket)
 
     clearTimeout(unavailableTimer)
     unavailableTimer = setTimeout(() => {
@@ -412,12 +416,17 @@ function connectSocket() {
     }, UNAVAILABLE_TIMEOUT_MS)
 
     socket.onmessage = (event) => {
+        if (typeof event.data === 'string') {
+            streamTiming?.text(event.data)
+            return
+        }
+        const scan = streamTiming?.scanArrived(event.data)
         lidarUnavailable.style.display = 'none'
         clearTimeout(unavailableTimer)
         unavailableTimer = setTimeout(() => {
             lidarUnavailable.style.display = 'flex'
         }, UNAVAILABLE_TIMEOUT_MS)
-        updatePointCloud(event.data)
+        updatePointCloud(event.data, scan)
     }
 
     socket.onerror = (error) => {
@@ -466,8 +475,9 @@ function switchTopic() {
 
 /**
  * Parse incoming binary data into a Three.js point cloud and add to scene.
+ * `scan` is the scan's timing entry, when the page measures timing.
  */
-function updatePointCloud(arrayBuffer) {
+function updatePointCloud(arrayBuffer, scan) {
     try {
         const group = pcdLoader.parse(arrayBuffer)
 
@@ -488,6 +498,7 @@ function updatePointCloud(arrayBuffer) {
         if (targetField) {
             lastParsedPoints = extractFieldArray(parsed, targetField)
         }
+        streamTiming?.scanDecoded(scan)
 
         // Orient the cloud
         group.rotation.set(0, Math.PI / 2, 0)

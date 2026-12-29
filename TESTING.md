@@ -188,6 +188,19 @@ Accept the self-signed certificate when prompted.
 - Cluster mode: Distinct colours per cluster ID (requires cluster topic)
 - Vision Class mode: Segmentation mask colours per class (requires fusion topic)
 
+### Stream Timing Testing
+
+1. Open `/lidar?timing=true` with the LiDAR publishing
+2. After about 5 s, run `window.streamTiming.report()` in the browser console
+3. Run `window.streamTiming.reset()`, then `report()` again
+4. Open `/lidar` without the parameter
+
+**Expected behaviour:**
+- `scans` has one entry per scan received, with `arrivedMs` ≤ `decodedMs` ≤ `drawnMs`; `drawnMs` is `null` for a scan replaced before it was drawn
+- With a websrv that supports `timing=true`, `receivedNs` and `writtenNs` are set and `offset.samples` rises by one a second up to 60; with an older one they stay `null` and 0, and the page draws as usual
+- After `reset()`, `startedMs` is the time of the reset and `scans` holds only later scans
+- Without the parameter `window.streamTiming` is undefined, the connection address has no `timing` and the page sends no messages on it
+
 ### Configuration Pages Testing
 
 1. Navigate to Settings (`/config/settings`)
@@ -300,7 +313,7 @@ Test on supported browsers:
 
 ## Unit Tests
 
-The stamp, buffer, clock, frame and tile modules, and the overlay modules (`projection.js`, `radarOverlay.js`, `colorMaps.js`, `reconnectingSocket.js`, `topicGate.js`, `serviceGate.js`, `viewMirror.js`), are pure and covered by `node --test` unit tests in `tests/unit/`. They need Node.js 22 or later and no `npm install`:
+The stamp, buffer, clock, frame and tile modules, and the overlay modules (`projection.js`, `radarOverlay.js`, `colorMaps.js`, `reconnectingSocket.js`, `topicGate.js`, `serviceGate.js`, `viewMirror.js`) and `streamTiming.js`, are pure and covered by `node --test` unit tests in `tests/unit/`. They need Node.js 22 or later and no `npm install`:
 
 ```bash
 node --test "tests/unit/*.test.mjs"

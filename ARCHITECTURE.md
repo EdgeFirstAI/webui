@@ -122,6 +122,17 @@ hostname on the wire (`{hostname}/camera/h264`).
 - **High Priority** (capacity=16): Segmentation masks
 - **Low Priority** (capacity=1): All other topics (only latest frame kept)
 
+### Stream Timing
+
+The LiDAR page opened as `/lidar?timing=true` measures the trip of each scan of the topic it draws. `streamTiming.js` holds the measurements and `lidar.js` reports events to it. Without the parameter the page opens the same connections as before, sends nothing and adds nothing to `window`.
+
+- The point cloud connection is opened with `timing=true` added. websrv then follows each scan's binary message with a text message holding the scan's stamp, the device time it was received from Zenoh and the device time it was written to the connection. The page matches it to the scan by `sec` and `nanosec`.
+- The page sends `{"ping": <page time>}` once a second on that connection, and websrv answers with the same value and its own time. The offset between the two clocks is taken from the shortest round trip of the last 60, and its uncertainty is half that round trip.
+- For each scan the page records when the binary message arrived, when its fields were decoded and when the first animation frame that drew it began. A scan replaced by a newer one before a frame has `drawnMs: null`.
+- It also records the intervals between animation frames, long tasks and, every 10 s, the JavaScript heap size, the last two where the browser reports them.
+- `window.streamTiming.report()` returns the measurements as a plain object and `window.streamTiming.reset()` empties the lists and restarts from now, keeping the clock offset. Changing to a colour mode that draws another topic also resets, so a report covers one topic. The lists keep the last 20 000 scans, long tasks and heap samples and the last 200 000 frame intervals.
+- A websrv that does not send timing messages leaves `receivedNs`, `writtenNs` and the offset `null`. Text messages the page does not know are ignored.
+
 ## Video Streaming
 
 ### Tiled 4K Architecture

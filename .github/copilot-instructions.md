@@ -67,6 +67,7 @@ The WebSRV backend subscribes to Zenoh topics and bridges them to WebSocket endp
 | `boxes.js` | 2D bounding box overlay rendering on Canvas. |
 | `mask.js` / `ProjectedMask.js` | Segmentation mask decompression (Zstandard WASM) and WebGL overlay. |
 | `lidar.js` | 3D LiDAR point cloud viewer using Three.js with orbit controls and multiple color modes. |
+| `streamTiming.js` | Per-scan timing of the point cloud stream for `/lidar?timing=true`: clock offset from pings, matching timing messages by stamp, `window.streamTiming.report()`. Pure except `startStreamTiming()`, which takes the window as an argument. |
 | `grid.js` | Radar point cloud viewer on a polar range/bearing grid with source, colour mode, and elevation controls. |
 | `pointColors.js` | Shared colour helpers (Turbo, distance, cluster ID, diverging speed, theme-aware fixed) for the LiDAR and Radar viewers; re-exports the pure maps from `colorMaps.js`. |
 | `colorMaps.js` | Turbo, distance, neutral grey and diverging colour maps. Pure. |
