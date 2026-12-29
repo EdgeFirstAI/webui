@@ -74,6 +74,10 @@ function staticTf(ms, parent, child, x = 0, y = 0) {
     return { header: header(ms, parent), childFrameId: child, translation: { x, y, z: 0 }, rotation: { ...IDENTITY } }
 }
 
+function controllerMessage(ms, state, fields = {}) {
+    return { header: header(ms, 'base_link'), resetStamp: stampOf(BASE_MS - 5000), state, ...fields }
+}
+
 function setup() {
     const clock = { t: 0 }
     const state = createNavState({ now: () => clock.t })
@@ -870,4 +874,46 @@ test('the heading of the pose sent with the grid is taken in a drawing frame rol
     feed('costmap/costmap', gridMessage(BASE_MS))
     const { module } = state.view(BASE_MS, 'tilted')
     close(module.yaw, Math.atan2(Math.sin(Math.PI / 4) * Math.cos(roll), Math.cos(Math.PI / 4)))
+})
+
+test('no controller data before any controller status', () => {
+    const { state, feed } = setup()
+    validScene(feed)
+    const view = state.view(BASE_MS)
+    assert.equal(view.controllerState, 'no_data')
+    assert.equal(view.controllerStatus, null)
+})
+
+test('the newest controller status gives the controller state whatever the display stamp', () => {
+    const { state, feed } = setup()
+    validScene(feed)
+    feed('controller/status', controllerMessage(BASE_MS + 5000, 'following', { robotMode: 2 }))
+    feed('controller/status', controllerMessage(BASE_MS + 5050, 'paused', { robotMode: 1 }))
+    const view = state.view(BASE_MS)
+    assert.equal(view.controllerState, 'paused')
+    assert.deepEqual([view.controllerStatus.state, view.controllerStatus.robotMode], ['paused', 1])
+    assert.equal(state.view(null).controllerState, 'paused')
+})
+
+test(`the controller state is stale after ${STALE_MS} ms without a controller status`, () => {
+    const { clock, state, feed } = setup()
+    feed('controller/status', controllerMessage(BASE_MS, 'following'))
+    clock.t = STALE_MS
+    assert.equal(state.view(BASE_MS).controllerState, 'following')
+    clock.t = STALE_MS + 1
+    const view = state.view(BASE_MS)
+    assert.equal(view.controllerState, 'stale')
+    assert.equal(view.controllerStatus.state, 'following')
+})
+
+test('a controller status that does not decode is counted and leaves the state', () => {
+    const { state, feed } = setup()
+    feed('controller/status', controllerMessage(BASE_MS, 'arrived'))
+    state.ingest('controller/status', new Uint8Array([0, 1, 0, 0, 1, 2, 3]).buffer)
+    assert.equal(state.dropped['controller/status'], 1)
+    assert.equal(state.view(BASE_MS).controllerState, 'arrived')
+})
+
+test('the controller status is one of the keys the state takes', () => {
+    assert.ok(STATE_KEYS.includes('controller/status'))
 })

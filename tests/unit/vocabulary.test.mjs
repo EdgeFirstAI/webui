@@ -3,7 +3,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { PLANNER_STATE, POINT_FIELD_DATATYPE, REASON_CODE, REASON_SUBJECT } from '../../src/js/vocabulary.js'
+import {
+    CONTROLLER_MODE, CONTROLLER_STATE, CONTROLLER_VERDICT, PLANNER_STATE, POINT_FIELD_DATATYPE, REASON_CODE, REASON_SUBJECT,
+    ROBOT_MODE,
+} from '../../src/js/vocabulary.js'
 import { parsePointCloud2, readField } from '../../src/js/pointcloud2.js'
 
 const snapshot = JSON.parse(readFileSync(new URL('./fixtures/vocabulary.json', import.meta.url), 'utf8'))
@@ -99,4 +102,23 @@ test('the snapshot has the planner states and reason codes the page reads', () =
     assert.equal(snapshot.reason_code.codes.REROUTED, 41)
     assert.equal(snapshot.reason_code.codes.UNSEEN_AHEAD, 69)
     assert.equal(snapshot.reason_subject.codes.OBSTACLE, 1)
+})
+
+test('controller tables match the edgefirst-schemas snapshot', () => {
+    assert.deepEqual({ ...CONTROLLER_MODE }, snapshot.controller_mode.codes)
+    assert.deepEqual({ ...CONTROLLER_STATE }, snapshot.controller_state.codes)
+    assert.deepEqual({ ...ROBOT_MODE }, snapshot.robot_mode.codes)
+    assert.deepEqual({ ...CONTROLLER_VERDICT }, snapshot.controller_verdict.codes)
+})
+
+test('controller tables are frozen', () => {
+    for (const table of [CONTROLLER_MODE, CONTROLLER_STATE, ROBOT_MODE, CONTROLLER_VERDICT]) assert.ok(Object.isFrozen(table))
+})
+
+test('the snapshot has the controller codes the page reads', () => {
+    assert.equal(snapshot.controller_mode.codes.DRIVE, 2)
+    assert.equal(snapshot.controller_state.codes.PAUSED, 6)
+    assert.equal(snapshot.robot_mode.codes.AUTO, 2)
+    assert.equal(snapshot.controller_verdict.codes.STOPPED, 3)
+    assert.equal(snapshot.reason_code.codes.MANUAL_OVERRIDE, 97)
 })

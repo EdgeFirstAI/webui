@@ -25,10 +25,11 @@ esac
 
 SCHEMAS_TAG="v4.0.0"
 SCHEMAS_URL="https://raw.githubusercontent.com/EdgeFirstAI/schemas/${SCHEMAS_TAG}/crates/schemas/src/sensor_msgs/mod.rs"
-NAVIGATION_REF="a5847276b2805b1e17add7dc323594b32eba1188"
+NAVIGATION_REF="c36b7d26fe770f1bf147c3a2bba4eaafcfeb63ad"
 NAVIGATION_URL="https://raw.githubusercontent.com/EdgeFirstAI/schemas/${NAVIGATION_REF}/edgefirst_msgs/msg"
 PLANNER_STATUS_URL="${NAVIGATION_URL}/PlannerStatus.msg"
 REASON_URL="${NAVIGATION_URL}/Reason.msg"
+CONTROLLER_STATUS_URL="${NAVIGATION_URL}/ControllerStatus.msg"
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 snapshot="${root}/tests/unit/fixtures/vocabulary.json"
@@ -36,9 +37,11 @@ snapshot="${root}/tests/unit/fixtures/vocabulary.json"
 source_text="$(curl -fsSL "$SCHEMAS_URL")"
 planner_status_text="$(curl -fsSL "$PLANNER_STATUS_URL")"
 reason_text="$(curl -fsSL "$REASON_URL")"
+controller_status_text="$(curl -fsSL "$CONTROLLER_STATUS_URL")"
 
 generated="$(SOURCE_URL="$SCHEMAS_URL" PLANNER_STATUS_URL="$PLANNER_STATUS_URL" \
-    PLANNER_STATUS_TEXT="$planner_status_text" REASON_URL="$REASON_URL" REASON_TEXT="$reason_text" python3 -c '
+    PLANNER_STATUS_TEXT="$planner_status_text" REASON_URL="$REASON_URL" REASON_TEXT="$reason_text" \
+    CONTROLLER_STATUS_URL="$CONTROLLER_STATUS_URL" CONTROLLER_STATUS_TEXT="$controller_status_text" python3 -c '
 import json, os, re, sys
 
 text = sys.stdin.read()
@@ -47,20 +50,23 @@ if block is None:
     sys.exit("pub mod point_field not found in " + os.environ["SOURCE_URL"])
 codes = {name: int(value) for name, value in
          re.findall(r"pub const (\w+): u8 = (\d+);", block.group(1))}
-planner_states = {name: int(value) for name, value in
-                  re.findall(r"^uint8 STATE_(\w+)\s*=\s*(\d+)", os.environ["PLANNER_STATUS_TEXT"], re.M)}
-if not planner_states:
-    sys.exit("no STATE_ constants found in " + os.environ["PLANNER_STATUS_URL"])
 
-def reason_constants(kind, prefix):
+def constants(message, kind, prefix):
     found = {name: int(value) for name, value in
-             re.findall(r"^" + kind + r" " + prefix + r"_(\w+)\s*=\s*(\d+)", os.environ["REASON_TEXT"], re.M)}
+             re.findall(r"^" + kind + r" " + prefix + r"_(\w+)\s*=\s*(\d+)", os.environ[message + "_TEXT"], re.M)}
     if not found:
-        sys.exit("no " + prefix + "_ constants found in " + os.environ["REASON_URL"])
+        sys.exit("no " + prefix + "_ constants found in " + os.environ[message + "_URL"])
     return found
 
-reason_codes = reason_constants("uint16", "CODE")
-reason_subjects = reason_constants("uint8", "SUBJECT")
+planner_states = constants("PLANNER_STATUS", "uint8", "STATE")
+reason_codes = constants("REASON", "uint16", "CODE")
+reason_subjects = constants("REASON", "uint8", "SUBJECT")
+controller_tables = {
+    "controller_mode": "MODE",
+    "controller_state": "STATE",
+    "robot_mode": "ROBOT_MODE",
+    "controller_verdict": "VERDICT",
+}
 print(json.dumps({
     "point_field_datatype": {
         "authority": "edgefirst-schemas sensor_msgs::point_field",
@@ -81,6 +87,14 @@ print(json.dumps({
         "authority": "edgefirst-schemas edgefirst_msgs/msg/Reason.msg SUBJECT_*",
         "source": os.environ["REASON_URL"],
         "codes": reason_subjects,
+    },
+    **{
+        table: {
+            "authority": "edgefirst-schemas edgefirst_msgs/msg/ControllerStatus.msg " + prefix + "_*",
+            "source": os.environ["CONTROLLER_STATUS_URL"],
+            "codes": constants("CONTROLLER_STATUS", "uint8", prefix),
+        }
+        for table, prefix in controller_tables.items()
     },
 }, indent=2))
 ' <<<"$source_text")"

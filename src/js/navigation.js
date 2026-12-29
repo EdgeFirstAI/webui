@@ -11,7 +11,7 @@ import {
 } from './navSettings.js'
 import { drawMap } from './mapView.js'
 import { bannerText, drawPath } from './pathView.js'
-import { reasonLines } from './navReasons.js'
+import { controllerLines, reasonLines } from './navReasons.js'
 import { createLiveBackdrop, createMockBackdrop } from './navBackdrop.js'
 import { canvasPoint, createGoalRequests, isClick, refusalText } from './navGoal.js'
 import { createFiguresPanel, createFrameRate, createObstacleList } from './navPanels.js'
@@ -118,6 +118,8 @@ const pathSurface = { canvas: pathCanvas, ctx: pathCanvas.getContext('2d'), widt
 const stateBanners = document.querySelectorAll('[data-banner="state"]')
 const obstructedBanners = document.querySelectorAll('[data-banner="obstructed"]')
 const advisoryNotes = document.querySelectorAll('[data-banner="advisory"]')
+const controllerNotes = document.querySelectorAll('[data-banner="controller"]')
+const drivesHint = document.getElementById('navigation-hint-drives')
 const pinholeNote = document.getElementById('navigation-note-pinhole')
 const framesNote = document.getElementById('navigation-note-frames')
 const mapNote = document.getElementById('navigation-note-map')
@@ -237,6 +239,10 @@ function updateNotes(vm) {
     for (const banner of stateBanners) setText(banner, stateText)
     const advisory = reasonLines(vm.plannerState, vm.status).advisory
     for (const note of advisoryNotes) setText(note, advisory)
+    const controller = controllerLines(vm.controllerState, vm.controllerStatus)
+    const controllerText = [controller.mode, controller.text].filter(Boolean).join(' · ')
+    for (const note of controllerNotes) setText(note, controllerText)
+    if (drivesHint.hidden === controller.drives) drivesHint.hidden = !controller.drives
     for (const banner of obstructedBanners) {
         if (banner.hidden === vm.sensorObstructed) banner.hidden = !vm.sensorObstructed
     }

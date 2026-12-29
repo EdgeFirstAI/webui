@@ -1,6 +1,6 @@
 // Copyright (C) 2026 Au-Zone Technologies Inc. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
-import { REASON_CODE, REASON_SUBJECT } from './vocabulary.js'
+import { CONTROLLER_MODE, CONTROLLER_VERDICT, REASON_CODE, REASON_SUBJECT, ROBOT_MODE } from './vocabulary.js'
 
 /** How long after a change of the path other than a reroute its sentence is shown, milliseconds of scan time. */
 export const CHANGE_HOLD_MS = 4000
@@ -18,6 +18,7 @@ const SUBJECTS = {
 }
 
 const NO_LINES = Object.freeze({ text: null, advisory: null })
+const NO_CONTROLLER_LINES = Object.freeze({ mode: null, text: null, drives: false })
 
 function subjectOf(reason) {
     return reason.label ? reason.label.replaceAll('_', ' ') : SUBJECTS[reason.subject] ?? null
@@ -66,6 +67,41 @@ const CHANGES = {
 
 const ADVISORIES = {
     [REASON_CODE.UNSEEN_AHEAD]: (r) => withMetres('Unseen floor in ', r, '') ?? 'Unseen floor ahead',
+}
+
+const ROBOT_MODES = {
+    [ROBOT_MODE.UNKNOWN]: 'Robot offline',
+    [ROBOT_MODE.MANUAL]: 'Robot in MANUAL',
+    [ROBOT_MODE.AUTO]: 'Robot in AUTO',
+    [ROBOT_MODE.HOLD]: 'Robot in HOLD',
+    [ROBOT_MODE.ESTOP]: 'Robot in E-STOP',
+}
+
+const CONTROLLER_STATE_TEXT = {
+    following: 'Driving',
+    yielding: 'Yielding',
+    blocked: 'Stopped',
+    arrived: 'Arrived',
+    paused: 'Paused',
+    holding: 'Holding at the target',
+    at_passage: 'Waiting at a passage',
+}
+
+const CONTROLLER_REASONS = {
+    [REASON_CODE.OBSTACLE_AHEAD]: (r, status) => {
+        const verb = status.verdict === CONTROLLER_VERDICT.STOPPED ? 'Stopped' : 'Slowing'
+        return `${verb} for ${subjectOf(r) ?? SUBJECTS[REASON_SUBJECT.OBSTACLE]}`
+    },
+    [REASON_CODE.TURN_BLOCKED]: () => 'Stopped: no room to turn',
+    [REASON_CODE.UNSEEN_DIRECTION]: () => 'Stopped: floor ahead not seen',
+    [REASON_CODE.DATA_STALE]: () => 'Stopped: no recent obstacle data',
+    [REASON_CODE.NO_POSE]: () => 'Paused: no pose',
+    [REASON_CODE.BAD_COMMAND]: () => 'Stopped: bad command',
+    [REASON_CODE.OPERATOR_STOP]: () => 'Stopped by an operator: set a goal to drive again',
+    [REASON_CODE.NO_PROGRESS]: () => 'Gave up: no progress. Set a goal to drive again',
+    [REASON_CODE.ARRIVED]: () => 'Arrived',
+    [REASON_CODE.NOT_IN_AUTO]: () => 'Paused until the robot is in AUTO',
+    [REASON_CODE.MANUAL_OVERRIDE]: () => 'Paused: driven from the transmitter',
 }
 
 const sentence = (table, reason) => table[reason?.code]?.(reason) ?? null
@@ -119,4 +155,33 @@ export function reasonLines(plannerState, status) {
         if (advisory) break
     }
     return { text, advisory }
+}
+
+function controllerReasonText(status) {
+    const reason = status.reason
+    if (!reason) return null
+    if (reason.code in CAUSES) return 'Stopped: no path to follow'
+    return CONTROLLER_REASONS[reason.code]?.(reason, status) ?? null
+}
+
+/**
+ * The controller's status as lines for the Navigation page.
+ * @param {string} controllerState The view model's controller state.
+ * @param {object|null|undefined} status The controller status as decodeControllerStatus gives it.
+ * @returns {{mode: (string|null), text: (string|null), drives: boolean}} `mode` names the mode of the robot's
+ *   motion controller, null for a code with no name. `text` is the sentence of the status's reason: of a
+ *   controller reason its own, of a cause of the planner that there is no path to follow. For no reason and for
+ *   a code with no sentence it is the state in words, null when the state is 'idle' or 'unknown'. `drives` is
+ *   true when the controller publishes the robot's commands and the robot is in its automatic mode. Without a
+ *   status or when the state is 'no_data' every line is null and `drives` false; when the state is 'stale'
+ *   `text` says the controller is not responding, `mode` is null and `drives` false.
+ */
+export function controllerLines(controllerState, status) {
+    if (!status || controllerState === 'no_data') return NO_CONTROLLER_LINES
+    if (controllerState === 'stale') return { mode: null, text: 'Controller not responding', drives: false }
+    return {
+        mode: ROBOT_MODES[status.robotMode] ?? null,
+        text: controllerReasonText(status) ?? CONTROLLER_STATE_TEXT[controllerState] ?? null,
+        drives: status.mode === CONTROLLER_MODE.DRIVE && status.robotMode === ROBOT_MODE.AUTO,
+    }
 }

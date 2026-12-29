@@ -14,6 +14,7 @@ import {
     decodeGridLayers, encodeGridLayers, readGridLayer, GRID_FIELD_TYPE, AGE_NEVER,
     decodePlannerStatus, encodePlannerStatus, PLANNER_STATES, NO_REASON,
     decodeCostmapStatus, encodeCostmapStatus,
+    decodeControllerStatus, encodeControllerStatus, CONTROLLER_STATES,
     encodeModelInfo, decodeModelLabels,
     CODECS,
 } from '../../src/js/navCodec.js'
@@ -300,7 +301,7 @@ test('encoded model info carries the labels the model info parser reads', () => 
 test('CODECS has a decoder and an encoder for every key', () => {
     const keys = [
         'costmap/costmap', 'costmap/pose', 'costmap/obstacles', 'costmap/layers', 'costmap/status',
-        'planner/plan', 'planner/corridor', 'planner/goal', 'planner/goal_pose', 'planner/status',
+        'planner/plan', 'planner/corridor', 'planner/goal', 'planner/goal_pose', 'planner/status', 'controller/status',
         'tf', 'tf_static', 'camera/info', 'model/info',
     ]
     assert.deepEqual(Object.keys(CODECS).sort(), [...keys].sort())
@@ -510,13 +511,18 @@ const statusPayloads = JSON.parse(readFileSync(new URL('./fixtures/statusPayload
 const payload = (name) => fromHex(statusPayloads[name].hex)
 const plannerPayload = (name) => decodePlannerStatus(toArrayBuffer(payload(name)))
 const costmapPayload = (name) => decodeCostmapStatus(toArrayBuffer(payload(name)))
+const controllerPayload = (name) => decodeControllerStatus(toArrayBuffer(payload(name)))
+const STATUS_CODECS = {
+    PlannerStatus: [decodePlannerStatus, encodePlannerStatus],
+    CostmapStatus: [decodeCostmapStatus, encodeCostmapStatus],
+    ControllerStatus: [decodeControllerStatus, encodeControllerStatus],
+}
 
 test('status payloads from the navigation services re-encode to the same bytes', () => {
     for (const [name, { type }] of Object.entries(statusPayloads)) {
         const bytes = payload(name)
-        const planner = type.endsWith('PlannerStatus')
-        const message = (planner ? decodePlannerStatus : decodeCostmapStatus)(toArrayBuffer(bytes))
-        assert.deepEqual(Array.from((planner ? encodePlannerStatus : encodeCostmapStatus)(message)), Array.from(bytes), name)
+        const [decode, encode] = STATUS_CODECS[type.split('/').at(-1)]
+        assert.deepEqual(Array.from(encode(decode(toArrayBuffer(bytes)))), Array.from(bytes), name)
     }
 })
 
@@ -614,4 +620,94 @@ test('a planner payload with the view obstructed blames the sensor', () => {
     assert.deepEqual([status.cause.code, status.cause.subject], [23, 7])
     assert.deepEqual([status.lastChange.code, status.lastChange.subject], [44, 7])
     assert.ok(Number.isNaN(status.length))
+})
+
+test('controller state names follow the state codes', () => {
+    assert.deepEqual(CONTROLLER_STATES, [
+        'unknown', 'idle', 'following', 'yielding', 'blocked', 'arrived', 'paused', 'holding', 'at_passage',
+    ])
+})
+
+test('the controller status is a codec of the controller status key', () => {
+    assert.equal(CODECS['controller/status'].decode, decodeControllerStatus)
+    assert.equal(CODECS['controller/status'].encode, encodeControllerStatus)
+})
+
+test('an idle controller payload has no command, no distances and no reason', () => {
+    const status = controllerPayload('controller_idle')
+    assert.equal(status.header.frameId, 'base_link')
+    assert.deepEqual([status.stops, status.slowdowns, status.waits, status.blocks], [0, 0, 0, 0])
+    assert.deepEqual([status.mode, status.state, status.owner, status.robotMode, status.verdict, status.speedCapTerm], [2, 'idle', 0, 2, 0, 0])
+    for (const value of [status.speedCap, status.freeDistance, status.crossTrackError, status.goalDistance, status.targetBearing]) {
+        assert.ok(Number.isNaN(value))
+    }
+    assert.ok(Number.isNaN(status.sent.linear.x) && Number.isNaN(status.sent.angular.z))
+    assert.equal(status.reason.code, 0)
+})
+
+test('a following controller payload has the command sent and the distance to the goal', () => {
+    const status = controllerPayload('controller_following')
+    assert.deepEqual([status.state, status.owner, status.robotMode, status.verdict, status.speedCapTerm], ['following', 1, 2, 1, 3])
+    assert.deepEqual([status.sent.linear.x, status.speedCap], [0, 0])
+    assert.ok(Math.abs(status.sent.angular.z - 0.05) < 1e-6)
+    assert.ok(Math.abs(status.goalDistance - 2.022) < 1e-3)
+    assert.ok(Math.abs(status.crossTrackError - 0.081) < 1e-3)
+    assert.equal(status.reason.code, 0)
+})
+
+test('a controller payload stopped by the guard names an obstacle', () => {
+    const status = controllerPayload('controller_stopped_obstacle')
+    assert.deepEqual([status.state, status.verdict, status.reason.code, status.reason.subject], ['following', 3, 80, 1])
+    assert.equal(status.sent.linear.x, 0)
+    assert.ok(Math.abs(status.reason.value - 0.075) < 1e-6 && Math.abs(status.reason.limit - 0.115) < 1e-3)
+})
+
+test('a controller payload under an operator stop has the stop as owner and reason', () => {
+    const status = controllerPayload('controller_operator_stop')
+    assert.deepEqual([status.state, status.owner, status.robotMode, status.reason.code], ['idle', 4, 3, 87])
+})
+
+test('a controller payload without a path carries the cause of the planner', () => {
+    const status = controllerPayload('controller_blocked_no_path')
+    assert.deepEqual([status.state, status.reason.code, status.reason.subject], ['blocked', 22, 1])
+})
+
+test('a controller payload without progress has the distance moved and the distance required', () => {
+    const status = controllerPayload('controller_no_progress')
+    assert.deepEqual([status.state, status.reason.code], ['blocked', 89])
+    assert.ok(status.reason.value < status.reason.limit)
+    assert.ok(Math.abs(status.reason.limit - 0.3) < 1e-6)
+})
+
+test('an arrived controller payload has the reason and a goal close by', () => {
+    const status = controllerPayload('controller_arrived')
+    assert.deepEqual([status.state, status.speedCapTerm, status.reason.code], ['arrived', 5, 90])
+    assert.ok(status.goalDistance < 0.2)
+})
+
+test('a controller payload from a unit without a robot has an unknown robot mode', () => {
+    const status = controllerPayload('controller_robot_offline')
+    assert.deepEqual([status.mode, status.state, status.robotMode, status.reason.code], [2, 'idle', 0, 0])
+})
+
+test('a ControllerStatus with a state code outside the table is unknown', () => {
+    const bytes = payload('controller_idle')
+    bytes[53] = 200
+    assert.equal(decodeControllerStatus(toArrayBuffer(bytes)).state, 'unknown')
+})
+
+test('a ControllerStatus cut short or with bytes left over does not decode', () => {
+    const bytes = payload('controller_following')
+    assert.throws(() => decodeControllerStatus(toArrayBuffer(bytes.subarray(0, bytes.length - 4))), RangeError)
+    const longer = new Uint8Array(bytes.length + 4)
+    longer.set(bytes)
+    assert.throws(() => decodeControllerStatus(toArrayBuffer(longer)), RangeError)
+})
+
+test('a ControllerStatus with absent fields encodes as one with nothing known', () => {
+    const header = { stamp: { sec: 5, nanosec: 0 }, frameId: 'base_link' }
+    const decoded = decodeControllerStatus(toArrayBuffer(encodeControllerStatus({ header, resetStamp: { sec: 1, nanosec: 0 }, state: 'paused' })))
+    assert.deepEqual([decoded.mode, decoded.state, decoded.owner, decoded.robotMode, decoded.verdict, decoded.stops], [0, 'paused', 0, 0, 0, 0])
+    assert.ok(Number.isNaN(decoded.speedCap) && Number.isNaN(decoded.measured.angular.z))
+    assert.deepEqual(decoded.reason, NO_REASON)
 })

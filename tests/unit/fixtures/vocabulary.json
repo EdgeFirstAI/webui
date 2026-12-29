@@ -15,7 +15,7 @@
   },
   "planner_state": {
     "authority": "edgefirst-schemas edgefirst_msgs/msg/PlannerStatus.msg STATE_*",
-    "source": "https://raw.githubusercontent.com/EdgeFirstAI/schemas/a5847276b2805b1e17add7dc323594b32eba1188/edgefirst_msgs/msg/PlannerStatus.msg",
+    "source": "https://raw.githubusercontent.com/EdgeFirstAI/schemas/c36b7d26fe770f1bf147c3a2bba4eaafcfeb63ad/edgefirst_msgs/msg/PlannerStatus.msg",
     "codes": {
       "UNKNOWN": 0,
       "NO_GOAL": 1,
@@ -30,7 +30,7 @@
   },
   "reason_code": {
     "authority": "edgefirst-schemas edgefirst_msgs/msg/Reason.msg CODE_*",
-    "source": "https://raw.githubusercontent.com/EdgeFirstAI/schemas/a5847276b2805b1e17add7dc323594b32eba1188/edgefirst_msgs/msg/Reason.msg",
+    "source": "https://raw.githubusercontent.com/EdgeFirstAI/schemas/c36b7d26fe770f1bf147c3a2bba4eaafcfeb63ad/edgefirst_msgs/msg/Reason.msg",
     "codes": {
       "NONE": 0,
       "GOAL_NOT_FINITE": 1,
@@ -90,6 +90,7 @@
       "TURN_LIMITED": 94,
       "HOLDING": 95,
       "AT_PASSAGE": 96,
+      "MANUAL_OVERRIDE": 97,
       "MAP_STARTED": 100,
       "POSES_STARTED": 101,
       "POSES_LOST": 102,
@@ -98,7 +99,7 @@
   },
   "reason_subject": {
     "authority": "edgefirst-schemas edgefirst_msgs/msg/Reason.msg SUBJECT_*",
-    "source": "https://raw.githubusercontent.com/EdgeFirstAI/schemas/a5847276b2805b1e17add7dc323594b32eba1188/edgefirst_msgs/msg/Reason.msg",
+    "source": "https://raw.githubusercontent.com/EdgeFirstAI/schemas/c36b7d26fe770f1bf147c3a2bba4eaafcfeb63ad/edgefirst_msgs/msg/Reason.msg",
     "codes": {
       "NONE": 0,
       "OBSTACLE": 1,
@@ -110,6 +111,51 @@
       "SENSOR": 7,
       "TARGET": 8,
       "PASSAGE": 9
+    }
+  },
+  "controller_mode": {
+    "authority": "edgefirst-schemas edgefirst_msgs/msg/ControllerStatus.msg MODE_*",
+    "source": "https://raw.githubusercontent.com/EdgeFirstAI/schemas/c36b7d26fe770f1bf147c3a2bba4eaafcfeb63ad/edgefirst_msgs/msg/ControllerStatus.msg",
+    "codes": {
+      "UNKNOWN": 0,
+      "WATCH": 1,
+      "DRIVE": 2
+    }
+  },
+  "controller_state": {
+    "authority": "edgefirst-schemas edgefirst_msgs/msg/ControllerStatus.msg STATE_*",
+    "source": "https://raw.githubusercontent.com/EdgeFirstAI/schemas/c36b7d26fe770f1bf147c3a2bba4eaafcfeb63ad/edgefirst_msgs/msg/ControllerStatus.msg",
+    "codes": {
+      "UNKNOWN": 0,
+      "IDLE": 1,
+      "FOLLOWING": 2,
+      "YIELDING": 3,
+      "BLOCKED": 4,
+      "ARRIVED": 5,
+      "PAUSED": 6,
+      "HOLDING": 7,
+      "AT_PASSAGE": 8
+    }
+  },
+  "robot_mode": {
+    "authority": "edgefirst-schemas edgefirst_msgs/msg/ControllerStatus.msg ROBOT_MODE_*",
+    "source": "https://raw.githubusercontent.com/EdgeFirstAI/schemas/c36b7d26fe770f1bf147c3a2bba4eaafcfeb63ad/edgefirst_msgs/msg/ControllerStatus.msg",
+    "codes": {
+      "UNKNOWN": 0,
+      "MANUAL": 1,
+      "AUTO": 2,
+      "HOLD": 3,
+      "ESTOP": 4
+    }
+  },
+  "controller_verdict": {
+    "authority": "edgefirst-schemas edgefirst_msgs/msg/ControllerStatus.msg VERDICT_*",
+    "source": "https://raw.githubusercontent.com/EdgeFirstAI/schemas/c36b7d26fe770f1bf147c3a2bba4eaafcfeb63ad/edgefirst_msgs/msg/ControllerStatus.msg",
+    "codes": {
+      "UNKNOWN": 0,
+      "ADMIT": 1,
+      "SLOWED": 2,
+      "STOPPED": 3
     }
   }
 }

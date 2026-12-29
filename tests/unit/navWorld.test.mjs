@@ -8,7 +8,7 @@ import {
 import { AGE_NEVER, CODECS, readGridLayer } from '../../src/js/navCodec.js'
 import { gridFrame } from '../../src/js/mapGeometry.js'
 import { tfToMatrix } from '../../src/js/projection.js'
-import { POINT_FIELD_DATATYPE } from '../../src/js/vocabulary.js'
+import { CONTROLLER_MODE, CONTROLLER_VERDICT, POINT_FIELD_DATATYPE, REASON_CODE, ROBOT_MODE } from '../../src/js/vocabulary.js'
 
 const close = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`)
 
@@ -262,6 +262,7 @@ test('cadence of the published keys', () => {
     assert.deepEqual(stepsWith('planner/goal_pose'), [1])
     assert.equal(stepsWith('costmap/costmap').length, 31)
     assert.equal(stepsWith('planner/status').length, 31)
+    assert.equal(stepsWith('controller/status').length, 31)
 })
 
 test('a goal set through the world appears on planner/goal_pose and in a valid plan', () => {
@@ -450,4 +451,34 @@ test('a robot\'s pose in the grid frame is sent before each grid, with its stamp
 test('without a robot no pose is sent', () => {
     const run = steps(createWorld(makeScene()), 3)
     assert.ok(run.every((messages) => !messages.some((m) => m.key === 'costmap/pose')))
+})
+
+test('a world without a robot reports the robot offline, idle without a goal and paused with one', () => {
+    const world = createWorld(makeScene({ people: [], goal: null }))
+    const idle = find(world.step(), 'controller/status')
+    assert.deepEqual([idle.header.frameId, idle.mode, idle.state, idle.robotMode], ['base_link', CONTROLLER_MODE.DRIVE, 'idle', ROBOT_MODE.UNKNOWN])
+    assert.equal(idle.reason, undefined)
+    assert.deepEqual(idle.resetStamp, stampOf(EPOCH_SEC * 1000 + STEP_MS))
+
+    world.setGoal({ x: 3, y: 0 })
+    const messages = world.step()
+    const paused = find(messages, 'controller/status')
+    assert.deepEqual([paused.state, paused.robotMode, paused.reason.code], ['paused', ROBOT_MODE.UNKNOWN, REASON_CODE.NOT_IN_AUTO])
+    assert.deepEqual(paused.header.stamp, find(messages, 'costmap/costmap').header.stamp)
+
+    world.clearGoal()
+    assert.equal(find(world.step(), 'controller/status').state, 'idle')
+})
+
+test('a world with a robot reports it in AUTO, following while a goal is held', () => {
+    const world = createWorld(makeScene({ gridFrameId: 'odom', people: [], robot: { speed: 1, waypoints: [{ x: 0, y: 0 }, { x: 0, y: 1 }] } }))
+    const following = find(world.step(), 'controller/status')
+    assert.deepEqual(
+        [following.mode, following.state, following.robotMode, following.verdict],
+        [CONTROLLER_MODE.DRIVE, 'following', ROBOT_MODE.AUTO, CONTROLLER_VERDICT.ADMIT],
+    )
+    assert.equal(following.reason, undefined)
+    world.clearGoal()
+    const idle = find(world.step(), 'controller/status')
+    assert.deepEqual([idle.state, idle.robotMode, idle.verdict], ['idle', ROBOT_MODE.AUTO, undefined])
 })
