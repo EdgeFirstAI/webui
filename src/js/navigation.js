@@ -13,6 +13,7 @@ import { drawMap } from './mapView.js'
 import { bannerText, drawPath } from './pathView.js'
 import { controllerLines, reasonLines } from './navReasons.js'
 import { DRIVE_MODE_HINTS, setDriveMode } from './driveMode.js'
+import { holdStop, releaseStop, STOP_HELD_HINT } from './operatorStop.js'
 import { createLiveBackdrop, createMockBackdrop } from './navBackdrop.js'
 import { canvasPoint, createGoalRequests, isClick, refusalText } from './navGoal.js'
 import { createFiguresPanel, createFrameRate, createObstacleList } from './navPanels.js'
@@ -122,7 +123,9 @@ const advisoryNotes = document.querySelectorAll('[data-banner="advisory"]')
 const controllerNotes = document.querySelectorAll('[data-banner="controller"]')
 const drivesHint = document.getElementById('navigation-hint-drives')
 const modePanel = document.getElementById('navigation-panel-mode')
+const modeSwitch = document.getElementById('navigation-switch-mode')
 const modeButtons = document.querySelectorAll('button[data-drive-mode]')
+const stopButton = document.getElementById('navigation-button-stop')
 const modeHint = document.getElementById('navigation-hint-mode')
 const pinholeNote = document.getElementById('navigation-note-pinhole')
 const framesNote = document.getElementById('navigation-note-frames')
@@ -193,6 +196,11 @@ function bindControls() {
             if (!(await setDriveMode(source, button.dataset.driveMode))) window.showToast('Mode not changed', 'error')
         })
     }
+    stopButton.addEventListener('click', async () => {
+        const release = stopButton.getAttribute('aria-pressed') === 'true'
+        if (await (release ? releaseStop(source) : holdStop(source))) return
+        window.showToast(release ? 'Stop not released' : 'Stop not sent', 'error')
+    })
     document.getElementById('navigation-button-clear-goal').addEventListener('click', async () => {
         if (!(await goalRequests.clear())) window.showToast('Goal not cleared', 'error')
     })
@@ -253,13 +261,19 @@ function updateNotes(vm) {
     const controllerText = [controller.mode, controller.text].filter(Boolean).join(' · ')
     for (const note of controllerNotes) setText(note, controllerText)
     if (drivesHint.hidden === controller.drives) drivesHint.hidden = !controller.drives
-    const { driveMode } = controller
-    if (modePanel.hidden !== (driveMode === null)) modePanel.hidden = driveMode === null
+    const { driveMode, stopHeld } = controller
+    const noController = vm.controllerState === 'no_data'
+    if (modePanel.hidden !== noController) modePanel.hidden = noController
+    if (modeSwitch.hidden !== (driveMode === null)) modeSwitch.hidden = driveMode === null
     for (const button of modeButtons) {
         const pressed = String(button.dataset.driveMode === driveMode)
         if (button.getAttribute('aria-pressed') !== pressed) button.setAttribute('aria-pressed', pressed)
     }
-    setText(modeHint, DRIVE_MODE_HINTS[driveMode])
+    if (stopButton.getAttribute('aria-pressed') !== String(stopHeld)) {
+        stopButton.setAttribute('aria-pressed', String(stopHeld))
+        stopButton.textContent = stopHeld ? 'Release stop' : 'Stop'
+    }
+    setText(modeHint, stopHeld ? STOP_HELD_HINT : DRIVE_MODE_HINTS[driveMode])
     for (const banner of obstructedBanners) {
         if (banner.hidden === vm.sensorObstructed) banner.hidden = !vm.sensorObstructed
     }

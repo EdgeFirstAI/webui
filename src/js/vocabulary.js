@@ -180,6 +180,20 @@ export const ROBOT_MODE = Object.freeze({
 })
 
 /**
+ * `edgefirst_msgs/msg/ControllerStatus` owner codes.
+ *
+ * Authority: edgefirst-schemas `edgefirst_msgs/msg/ControllerStatus.msg`, the
+ * `OWNER_*` constants.
+ */
+export const CONTROLLER_OWNER = Object.freeze({
+    NONE: 0,
+    NAVIGATION: 1,
+    FOLLOW: 2,
+    TELEOP: 3,
+    OPERATOR_STOP: 4,
+})
+
+/**
  * `edgefirst_msgs/msg/ControllerStatus` verdict codes.
  *
  * Authority: edgefirst-schemas `edgefirst_msgs/msg/ControllerStatus.msg`, the

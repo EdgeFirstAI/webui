@@ -66,6 +66,7 @@ controller_tables = {
     "controller_state": "STATE",
     "robot_mode": "ROBOT_MODE",
     "controller_verdict": "VERDICT",
+    "controller_owner": "OWNER",
 }
 print(json.dumps({
     "point_field_datatype": {

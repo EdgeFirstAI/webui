@@ -159,5 +159,16 @@
       "SLOWED": 2,
       "STOPPED": 3
     }
+  },
+  "controller_owner": {
+    "authority": "edgefirst-schemas edgefirst_msgs/msg/ControllerStatus.msg OWNER_*",
+    "source": "https://raw.githubusercontent.com/EdgeFirstAI/schemas/b5af2334ea71d7a87808d42b9a7fe2d392a8da3c/edgefirst_msgs/msg/ControllerStatus.msg",
+    "codes": {
+      "NONE": 0,
+      "NAVIGATION": 1,
+      "FOLLOW": 2,
+      "TELEOP": 3,
+      "OPERATOR_STOP": 4
+    }
   }
 }
