@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import {
     COSTMAP_FLAG_OBSTRUCTED, createNavState, OBSTRUCTED_HOLD_MS, STALE_MS, STATE_KEYS, TF_HOLD_MS,
 } from '../../src/js/navState.js'
+import { createTfTracks } from '../../src/js/tfTracks.js'
 import { createMockTransport } from '../../src/js/mockTransport.js'
 import { createTopicSource } from '../../src/js/topicSource.js'
 import { CODECS, GRID_FIELD_TYPE, AGE_NEVER } from '../../src/js/navCodec.js'
@@ -932,12 +933,22 @@ test('the controller status is one of the keys the state takes', () => {
     assert.ok(STATE_KEYS.includes('controller/status'))
 })
 
-test('the transforms received are kept by stamp beside the view', () => {
+test('tracks get the transforms kept and the ones received later, until others take their place', () => {
     const { state, feed } = setup()
     feed('tf_static', staticTf(BASE_MS, 'base_link', 'lidar', 0.5))
     feed('tf', staticTf(BASE_MS, 'odom', 'base_link', 1))
+    const tracks = createTfTracks()
+    state.followTransforms(tracks)
+    close(tracks.poseAt('odom', 'lidar', BASE_MS).p[0], 1.5)
     feed('tf', staticTf(BASE_MS + 100, 'odom', 'base_link', 1.2))
-    close(state.tracks.poseAt('odom', 'lidar', BASE_MS + 50).p[0], 1.6)
+    close(tracks.poseAt('odom', 'lidar', BASE_MS + 50).p[0], 1.6)
+    feed('tf_static', staticTf(BASE_MS, 'base_link', 'lidar', 0.7))
+    close(tracks.poseAt('odom', 'lidar', BASE_MS + 100).p[0], 1.9)
+    const next = createTfTracks()
+    state.followTransforms(next)
+    feed('tf', staticTf(BASE_MS + 200, 'odom', 'base_link', 1.4))
+    close(next.poseAt('odom', 'lidar', BASE_MS + 200).p[0], 2.1)
+    assert.ok(tracks.poseAt('odom', 'lidar', BASE_MS + 200).pastMs > 0)
 })
 
 test('the newest grid stamp is known as soon as it arrives', () => {

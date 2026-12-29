@@ -270,10 +270,7 @@ export function createNav3d(canvas, { quality, still = () => false, onWorking = 
         if (wave) light.pulseFrom.value.set(...wave.from)
     }
 
-    function updateTrail(viewModel, module, settings) {
-        trail.update({
-            frameId: viewModel.grid?.header.frameId ?? null, mapStampMs: viewModel.mapStampMs, module, floorZ: viewModel.floorZ,
-        })
+    function showTrail(settings) {
         trailPoints.object.visible = settings.layers.trail && trail.count > 0
         if (trailVersion === trail.version || !trailPoints.object.visible) return
         trailVersion = trail.version
@@ -332,7 +329,7 @@ export function createNav3d(canvas, { quality, still = () => false, onWorking = 
             floorZ, widthM: settings.footprintWidthM, heightM: place.heightM ?? DEFAULT_MODULE_HEIGHT_M,
         })
         updateScan(place, settings, seconds)
-        updateTrail(viewModel, place.module, settings)
+        showTrail(settings)
         updateRoute(viewModel, settings, seconds)
         updateGoal(viewModel, settings, seconds)
         fit({ density })

@@ -64,7 +64,6 @@ function placed({ positions, count }, pose) {
  *   `view` {displayMs, frame, poses} asks for the scan at a time in the grid's frame; poses are new samples
  *   `{stampMs, p, q}` of the scan's frame in the grid's frame.
  *   `settings` keeps the fields it carries.
- *   `hidden` says that the page was hidden.
  *   `close` ends the connection and drops the scans.
  *   The page is sent `arrived` {stampMs, frameId} for each scan received, `scan` {stampMs, positions, count} when
  *   the scan to show changes, x, y and z of each point in the grid's frame, and `state` {connected, packed,
@@ -163,7 +162,6 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
         settings(changed) {
             Object.assign(settings, changed)
         },
-        hidden() {},
         close() {
             disconnect()
             setState({ connected: false, packed: false })

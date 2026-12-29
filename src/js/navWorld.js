@@ -3,7 +3,6 @@
 import { createPlanner } from './navPlanner.js'
 import { goalPoseMessage, plannerMessages, yawQuaternion } from './plannerMessages.js'
 import { gridFrame, inWedge } from './mapGeometry.js'
-import { castScan } from './mockCloud.js'
 import { AGE_NEVER, GRID_FIELD_TYPE, NO_CLASS, NO_REASON } from './navCodec.js'
 import { REMEMBERED_AGE_S } from './gridImage.js'
 import { CONTROLLER_MODE, CONTROLLER_OWNER, CONTROLLER_VERDICT, POINT_FIELD_DATATYPE, REASON_CODE, ROBOT_MODE } from './vocabulary.js'
@@ -133,7 +132,7 @@ function blocks({ disc, bearing, half, dist }, cellBearing, range, x, y) {
  *   planner's footprint width in metres in place of the scene's.
  * @returns {{step: function(): Array<{key: string, message: object}>, timeMs: number, stampMs: number,
  *   setGoal: function({x: number, y: number, yaw?: number}): object, clearGoal: function(): void,
- *   setPolicy: function(object): void, setMode: function(string): void, setStop: function(boolean): void,
+ *   castScans: function((function|null)): void, setPolicy: function(object): void, setMode: function(string): void, setStop: function(boolean): void,
  *   truth: function(): object}}
  *   step() advances STEP_MS and returns the messages of that step, each ready for CODECS[key].encode.
  *   The controller status of a scene with a robot has the robot in its automatic mode, following while a goal
@@ -145,7 +144,8 @@ function blocks({ disc, bearing, half, dist }, cellBearing, range, x, y) {
  *   is idle, owned by the operator's stop, with the operator-stop reason. A goal held when the stop is set, or
  *   set while it is held, is not followed after the release and keeps that reason until another goal is set.
  *   timeMs is simulated time in ms from 0; stampMs is EPOCH_SEC * 1000 + timeMs. setGoal and clearGoal
- *   apply on the next step; setGoal returns the PoseStamped that step publishes. setPolicy takes
+ *   apply on the next step; setGoal returns the PoseStamped that step publishes. castScans takes mockCloud's
+ *   castScan, after which every step has a `fusion/lidar` message, or null. setPolicy takes
  *   {memory: 'forget'|'hold'|'always', holdS = 5, planThroughRemembered = true}. truth() returns
  *   {discs: [{x, y, radius, heightM, classId}], robot: {x, y, yaw}} at timeMs; point cluster_id,
  *   instance_id and track_id are a person's index in scene.people plus 1.
@@ -214,6 +214,7 @@ export function createWorld(scene, { seed = 1, footprintWidthM } = {}) {
         policy = { memory, holdS, planThroughRemembered }
     }
     setPolicy(scene.policy)
+    let cast = null
 
     function updateView(pose) {
         if (view && view.x === pose.x && view.y === pose.y && view.yaw === pose.yaw) return
@@ -315,7 +316,7 @@ export function createWorld(scene, { seed = 1, footprintWidthM } = {}) {
                 message ??= {
                     header,
                     fields: SCAN_FIELDS.map((f) => ({ ...f })),
-                    points: castScan({ discs, pose, heightM: camera.heightM, sensor, noClass: NO_CLASS, random }),
+                    points: cast({ discs, pose, heightM: camera.heightM, sensor, noClass: NO_CLASS, random }),
                 }
                 return message
             },
@@ -452,7 +453,7 @@ export function createWorld(scene, { seed = 1, footprintWidthM } = {}) {
         }
 
         out.push({ key: 'costmap/obstacles', message: obstaclePoints(discs, shadows, pose, header(gridFrameId)) })
-        out.push(scanMessage(discs, pose, header(LIDAR_FRAME)))
+        if (cast) out.push(scanMessage(discs, pose, header(LIDAR_FRAME)))
         counters.scansProcessed++
         if (counterRng() < SKIP_CHANCE) counters.scansSkipped++
         if (counterRng() < CLASS_MISS_CHANCE) counters.classMisses++
@@ -499,6 +500,9 @@ export function createWorld(scene, { seed = 1, footprintWidthM } = {}) {
             pendingGoal = null
         },
         setPolicy,
+        castScans(next) {
+            cast = next
+        },
         setMode(name) {
             const next = CONTROLLER_MODES[name]
             if (next !== undefined) controllerMode = next

@@ -7,6 +7,7 @@ import { createNav3d, createSceneStrip, floorUnder } from '../../src/js/nav3d.js
 import { createFloorLayer } from '../../src/js/floorLayer.js'
 import { createRobotLayer, markerParts } from '../../src/js/robotLayer.js'
 import { gridFrame } from '../../src/js/mapGeometry.js'
+import { createFakeGl } from './fixtures/page.mjs'
 
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`)
 const INFO = { resolution: 0.5, width: 4, height: 6, origin: { position: { x: -1, y: -1, z: -0.3 }, orientation: { x: 0, y: 0, z: 0, w: 1 } } }
@@ -104,4 +105,52 @@ test('without WebGL 2 the view is not working and draws nothing', () => {
     assert.equal(view.working, false)
     view.resize(100, 100)
     assert.equal(view.draw(viewModel, {}, {}, {}, 0), null)
+})
+
+const COLORS = Object.fromEntries(['Background', 'Free', 'Occupied', 'Robot', 'Scan', 'Edge', 'Plan', 'Text', 'Goal', 'Pulse', 'Trail'].map((name) => [`scene${name}`, '#808080']))
+const LAYERS = { plan: true, goal: true, footprint: true, trail: true, pulse: true }
+
+function working() {
+    const canvas = { width: 800, height: 600, style: {}, addEventListener() {} }
+    const gl = createFakeGl(canvas)
+    canvas.getContext = () => gl
+    const view = createNav3d(canvas, { quality: { settings: { density: 1, glow: true } } })
+    view.resize(800, 600)
+    const draw = ({ frameId = 'odom', displayMs = 1000, module = { x: 0, y: 0, yaw: 0 }, seconds = 0, settings = {} } = {}) => view.draw({
+        ...viewModel, grid: { header: { frameId }, info: INFO, data: new Int8Array(24) }, mapStale: false, goal: null,
+        plannerState: 'following', planIncomplete: false, clearLength: 10,
+    }, { module, heightM: 1, displayMs }, { layers: LAYERS, footprintWidthM: 0.5, ...settings }, COLORS, seconds)
+    return { view, gl, draw }
+}
+
+const SCAN = { stampMs: 1000, positions: new Float32Array([1, 2, 0]), count: 1 }
+
+test('the path drawn goes through the published plan, whatever the curve gain of the page', () => {
+    const { gl, draw } = working()
+    draw({ settings: { curveGain: 6 } })
+    const middle = (array, i) => ({ x: array[i * 9 + 3], y: array[i * 9 + 4] })
+    const onPlan = (array) => PLAN.every((p, i) => Math.hypot(middle(array, i).x - p.x, middle(array, i).y - p.y) < 1e-5)
+    assert.ok(gl.uploads.some((array) => array instanceof Float32Array && onPlan(array)))
+})
+
+test('a scan is drawn for 500 ms on either side of its stamp', () => {
+    const { view, draw } = working()
+    draw()
+    view.showScan(SCAN, [0, 0, 1])
+    for (const [displayMs, shown] of [[1000, true], [1500, true], [1501, false], [500, true], [499, false], [null, false]]) {
+        draw({ displayMs })
+        assert.equal(view.scanShown, shown, `${displayMs}`)
+    }
+})
+
+test('a change of frame drops the scan and moves the view at once', () => {
+    const { view, draw } = working()
+    draw()
+    const from = view.viewpoint.eye.map((v) => v)
+    view.showScan(SCAN, [0, 0, 1])
+    draw({ seconds: 0.016 })
+    assert.equal(view.scanShown, true)
+    draw({ frameId: 'map', module: { x: 5, y: 0, yaw: 0 }, seconds: 0.032 })
+    assert.equal(view.scanShown, false)
+    near(view.viewpoint.eye[0], from[0] + 5, 1e-3)
 })

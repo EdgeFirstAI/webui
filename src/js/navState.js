@@ -4,7 +4,6 @@ import { CODECS, readGridLayer } from './navCodec.js'
 import StampBuffer, { selectDerived } from './StampBuffer.js'
 import { stampToMs } from './stamp.js'
 import { createFrameTree } from './frameTree.js'
-import { TF_HOLD_MS, createTfTracks } from './tfTracks.js'
 import { gridFrame } from './mapGeometry.js'
 import { gridShares } from './gridImage.js'
 import { hasDistortion } from './projection.js'
@@ -23,7 +22,8 @@ const STAMPED_KEYS = ['costmap/costmap', 'costmap/pose', 'costmap/obstacles', 'c
 const LATEST_KEYS = ['camera/info', 'model/info']
 /** Keys of the messages createNavState's ingest takes. */
 export const STATE_KEYS = Object.freeze([...STAMPED_KEYS, ...LATEST_KEYS, 'tf', 'tf_static', 'costmap/layers', 'controller/status'])
-export { TF_HOLD_MS } from './tfTracks.js'
+/** How long after its stamp a `tf` transform stands, in ms. */
+export const TF_HOLD_MS = 1000
 const TF_CAPACITY = 128
 /** Bit of a costmap status's flags set while something close to the sensor hides much of its view. */
 export const COSTMAP_FLAG_OBSTRUCTED = 8
@@ -96,9 +96,9 @@ function infoValues({ resolution, width, height, origin: { position: p, orientat
  *   frame (BASE_FRAME by default).
  * @returns {{ingest: function(string, ArrayBuffer): void, view: function((number|null), (string|null)=): object,
  *   controller: function(): {controllerStatus: (object|null), controllerState: string}, dropped: Object<string, number>,
- *   tracks: object, newestGridMs: (number|null)}}
- *   tracks is the createTfTracks of every transform received, and newestGridMs the stamp in ms of the last grid
- *   received, null before one. ingest decodes the bytes of a key; bytes that do not decode, or a key outside
+ *   followTransforms: function({setStatic: function, push: function}): void, newestGridMs: (number|null)}}
+ *   followTransforms gives a createTfTracks the transforms kept and each one received from then on. newestGridMs is
+ *   the stamp in ms of the last grid received, null before one. ingest decodes the bytes of a key; bytes that do not decode, or a key outside
  *   STATE_KEYS, increment `dropped[key]` and change nothing else. view(displayStampMs, drawFrameId = null) returns
  *   `{grid, gridInfoFrame, floorZ, mapStale, age, shares, module, obstacles, points, labels, plan, corridor, goal, status,
  *   costmapStatus, mapStampMs, sensorObstructed, plannerState, planIncomplete, clearLength, controllerStatus, controllerState, frames, camera,
@@ -135,8 +135,9 @@ export function createNavState({ now, baseFrame = BASE_FRAME }) {
     const latest = {}
     const dropped = {}
     const frames = createFrameTree()
-    const tracks = createTfTracks()
     const dynamic = new Map()
+    const fixed = new Map()
+    let tracks = null
     let resetStamp = null
     let statusArrivalMs = null
     let controllerStatus = null
@@ -190,17 +191,32 @@ export function createNavState({ now, baseFrame = BASE_FRAME }) {
         if (changed) for (const key of PLANNER_KEYS) buffers[key].dropBefore(msOf(status.header))
     }
 
+    function followStatic({ header, childFrameId, translation, rotation }) {
+        tracks?.setStatic(header.frameId, childFrameId, translation, rotation)
+    }
+
+    function followDynamic({ header, childFrameId, translation, rotation }) {
+        tracks?.push(header.frameId, childFrameId, msOf(header), translation, rotation)
+    }
+
+    function followTransforms(next) {
+        tracks = next
+        for (const message of fixed.values()) followStatic(message)
+        for (const { buffer } of dynamic.values()) for (const { value } of buffer.entries) followDynamic(value)
+    }
+
     function store(key, message) {
         if (key === 'tf_static') {
             frames.set(message.header.frameId, message.childFrameId, message.translation, message.rotation)
-            tracks.setStatic(message.header.frameId, message.childFrameId, message.translation, message.rotation)
+            fixed.set(JSON.stringify([message.header.frameId, message.childFrameId]), message)
+            followStatic(message)
         } else if (key === 'tf') {
             const parent = message.header.frameId
             const child = message.childFrameId
             const pair = JSON.stringify([parent, child])
             if (!dynamic.has(pair)) dynamic.set(pair, { parent, child, buffer: new StampBuffer({ capacity: TF_CAPACITY }) })
             dynamic.get(pair).buffer.push(msOf(message.header), message)
-            tracks.push(parent, child, msOf(message.header), message.translation, message.rotation)
+            followDynamic(message)
         } else if (key === 'costmap/layers') {
             const { header: { frameId }, pose, columnCount, cellSize } = message
             layers.push(msOf(message.header), { age: readGridLayer(message, 'age'), frameId, pose, columnCount, cellSize })
@@ -358,7 +374,7 @@ export function createNavState({ now, baseFrame = BASE_FRAME }) {
         view,
         controller,
         dropped,
-        tracks,
+        followTransforms,
         get newestGridMs() {
             return gridStampMs
         },

@@ -3,8 +3,8 @@
 import { createTopicSource } from './topicSource.js'
 import { createMockTransport, SPEEDS } from './mockTransport.js'
 import { createLiveTransport } from './liveTransport.js'
-import { readHeaderStampMs, stampToMs } from './stamp.js'
-import { BASE_FRAME, createNavState, STATE_KEYS } from './navState.js'
+import { readHeaderStampMs } from './stamp.js'
+import { createNavState, STATE_KEYS } from './navState.js'
 import {
     LAYOUTS, OBSTACLE_POINTS_KEY, curveGainParam, drawnLayers, footprintWidthParam, layerToggles, loadNavSettings, obstaclePointsKey,
     saveNavSettings,
@@ -21,14 +21,6 @@ import { canvasPoint, createGoalRequests, isClick, refusalText } from './navGoal
 import { createFiguresPanel, createFrameRate, createObstacleList } from './navPanels.js'
 import { createDemoBar } from './navDemoBar.js'
 import { sceneNames, sceneTitle } from './navScenes.js'
-import { createNav3d } from './nav3d.js'
-import { createQuality, qualityParam } from './navQuality.js'
-import { loadRobotModel } from './robotModel.js'
-import { createSceneClock } from './sceneClock.js'
-import { createScanFeed } from './scanFeed.js'
-import { createScanTopicWatch } from './scanTopic.js'
-import { moduleAt } from './scenePose.js'
-import { createViewGestures } from './viewGestures.js'
 
 const COLOR_PROPERTIES = {
     free: '--color-nav-free',
@@ -62,8 +54,8 @@ const COLOR_PROPERTIES = {
 }
 
 const PANEL_INTERVAL_MS = 250
-const TOPIC_STATUS_TIMEOUT_MS = 5000
-const ROBOT_MODEL_URL = '/models/robot.json'
+const NO_WEBGL2 = '3D needs WebGL 2, which is not available here. Side by side is shown.'
+const NOT_STARTED = 'The 3D view stopped or could not start. Side by side is shown.'
 
 const params = new URLSearchParams(window.location.search)
 const footprintWidthM = footprintWidthParam(params.get('footprint')) ?? undefined
@@ -160,7 +152,7 @@ const controllerWatch = createStatusWatch(() => {
     return controllerLines(controllerState, controllerStatus)
 })
 const modeHint = document.getElementById('navigation-hint-mode')
-const pinholeNote = document.getElementById('navigation-note-pinhole')
+const pinholeNotes = document.querySelectorAll('[data-note="pinhole"]')
 const framesNotes = document.querySelectorAll('[data-note="frames"]')
 const mapNotes = document.querySelectorAll('[data-note="map"]')
 const scanNote = document.getElementById('navigation-note-scan')
@@ -184,44 +176,8 @@ let pathView = null
 let pathAspect = null
 let panelsAtMs = -Infinity
 const frameRate = createFrameRate()
-const quality = createQuality({ screenDensity: () => window.devicePixelRatio, pinned: qualityParam(params.get('quality')) })
-const sceneClock = createSceneClock()
-let nav3d = null
-let sceneView = null
-
-async function fetchStatus(url) {
-    try {
-        const reply = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(TOPIC_STATUS_TIMEOUT_MS) })
-        return { status: reply.status, contentType: reply.headers.get('content-type'), body: await reply.text() }
-    } catch {
-        return null
-    }
-}
-
-const scanFeed = createScanFeed({
-    createWorker: () => new Worker(new URL('./scanWorker.js', import.meta.url), { type: 'module' }),
-    topicWatch: transport.kind === 'mock' ? null : (onTopic) => createScanTopicWatch({
-        fetchStatus,
-        serviceStatuses: () => window.serviceCache?.serviceStatuses ?? null,
-        onTopic,
-    }),
-    subscribe: source.subscribe,
-    location: window.location,
-    onScan: showScan,
-    onArrived: (topic, stampMs) => video?.observe(topic, stampMs),
-})
-
-function showScan(scan) {
-    const frameId = viewModel?.grid?.header.frameId
-    const sensor = frameId ? state.tracks.poseAt(frameId, scanFeed.frameId, scan.stampMs) : null
-    nav3d.showScan(scan, sensor?.p ?? null)
-}
-
-function startScene() {
-    nav3d = createNav3d(sceneCanvas, { quality, still: () => reducedMotion.matches, onWorking: applyLayout })
-    loadRobotModel(new URL(ROBOT_MODEL_URL, window.location.href).href).then(nav3d.setModel)
-    listenToScene()
-}
+let layout3d = null
+let layout3dState = 'unused'
 
 function readColors() {
     const style = getComputedStyle(document.documentElement)
@@ -236,35 +192,71 @@ function writeUrl(name, value) {
     history.replaceState(history.state, '', url)
 }
 
+async function start3d() {
+    layout3dState = 'loading'
+    try {
+        const { createLayout3d } = await import('./layout3d.js')
+        layout3d = createLayout3d({
+            canvas: sceneCanvas,
+            viewpointButtons,
+            transport,
+            source,
+            video: video && { observe: video.observe, forget: video.forget, displayStampMs: backdrop.displayStampMs },
+            state,
+            quality: params.get('quality'),
+            still: () => reducedMotion.matches,
+            onWorking: applyLayout,
+            onGoal: setGoal,
+        })
+        layout3d.resize(sceneCanvas.clientWidth, sceneCanvas.clientHeight)
+        layout3dState = 'ready'
+    } catch (error) {
+        stop3d(error)
+        return
+    }
+    applyLayout()
+}
+
+function stop3d(error) {
+    console.error('Navigation: the 3D view stopped:', error)
+    const stopped = layout3d
+    layout3d = null
+    layout3dState = 'failed'
+    applyLayout()
+    stopped?.hide()
+}
+
 function shownLayout() {
-    return layout === '3d' && !nav3d?.working ? 'split' : layout
+    if (layout !== '3d') return layout
+    return layout3dState === 'failed' || layout3d?.working === false ? 'split' : layout
 }
 
 function followScans() {
-    if (shownLayout() === '3d' && !document.hidden) {
-        scanFeed.show()
+    if (!layout3d) return
+    if (shownLayout() !== '3d' || document.hidden) {
+        layout3d.hide()
         return
     }
-    if (!scanFeed.shown) return
-    scanFeed.hide()
-    video?.forget(scanFeed.topic)
-    sceneClock.reset()
-    quality.pause()
+    try {
+        layout3d.show()
+    } catch (error) {
+        stop3d(error)
+    }
 }
 
 function applyLayout() {
-    if (layout === '3d' && !nav3d) startScene()
+    if (layout === '3d' && layout3dState === 'unused') start3d()
     const shown = shownLayout()
     root.dataset.layout = shown
     root.dataset.main = mainView
-    layoutNote.hidden = shown === layout
+    setText(layoutNote, shown === layout ? '' : layout3dState === 'failed' ? NOT_STARTED : NO_WEBGL2)
     const mainPanel = shown === '3d' && mainView === 'scene' ? scenePanel : pathPanel
     if (figuresPanel.parentElement !== mainPanel) mainPanel.append(figuresPanel)
-    followScans()
     root.dataset.tab = settings.tab
     layoutSelect.value = layout
     for (const button of tabButtons) button.setAttribute('aria-selected', String(button.dataset.tab === settings.tab))
     figuresPanel.hidden = !settings.layers.figures
+    followScans()
 }
 
 function bindControls() {
@@ -347,33 +339,6 @@ function listenForGoal(surface, view, drawn) {
     canvas.addEventListener('lostpointercapture', release)
 }
 
-function listenToScene() {
-    const gestures = createViewGestures({
-        onOrbit: nav3d.viewpoint.orbit,
-        onZoom: nav3d.viewpoint.zoom,
-        onClick(clientX, clientY) {
-            const box = sceneCanvas.getBoundingClientRect()
-            setGoal({ view: 'scene', x: clientX - box.left, y: clientY - box.top, drawn: sceneView })
-        },
-    })
-    sceneCanvas.addEventListener('pointerdown', (event) => {
-        if (gestures.down(event)) sceneCanvas.setPointerCapture(event.pointerId)
-    })
-    sceneCanvas.addEventListener('pointermove', gestures.move)
-    sceneCanvas.addEventListener('pointerup', gestures.up)
-    for (const name of ['pointercancel', 'lostpointercapture']) sceneCanvas.addEventListener(name, gestures.cancel)
-    sceneCanvas.addEventListener('wheel', (event) => {
-        event.preventDefault()
-        gestures.wheel(event)
-    }, { passive: false })
-    for (const button of viewpointButtons) {
-        button.addEventListener('click', () => {
-            nav3d.viewpoint.choose(button.dataset.viewpoint)
-            for (const other of viewpointButtons) other.setAttribute('aria-pressed', String(other === button))
-        })
-    }
-}
-
 function prepare(surface) {
     surface.ctx.setTransform(surface.dpr, 0, 0, surface.dpr, 0, 0)
 }
@@ -415,7 +380,7 @@ function updateNotes(vm) {
         if (banner.hidden === vm.sensorObstructed) banner.hidden = !vm.sensorObstructed
     }
     const pinholeHidden = !vm.camera?.distorted
-    if (pinholeNote.hidden !== pinholeHidden) pinholeNote.hidden = pinholeHidden
+    for (const note of pinholeNotes) if (note.hidden !== pinholeHidden) note.hidden = pinholeHidden
     for (const note of mapNotes) if (note.hidden === vm.mapStale) note.hidden = !vm.mapStale
     const missing = vm.missingFrames.map(([a, b]) => `${b} to ${a}`).join(', ')
     for (const note of framesNotes) setText(note, missing && `No transform from ${missing}`)
@@ -427,9 +392,9 @@ function updateNotes(vm) {
 }
 
 function updateSceneNotes(vm) {
-    scanNote.hidden = nav3d.scanShown
+    scanNote.hidden = layout3d.scanShown
     cameraNote.hidden = vm.camera !== null
-    const needsOdometry = vm.grid !== null && !nav3d.trail.available
+    const needsOdometry = vm.grid !== null && !layout3d.trailAvailable
     if (trailToggle.disabled === needsOdometry) return
     trailToggle.disabled = needsOdometry
     trailNote.hidden = !needsOdometry
@@ -449,56 +414,38 @@ const observer = new ResizeObserver((entries) => {
     for (const entry of entries) {
         if (entry.target === mapCanvas) resize(mapSurface)
         if (entry.target === pathCanvas) resize(pathSurface)
-        if (entry.target === sceneCanvas) nav3d?.resize(sceneCanvas.clientWidth, sceneCanvas.clientHeight)
+        if (entry.target === sceneCanvas) layout3d?.resize(sceneCanvas.clientWidth, sceneCanvas.clientHeight)
     }
 })
 observer.observe(mapCanvas)
 observer.observe(pathCanvas)
 observer.observe(sceneCanvas)
 
-document.addEventListener('visibilitychange', () => {
-    if (document.hidden) scanFeed.pageHidden()
-    followScans()
-})
+document.addEventListener('visibilitychange', followScans)
 
 document.addEventListener('themechange', () => {
     colors = readColors()
 })
 
-/** The display stamp while the 3D view shows: the video's, or without one the scene clock's. */
-function sceneStampMs(timeMs) {
-    const videoMs = video ? backdrop.displayStampMs() : null
-    if (videoMs === null) return sceneClock.at(timeMs, { gridMs: state.newestGridMs, scanMs: scanFeed.newestMs })
-    sceneClock.reset()
-    return videoMs
-}
-
-function drawScene(displayMs, timeMs) {
-    const { grid, floorZ, mapStampMs } = viewModel
-    const frameId = grid?.header.frameId ?? null
-    if (frameId !== null && displayMs !== null) {
-        quality.frame(timeMs)
-        scanFeed.settings({ quality: quality.level })
-        scanFeed.view({ displayMs, frame: frameId, floorZ, mapStampMs }, state.tracks)
+/** The view model of a frame in the 3D layout, after drawing it; null when that failed. */
+function draw3d(timeMs) {
+    try {
+        const displayMs = layout3d.displayStampMs(timeMs)
+        const drawn = state.view(displayMs)
+        layout3d.draw(drawn, displayMs, timeMs, viewSettings(), colors)
+        updateSceneNotes(drawn)
+        return drawn
+    } catch (error) {
+        stop3d(error)
+        return null
     }
-    const gridMs = grid ? stampToMs(grid.header.stamp.sec, grid.header.stamp.nanosec) : null
-    const base = frameId === null || displayMs === null ? null : state.tracks.poseAt(frameId, BASE_FRAME, displayMs)
-    const place = {
-        module: moduleAt(viewModel, gridMs, displayMs, state.tracks, BASE_FRAME),
-        heightM: base ? base.p[2] - floorZ : null,
-        displayMs,
-    }
-    sceneView = nav3d.draw(viewModel, place, viewSettings(), colors, timeMs / 1000)
-    updateSceneNotes(viewModel)
 }
 
 function frame(timeMs) {
     requestAnimationFrame(frame)
     const fps = frameRate(timeMs)
-    const inScene = shownLayout() === '3d'
-    const displayMs = inScene ? sceneStampMs(timeMs) : backdrop.displayStampMs()
-    viewModel = state.view(displayMs)
-    if (inScene) drawScene(displayMs, timeMs)
+    const scene = layout3d && shownLayout() === '3d' ? draw3d(timeMs) : null
+    viewModel = scene ?? state.view(backdrop.displayStampMs())
     const tabbed = layout === 'tabs'
     if ((!tabbed || settings.tab === 'map') && mapSurface.widthPx > 0 && mapSurface.heightPx > 0) {
         prepare(mapSurface)
@@ -528,19 +475,14 @@ if (transport.controls) {
     transport.controls.onRestart(() => {
         state = createNavState({ now: source.now })
         routeOverlay.reset()
-        sceneClock.reset()
-        nav3d?.reset()
-        if (scanFeed.shown) {
-            scanFeed.hide()
-            scanFeed.show()
-        }
+        layout3d?.reset(state)
     })
 }
 
 listenForGoal(mapSurface, 'map', () => mapView)
 listenForGoal(pathSurface, 'path', () => pathView)
-applyLayout()
 bindControls()
+applyLayout()
 requestAnimationFrame(frame)
 
 window.navDebug = {
@@ -555,12 +497,7 @@ window.navDebug = {
     get pathView() {
         return pathView
     },
-    get nav3d() {
-        return nav3d
+    get layout3d() {
+        return layout3d
     },
-    get sceneView() {
-        return sceneView
-    },
-    scanFeed,
-    quality,
 }

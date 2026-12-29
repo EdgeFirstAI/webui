@@ -437,14 +437,16 @@ The 3D layout of the Navigation page draws the robot, the live scan, the floor m
 ```mermaid
 flowchart LR
     Topic["fusion/lidar<br/>or lidar/points"] -->|WebSocket| Worker["scanWorker.js<br/>(Web Worker)"]
-    Page["navigation.js"] <-->|"scanFeed.js"| Worker
-    State["navState.js<br/>every other topic"] --> Page
-    Page --> View["nav3d.js"]
+    Layout["layout3d.js"] <-->|"scanFeed.js"| Worker
+    State["navState.js<br/>every other topic"] --> Page["navigation.js"]
+    Page -->|"import()"| Layout
+    Layout --> View["nav3d.js"]
     View --> Glow["glowPass.js"] --> Canvas["navigation-canvas-3d"]
 ```
 
 | Module | Role | Three.js |
 |---|---|---|
+| `layout3d.js` | The part of the page only this layout uses: joins the modules below to the page's state, transport and controls | Yes |
 | `nav3d.js` | The scene, its camera and the floor point under a click | Yes |
 | `glowPass.js` | Draws the scene in linear light, adds the glow and finishes the image | Yes |
 | `floorLayer.js`, `robotLayer.js` | The dots of the grid; the robot as a marker or a model | Yes |
@@ -454,6 +456,8 @@ flowchart LR
 | `sceneClock.js` | Display time without a video | No |
 | `scanPulse.js`, `poseTrail.js`, `navQuality.js`, `viewpoint.js`, `viewGestures.js`, `robotModel.js` | The wave through the scan, the trail, the drawing level, the viewpoint, pointer input and the robot model's format | No |
 
+`navigation.js` imports `layout3d.js` when the layout is first chosen; with another layout the page loads none of the modules in the table. The page's controls are bound before that.
+
 The path is drawn by `routeLayer.js` without the exaggerated curve of the path view. The scan and the trail are drawn by `pointLayer.js`, with points that add their light.
 
 ### Time and frames
@@ -461,23 +465,22 @@ The path is drawn by `routeLayer.js` without the exaggerated curve of the path v
 - The display time is the stamp of the video frame on screen. While the layout is shown the playout clock also observes the scan topic. Without a video, and on simulated data, `sceneClock.js` follows the newest grid smoothly, at least 100 ms behind the newest scan.
 - Poses are interpolated between samples. Past the newest one a pose carries on at its last speed for 100 ms and is then held.
 - In a frame fixed to the floor a scan is shown only with a pose for its stamp. A scan more than 500 ms from the display time is not drawn.
-- In a frame that moves with the robot there is no trail and its control is disabled. The trail is cleared when the frame or the map's start stamp changes and when the pose jumps more than 1 m.
+- In a frame that moves with the robot there is no trail and its control is disabled. The trail is cleared when the frame or the map's start stamp changes and when the pose jumps more than 1 m between two messages. It goes on while another layout is shown or the page is hidden, and starts when the 3D layout is first shown.
 
 ### Load
 
 The scan stream is open only while the layout is shown and the page is visible. The page uses `fusion/lidar`, or `lidar/points` when only that one is published.
 
-| Level | Largest pixel density | Glow | Room points |
-|---|---|---|---|
-| 0 | 2 | Yes | All |
-| 1 | 1.5 | Yes | All |
-| 2 | 1 | Yes | All |
-| 3 | 1 | No | All |
-| 4 | 1 | No | Half |
+| Level | Largest pixel density | Glow |
+|---|---|---|
+| 0 | 2 | Yes |
+| 1 | 1.5 | Yes |
+| 2 | 1 | Yes |
+| 3, 4 | 1 | No |
 
-The page starts at level 0 and goes to the next level that looks different on the screen when frames take more than 33 ms on average for two seconds. It never goes back. `?quality=` holds a level. The levels carry the share of room points for the scan worker; no room is drawn.
+The page starts at level 0 and goes to the next level that looks different on the screen when frames take more than 33 ms on average for two seconds. It never goes back. The first 5 seconds after the layout is shown, or after the page becomes visible again, are not measured. When frames are 33 to 40 ms apart, seven frames are left undrawn: if they still come 1/30 s apart, that is the refresh interval of the display, and the limit becomes 1.1 times that interval until the layout or the page is hidden. `?quality=` holds a level.
 
-Without WebGL 2, while the context is lost, or when a shader does not compile, the page shows the side by side layout with a note, and the saved layout stays 3D.
+Without WebGL 2, while the context is lost, or when a shader does not compile, the page shows the side by side layout with a note, and the saved layout stays 3D. The same happens, until the page is loaded again, when the 3D modules do not load, or when starting or drawing the view throws an error.
 
 ### Robot model
 

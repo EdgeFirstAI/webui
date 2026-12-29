@@ -70,7 +70,8 @@ export function checkGoalClick(point, { settings, gridInfoFrame, pose, view = 'm
  * @param {{view: ('map'|'path'|'scene'), x: number, y: number,
  *   drawn: ({toWorld: function(number, number): {x: number, y: number}}|
  *   {floorAt: function(number, number): ({x: number, y: number}|null)}|null)}} click Canvas position in the units
- *   the view was drawn in; drawn is what drawMap (view 'map'), drawPath (view 'path') or the 3D view's draw (view 'scene') returned for that view.
+ *   the view was drawn in; drawn is what drawMap (view 'map'), drawPath (view 'path') or the 3D view's
+ *   draw (view 'scene') returned for that view.
  * @param {{viewModel: (object|null), settings: object}} context The view model the view was drawn from; settings as
  *   for viewWedge.
  * @returns {{ok: true, goal: {frameId: string, x: number, y: number}}|{ok: false, reason: string}} goal is the

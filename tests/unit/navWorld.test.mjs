@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { castScan } from '../../src/js/mockCloud.js'
 import {
     createWorld, STEP_MS, EPOCH_SEC, UNCLASSIFIED, MODEL_LABELS, FOOTPRINT_CLEAR_M,
 } from '../../src/js/navWorld.js'
@@ -241,6 +242,7 @@ test('a person in the shadow of another gives no points', () => {
 
 test('every message encodes with its codec', () => {
     const world = createWorld(makeScene({ gridFrameId: 'odom', robot: { speed: 1, waypoints: [{ x: 0, y: 0 }, { x: 0, y: 1 }] } }))
+    world.castScans(castScan)
     const keys = new Set()
     for (let i = 0; i < 31; i++) {
         for (const { key, message } of world.step()) {
@@ -551,7 +553,9 @@ test('a released stop with no goal leaves no reason, and a held stop wins over p
 })
 
 test('the whole scan has the fields of the fusion topic, in the frame of the sensor', () => {
-    const [messages] = steps(createWorld(makeScene()), 1)
+    const world = createWorld(makeScene())
+    world.castScans(castScan)
+    const [messages] = steps(world, 1)
     const scan = find(messages, 'fusion/lidar')
     assert.equal(scan.header.frameId, 'lidar')
     assert.deepEqual(scan.header.stamp, find(messages, 'costmap/costmap').header.stamp)
@@ -559,10 +563,14 @@ test('the whole scan has the fields of the fusion topic, in the frame of the sen
     assert.ok(scan.points.length > 5000)
 })
 
-test('reading the whole scan changes nothing else the world publishes', () => {
-    const run = (read) => steps(createWorld(makeScene()), 5).map((messages) => {
-        if (read) assert.ok(find(messages, 'fusion/lidar').points.length > 0)
-        return messages.filter((m) => m.key !== 'fusion/lidar').map((m) => m.message)
-    })
-    assert.deepEqual(run(true), run(false))
+test('publishing the whole scan changes nothing else the world publishes', () => {
+    const run = (cast) => {
+        const world = createWorld(makeScene())
+        world.castScans(cast)
+        return steps(world, 5).map((messages) => {
+            assert.equal((find(messages, 'fusion/lidar')?.points.length ?? 0) > 0, cast !== null)
+            return messages.filter((m) => m.key !== 'fusion/lidar').map((m) => m.message)
+        })
+    }
+    assert.deepEqual(run(castScan), run(null))
 })

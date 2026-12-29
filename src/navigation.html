@@ -382,8 +382,13 @@
             background-color: var(--color-nav-3d-background);
         }
 
-        .nav-scene .nav-notes {
-            top: 60px;
+        .nav-notes-3d {
+            display: none;
+            position: relative;
+            grid-area: view;
+            align-self: start;
+            inset: auto;
+            margin: 60px 16px 0;
         }
 
         .nav-scene-bar {
@@ -569,10 +574,13 @@
             box-shadow: 0 4px 12px var(--color-shadow);
         }
 
-        #navigation-root[data-layout="3d"][data-main="scene"] .nav-path .nav-notes,
-        #navigation-root[data-layout="3d"][data-main="path"] .nav-scene .nav-notes,
+        #navigation-root[data-layout="3d"] .nav-path .nav-notes,
         #navigation-root[data-layout="3d"][data-main="path"] .nav-scene-bar {
             display: none;
+        }
+
+        #navigation-root[data-layout="3d"] .nav-notes-3d {
+            display: flex;
         }
 
         #navigation-root[data-layout="3d"] #navigation-button-swap {
@@ -609,7 +617,7 @@
                     <div class="nav-banner" data-banner="state" data-testid="navigation-banner-state" role="status" hidden></div>
                     <div class="nav-note nav-note-advisory" data-banner="advisory" data-testid="navigation-note-advisory" role="status" hidden></div>
                     <div class="nav-note nav-note-advisory" data-banner="controller" data-testid="navigation-note-controller" role="status" hidden></div>
-                    <div id="navigation-note-pinhole" class="nav-note" data-testid="navigation-note-pinhole" hidden>Lens distortion not applied: the overlay is approximate toward the image edges</div>
+                    <div class="nav-note" data-note="pinhole" data-testid="navigation-note-pinhole" hidden>Lens distortion not applied: the overlay is approximate toward the image edges</div>
                     <div class="nav-note" data-note="frames" data-testid="navigation-note-frames" hidden></div>
                 </div>
                 <div id="navigation-panel-figures" data-testid="navigation-panel-figures"></div>
@@ -649,17 +657,18 @@
                         </ul>
                     </details>
                 </div>
-                <div class="nav-notes">
-                    <div class="nav-banner nav-banner-warning" data-banner="obstructed" data-testid="navigation-banner-obstructed-3d" role="alert" hidden>Sensor obstructed: something close to the module is blocking its view</div>
-                    <div class="nav-banner" data-banner="state" data-testid="navigation-banner-state-3d" role="status" hidden></div>
-                    <div class="nav-note nav-note-advisory" data-banner="advisory" data-testid="navigation-note-advisory-3d" role="status" hidden></div>
-                    <div class="nav-note nav-note-advisory" data-banner="controller" data-testid="navigation-note-controller-3d" role="status" hidden></div>
-                    <div class="nav-note" data-note="map" data-testid="navigation-note-map-3d" role="status" hidden>Map stale</div>
-                    <div id="navigation-note-scan" class="nav-note" data-testid="navigation-note-scan" role="status" hidden>No live scan</div>
-                    <div id="navigation-note-camera" class="nav-note" data-testid="navigation-note-camera" role="status" hidden>No camera</div>
-                    <div class="nav-note" data-note="frames" data-testid="navigation-note-frames-3d" hidden></div>
-                </div>
             </section>
+            <div class="nav-notes nav-notes-3d">
+                <div class="nav-banner nav-banner-warning" data-banner="obstructed" data-testid="navigation-banner-obstructed-3d" role="alert" hidden>Sensor obstructed: something close to the module is blocking its view</div>
+                <div class="nav-banner" data-banner="state" data-testid="navigation-banner-state-3d" role="status" hidden></div>
+                <div class="nav-note nav-note-advisory" data-banner="advisory" data-testid="navigation-note-advisory-3d" role="status" hidden></div>
+                <div class="nav-note nav-note-advisory" data-banner="controller" data-testid="navigation-note-controller-3d" role="status" hidden></div>
+                <div class="nav-note" data-note="map" data-testid="navigation-note-map-3d" role="status" hidden>Map stale</div>
+                <div id="navigation-note-scan" class="nav-note" data-testid="navigation-note-scan" role="status" hidden>No live scan</div>
+                <div id="navigation-note-camera" class="nav-note" data-testid="navigation-note-camera" role="status" hidden>No camera</div>
+                <div class="nav-note" data-note="pinhole" data-testid="navigation-note-pinhole-3d" hidden>Lens distortion not applied: the overlay is approximate toward the image edges</div>
+                <div class="nav-note" data-note="frames" data-testid="navigation-note-frames-3d" hidden></div>
+            </div>
             <button type="button" id="navigation-button-swap" class="nav-control" data-testid="navigation-button-swap" title="Swap the 3D view and the path view">Swap</button>
             <aside class="nav-panel nav-side" aria-label="Robot, goal, layout, layers and obstacles">
                 <div id="navigation-panel-mode" data-testid="navigation-panel-mode">
@@ -685,7 +694,7 @@
                         <option value="inset">Map inset</option>
                         <option value="3d">3D</option>
                     </select>
-                    <p id="navigation-note-3d" class="nav-hint" data-testid="navigation-note-3d" role="status" hidden>3D needs WebGL 2, which is not available here. Side by side is shown.</p>
+                    <p id="navigation-note-3d" class="nav-hint" data-testid="navigation-note-3d" role="status" hidden></p>
                 </div>
                 <div class="nav-layers">
                     <h2>Layers</h2>

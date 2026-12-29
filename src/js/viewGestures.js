@@ -14,8 +14,8 @@ const PX_PER_LINE = 16
  * @returns {{down: function(object): boolean, move: function(object): void, up: function(object): void,
  *   cancel: function(object): void, wheel: function(object): void}}
  *   Each takes the DOM event of its name. down returns whether the press counts; only the primary button does. A
- *   press that isClick has refused at any time, or during which a second pointer was down, is no
- *   click.
+ *   press that isClick has refused at any time, or during which a second pointer was down or the wheel turned, is
+ *   no click.
  */
 export function createViewGestures({ onOrbit, onZoom, onClick }) {
     const pointers = new Map()
@@ -60,6 +60,7 @@ export function createViewGestures({ onOrbit, onZoom, onClick }) {
             release(event)
         },
         wheel({ deltaY, deltaMode }) {
+            if (start) start.clicking = false
             onZoom(Math.exp(deltaY * (deltaMode === 0 ? 1 : PX_PER_LINE) * ZOOM_PER_PX))
         },
     }

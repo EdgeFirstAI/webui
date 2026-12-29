@@ -16,12 +16,12 @@ import { SCAN_TOPICS, scanUrl } from './scanTopic.js'
  *   the scan to show, in the grid's frame, when it changes.
  * @param {function(string, number): void} options.onArrived Called with the topic and stamp of each scan received.
  * @returns {{show: function(): void, hide: function(): void, view: function(object, object): void,
- *   settings: function(object): void, pageHidden: function(): void, topic: string, frameId: (string|null), newestMs: (number|null),
- *   shown: boolean}}
+ *   settings: function(object): void, topic: string, frameId: (string|null), newestMs: (number|null), shown: boolean}}
  *   show opens the stream and hide closes it. view({displayMs, frame, floorZ, mapStampMs}, tracks) asks for the
  *   scan at a display time, with the poses from createTfTracks that the worker does not have yet. settings takes
- *   the fields of the worker's `settings` that changed. pageHidden tells the worker that the page was hidden.
- *   frameId is the frame of the newest scan received. newestMs is the stamp of the newest scan received since the stream was opened, null before one.
+ *   the fields of the worker's `settings` that changed.
+ *   frameId is the frame of the newest scan received. newestMs is the stamp of the newest scan received since the
+ *   stream was opened, null before one.
  */
 export function createScanFeed({ createWorker, topicWatch, subscribe, location, onScan, onArrived }) {
     let worker = null
@@ -61,9 +61,9 @@ export function createScanFeed({ createWorker, topicWatch, subscribe, location, 
     return {
         show() {
             if (shown) return
+            if (!worker) start()
             shown = true
             newestMs = null
-            if (!worker) start()
             if (watch) watch.start()
             else unsubscribe = subscribe(topic, (buffer) => worker.postMessage({ type: 'message', buffer }, [buffer]))
         },
@@ -93,9 +93,6 @@ export function createScanFeed({ createWorker, topicWatch, subscribe, location, 
             if (news.length === 0) return
             Object.assign(settings, changed)
             worker?.postMessage({ type: 'settings', ...Object.fromEntries(news) })
-        },
-        pageHidden() {
-            if (shown) worker.postMessage({ type: 'hidden' })
         },
         get topic() {
             return topic

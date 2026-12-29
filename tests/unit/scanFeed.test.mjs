@@ -146,10 +146,16 @@ test('settings are sent to the worker, and again to one made later', () => {
     assert.deepEqual(posted('settings'), [{ type: 'settings', quality: 2 }, { type: 'settings', quality: 3 }])
 })
 
-test('a hidden page is told to the worker before the stream closes', () => {
-    const { feed, workers } = make()
-    feed.pageHidden()
-    feed.show()
-    feed.pageHidden()
-    assert.deepEqual(workers[0].posted.map((m) => m.type), ['open', 'hidden'])
+test('a worker that cannot be made leaves the feed closed', () => {
+    const feed = createScanFeed({
+        createWorker: () => { throw new Error('no worker') },
+        topicWatch: null,
+        subscribe: () => assert.fail('subscribed'),
+        location: { protocol: 'http:', host: 'device' },
+        onScan() {},
+        onArrived() {},
+    })
+    assert.throws(feed.show)
+    assert.equal(feed.shown, false)
+    feed.hide()
 })

@@ -1,9 +1,7 @@
 // Copyright (C) 2025 Au-Zone Technologies Inc. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
+import { TF_HOLD_MS } from './navState.js'
 import { composePoses, createPoseTrack, invertPose } from './poseTrack.js'
-
-/** How long after its stamp a `tf` transform stands, in ms. */
-export const TF_HOLD_MS = 1000
 
 const poseOf = ({ x, y, z }, r) => {
     const length = Math.hypot(r.x, r.y, r.z, r.w) || 1

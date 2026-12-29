@@ -10,7 +10,7 @@ export const SCAN_TOPICS = Object.freeze(['fusion/lidar', 'lidar/points'])
 const SERVICES = { 'fusion/lidar': 'fusion', 'lidar/points': 'lidarpub' }
 
 /**
- * Address of a scan topic's stream. The format of the stream is chosen here.
+ * Address of a scan topic's stream.
  * @param {string} topic One of SCAN_TOPICS.
  * @param {{protocol: string, host: string}} location The page's location.
  * @returns {string} Absolute WebSocket address.

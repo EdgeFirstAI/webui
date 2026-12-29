@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { QUALITY_LEVELS, createQuality, qualityParam } from '../../src/js/navQuality.js'
+import { QUALITY_LEVELS, SETTLE_MS, SLOW_FRAME_MS, createQuality, qualityParam } from '../../src/js/navQuality.js'
 
 /** Runs frames of frameMs for a time, from startMs; returns the time of the last. */
 function run(quality, startMs, forMs, frameMs) {
@@ -26,28 +26,100 @@ test('it starts at the density of the screen, up to 2, with glow', () => {
     assert.equal(createQuality({ screenDensity: () => 1.25 }).settings.density, 1.25)
 })
 
+/** A quality past its settling time, and the time of its last frame. */
+function settled(screenDensity = 2, frameMs = 1000 / 60) {
+    const quality = createQuality({ screenDensity: () => screenDensity })
+    return { quality, t: run(quality, 0, SETTLE_MS, frameMs) }
+}
+
+/**
+ * Runs frames on a display of a refresh interval, each drawn one taking drawMs.
+ * @returns {{t: number, undrawn: number}} The time of the last frame and the frames not drawn.
+ */
+function display(quality, startMs, forMs, { refreshMs, drawMs }) {
+    let t = startMs
+    let undrawn = 0
+    while (t < startMs + forMs) {
+        const drawn = quality.frame(t)
+        if (!drawn) undrawn++
+        t += refreshMs * Math.max(1, Math.ceil((drawn ? drawMs : 1) / refreshMs))
+    }
+    return { t, undrawn }
+}
+
 test('two seconds of slow frames lower it one level, and fast ones never raise it', () => {
-    const quality = createQuality({ screenDensity: () => 2 })
-    let t = run(quality, 0, 1900, 50)
+    const { quality, t: start } = settled()
+    let t = run(quality, start + 50, 1500, 50)
     assert.equal(quality.level, 0)
-    t = run(quality, t + 50, 200, 50)
+    t = run(quality, t + 50, 700, 50)
     assert.equal(quality.level, 1)
     run(quality, t + 10, 20000, 10)
     assert.equal(quality.level, 1)
 })
 
-test('frames of 33 ms on average leave it alone, even with one slow frame', () => {
+test('the limit is an average of 33 ms between frames', () => {
+    assert.equal(SLOW_FRAME_MS, 33)
+    for (const [frameMs, tried] of [[33, false], [33.2, true]]) {
+        const { quality, t } = settled(2, frameMs)
+        let undrawn = 0
+        for (let at = t + frameMs; at < t + 4000; at += frameMs) if (!quality.frame(at)) undrawn++
+        assert.equal(undrawn > 0, tried)
+    }
+})
+
+test('a steady 60 frames a second leaves it alone and draws every one', () => {
+    const quality = createQuality({ screenDensity: () => 1 })
+    assert.equal(display(quality, 0, 60000, { refreshMs: 1000 / 60, drawMs: 8 }).undrawn, 0)
+    assert.equal(quality.level, 0)
+})
+
+test('a display of 30 frames a second with time to spare leaves it alone', () => {
+    const quality = createQuality({ screenDensity: () => 1 })
+    const { undrawn } = display(quality, 0, 60000, { refreshMs: 1000 / 30, drawMs: 8 })
+    assert.equal(quality.level, 0)
+    assert.ok(undrawn > 0 && undrawn < 10, `${undrawn}`)
+})
+
+test('30 frames a second on a faster display lowers it, as drawing is what takes the time', () => {
     const quality = createQuality({ screenDensity: () => 2 })
-    let t = run(quality, 0, 5000, 33)
-    t = run(quality, t + 16, 1000, 16)
+    display(quality, 0, 8500, { refreshMs: 1000 / 60, drawMs: 20 })
+    assert.equal(quality.level, 1)
+})
+
+test('a display of 30 frames a second still lowers it when drawing misses frames', () => {
+    const quality = createQuality({ screenDensity: () => 2 })
+    const { t } = display(quality, 0, 10000, { refreshMs: 1000 / 30, drawMs: 8 })
+    assert.equal(quality.level, 0)
+    display(quality, t, 2500, { refreshMs: 1000 / 30, drawMs: 40 })
+    assert.equal(quality.level, 1)
+})
+
+test('a busy spell of 2.6 s at the start leaves it alone', () => {
+    const quality = createQuality({ screenDensity: () => 1 })
+    let t = run(quality, 0, 1000, 1000 / 60)
+    t = run(quality, t + 100, 2600, 100)
+    run(quality, t + 17, 20000, 1000 / 60)
+    assert.equal(quality.level, 0)
+})
+
+test('a busy spell of 2.6 s in the middle lowers it once', () => {
+    const { quality, t: start } = settled()
+    let t = run(quality, start + 17, 5000, 1000 / 60)
+    t = run(quality, t + 100, 2600, 100)
+    run(quality, t + 17, 20000, 1000 / 60)
+    assert.equal(quality.level, 1)
+})
+
+test('one slow frame leaves it alone', () => {
+    const { quality, t } = settled()
     quality.frame(t + 400)
     run(quality, t + 416, 5000, 16)
     assert.equal(quality.level, 0)
 })
 
 test('levels that change nothing on the screen are skipped', () => {
-    const quality = createQuality({ screenDensity: () => 1 })
-    run(quality, 0, 2100, 50)
+    const { quality, t } = settled(1)
+    run(quality, t + 50, 2100, 50)
     assert.equal(quality.level, 3)
     assert.equal(quality.settings.glow, false)
 })
@@ -58,14 +130,21 @@ test('it stops at the last level', () => {
     assert.equal(quality.level, 4)
 })
 
-test('time without frames does not count as a slow frame', () => {
-    const quality = createQuality({ screenDensity: () => 2 })
-    const t = run(quality, 0, 1500, 16)
-    quality.frame(t + 60000)
-    run(quality, t + 60016, 1500, 16)
-    assert.equal(quality.level, 0)
+test('a hidden tab does not count, nor do the first seconds after it', () => {
+    const { quality, t: start } = settled()
+    let t = run(quality, start + 50, 1500, 50)
     quality.pause()
-    quality.frame(t + 63000)
+    t = run(quality, t + 60000, SETTLE_MS - 200, 100)
+    t = run(quality, t + 17, 5000, 1000 / 60)
+    assert.equal(quality.level, 0)
+    run(quality, t + 100, 2600, 100)
+    assert.equal(quality.level, 1)
+})
+
+test('a second without frames starts the measurement again', () => {
+    const { quality, t: start } = settled()
+    const t = run(quality, start + 50, 1500, 50)
+    run(quality, t + 1000, 1500, 50)
     assert.equal(quality.level, 0)
 })
 

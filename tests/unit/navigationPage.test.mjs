@@ -1,0 +1,246 @@
+// Copyright (C) 2025 Au-Zone Technologies Inc. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { createLayout3d } from '../../src/js/layout3d.js'
+import { createNavState, STATE_KEYS } from '../../src/js/navState.js'
+import { REASON_CODE } from '../../src/js/vocabulary.js'
+import { openPage } from './fixtures/page.mjs'
+
+const SCRIPTS = new URL('../../src/js/', import.meta.url)
+const DEFAULT_MODULES = [
+    'Cdr.js', 'StampBuffer.js', 'driveMode.js', 'frameTree.js', 'goalCheck.js', 'goalRoute.js', 'gridImage.js', 'liveTransport.js',
+    'mapGeometry.js', 'mapView.js', 'mockBackground.js', 'mockTransport.js', 'navBackdrop.js', 'navCodec.js', 'navDemoBar.js',
+    'navGoal.js', 'navObstacles.js', 'navPanels.js', 'navPlanner.js', 'navReasons.js', 'navScenes.js', 'navSettings.js', 'navState.js',
+    'navWorld.js', 'navigation.js', 'operatorStop.js', 'pathView.js', 'plannerMessages.js', 'pointcloud2.js', 'projection.js',
+    'reconnectingSocket.js', 'ribbon.js', 'routeLayer.js', 'routeOverlay.js', 'routeStrip.js', 'stamp.js', 'statusWatch.js',
+    'three.js', 'topicSource.js', 'vocabulary.js',
+]
+
+function modulesOf(name, found = new Set()) {
+    if (found.has(name)) return found
+    found.add(name)
+    if (name === 'three.js') return found
+    const imports = /^(?:import|export)\s[^;'"]*?from\s+['"]\.\/([^'"]+)['"]|^import\s+['"]\.\/([^'"]+)['"]/gm
+    for (const [, from, bare] of readFileSync(new URL(name, SCRIPTS), 'utf8').matchAll(imports)) modulesOf(from ?? bare, found)
+    return found
+}
+
+const REQUESTS = [
+    'DELETE /api/navigation/goal', 'POST /api/navigation/stop', 'DELETE /api/navigation/stop', 'POST /api/navigation/mode',
+]
+
+async function open3d(options = {}) {
+    const page = await openPage({ ...options, query: `&layout=3d${options.query ?? ''}` })
+    await page.loaded()
+    return page
+}
+
+/** Runs body with console.error kept quiet. */
+async function quietly(body) {
+    const { error } = console
+    console.error = () => {}
+    try {
+        return await body()
+    } finally {
+        console.error = error
+    }
+}
+
+/** Changes what the page's state reports. */
+function report(page, change) {
+    const { state } = page.debug
+    const { view } = state
+    state.view = (displayMs) => {
+        const vm = view(displayMs)
+        return { ...vm, ...change(vm) }
+    }
+}
+
+function choose(page, layout) {
+    const select = page.get('navigation-select-layout')
+    select.value = layout
+    select.dispatch('change')
+}
+
+function hide(page, hidden) {
+    page.document.hidden = hidden
+    page.document.dispatch('visibilitychange')
+}
+
+const swap = (page) => page.get('navigation-button-swap').dispatch('click')
+const root = (page) => page.document.getElementById('navigation-root')
+
+test('the page loads the modules of its first layouts only', () => {
+    assert.deepEqual([...modulesOf('navigation.js')].sort(), DEFAULT_MODULES)
+})
+
+test('the 3D view is made when its layout is chosen, and not before', async () => {
+    const page = await openPage()
+    await page.run(500)
+    assert.equal(page.debug.layout3d, null)
+    assert.equal(page.workers.length, 0)
+    choose(page, '3d')
+    await page.loaded()
+    await page.run(500)
+    assert.equal(page.debug.layout3d.working, true)
+    assert.equal(page.workers.length, 1)
+    assert.equal(page.shown(page.get('navigation-canvas-3d')), true)
+})
+
+const NOTES = [
+    ['navigation-banner-obstructed-3d', () => ({ sensorObstructed: true }), /Sensor obstructed/],
+    ['navigation-banner-state-3d', () => ({ plannerState: 'stale' }), /./],
+    ['navigation-note-advisory-3d', (vm) => ({ plannerState: 'planning', status: { ...vm.status, advisories: [{ code: REASON_CODE.UNSEEN_AHEAD, value: 1, detail: '' }] } }), /./],
+    ['navigation-note-controller-3d', () => ({ controllerState: 'stale', controllerStatus: {} }), /./],
+    ['navigation-note-map-3d', () => ({ mapStale: true }), /Map stale/],
+    ['navigation-note-scan', () => ({}), /No live scan/, (page) => page.debug.transport.castScans(null)],
+    ['navigation-note-camera', () => ({ camera: null }), /No camera/],
+    ['navigation-note-pinhole-3d', (vm) => ({ camera: { ...vm.camera, distorted: true } }), /Lens distortion/],
+    ['navigation-note-frames-3d', () => ({ missingFrames: [['odom', 'lidar']] }), /No transform from lidar to odom/],
+    ['navigation-note-trail', (vm) => ({ grid: { ...vm.grid, header: { ...vm.grid.header, frameId: 'base_footprint' } } }), /odometry/],
+]
+
+for (const [id, change, text, before = () => {}] of NOTES) {
+    test(`${id} shows with either view as the main one`, async () => {
+        const page = await open3d({ query: '&scene=turning' })
+        report(page, () => ({ controllerState: 'absent', controllerStatus: null }))
+        await page.run(1500)
+        assert.equal(page.shown(page.get(id)), false)
+        before(page)
+        report(page, change)
+        await page.run(1500)
+        for (const main of ['scene', 'path', 'scene']) {
+            assert.equal(root(page).dataset.main, main)
+            const note = page.get(id)
+            assert.equal(page.shown(note), true, main)
+            assert.match(note.textContent, text)
+            swap(page)
+            await page.run(100)
+        }
+    })
+}
+
+test('the notes that can show with the 3D layout are the ones listed', async () => {
+    const page = await open3d()
+    await page.run(200)
+    const all = page.document.querySelectorAll('[data-testid]').filter((e) => /^navigation-(note|banner)-/.test(e.dataset.testid))
+    for (const note of all) note.hidden = false
+    const shown = all.filter(page.shown).map((e) => e.dataset.testid)
+    assert.deepEqual(shown.sort(), ['navigation-note-3d', ...NOTES.map(([id]) => id)].sort())
+})
+
+const FAILURES = [
+    ['the canvas throws', { webgl: 'throws' }, () => {}],
+    ['the worker cannot be made', { workerThrows: true }, () => {}],
+    ['drawing throws', {}, (page) => {
+        page.debug.layout3d.nav3d.trail.update = () => { throw new Error('no trail') }
+    }],
+]
+
+for (const [name, options, breakIt] of FAILURES) {
+    test(`when ${name} the page goes on side by side with working controls`, () => quietly(async () => {
+        const page = await open3d({ ...options, query: '&scene=turning' })
+        breakIt(page)
+        await page.run(1500)
+        assert.equal(page.debug.layout3d, null)
+        assert.equal(root(page).dataset.layout, 'split')
+        const note = page.get('navigation-note-3d')
+        assert.equal(page.shown(note), true)
+        assert.match(note.textContent, /Side by side is shown/)
+        assert.equal(page.shown(page.get('navigation-canvas-map')), true)
+        assert.ok(page.debug.mapView)
+
+        page.get('navigation-button-clear-goal').dispatch('click')
+        await page.run(100)
+        page.get('navigation-button-stop').dispatch('click')
+        await page.run(500)
+        assert.equal(page.shown(page.get('navigation-button-release-stop')), true)
+        page.get('navigation-button-release-stop').dispatch('click')
+        await page.run(500)
+        assert.equal(page.shown(page.get('navigation-button-release-stop')), false)
+        const pressed = (mode) => page.document.querySelector(`[data-drive-mode="${mode}"]`).getAttribute('aria-pressed') === 'true'
+        const mode = pressed('drive') ? 'preview' : 'drive'
+        page.document.querySelector(`[data-drive-mode="${mode}"]`).dispatch('click')
+        await page.run(500)
+        assert.equal(pressed(mode), true)
+        assert.deepEqual(page.requests.map(({ method, path }) => `${method} ${path}`), REQUESTS)
+
+        report(page, () => ({ sensorObstructed: true }))
+        await page.run(100)
+        assert.equal(page.shown(page.get('navigation-banner-obstructed')), true)
+    }))
+}
+
+test('without WebGL 2 the note says so', () => quietly(async () => {
+    const page = await open3d({ webgl: 'none' })
+    await page.run(200)
+    assert.equal(root(page).dataset.layout, 'split')
+    assert.match(page.get('navigation-note-3d').textContent, /needs WebGL 2/)
+}))
+
+test('leaving the layout or hiding the page closes the scan stream, and coming back opens it', async () => {
+    const page = await open3d()
+    await page.run(500)
+    const [worker] = page.workers
+    const { scanFeed } = page.debug.layout3d
+    for (const [change, away, here] of [[choose, 'split', '3d'], [hide, true, false]]) {
+        change(page, away)
+        assert.equal(scanFeed.shown, false)
+        assert.equal(worker.posted.at(-1).type, 'close')
+        const sent = worker.posted.length
+        await page.run(500, { drawing: !page.document.hidden })
+        assert.equal(worker.posted.length, sent)
+        change(page, here)
+        await page.run(500)
+        assert.equal(scanFeed.shown, true)
+        assert.ok(worker.posted.slice(sent).some((m) => m.type === 'message'))
+    }
+    assert.equal(page.workers.length, 1)
+})
+
+for (const [name, leave, back] of [
+    ['another layout shows', (page) => choose(page, 'split'), (page) => choose(page, '3d')],
+    ['the page is hidden', (page) => hide(page, true), (page) => hide(page, false)],
+]) {
+    test(`the trail goes on while ${name}`, async () => {
+        const page = await open3d({ query: '&scene=robot' })
+        await page.run(3000)
+        const { trail } = page.debug.layout3d.nav3d
+        const before = trail.count
+        const start = [...trail.positions.slice(0, 2)]
+        leave(page)
+        await page.run(4000, { drawing: !page.document.hidden })
+        back(page)
+        await page.run(1500)
+        assert.ok(trail.count > before + 1 / 0.06, `${before} to ${trail.count}`)
+        assert.deepEqual([...trail.positions.slice(0, 2)], start)
+        for (let i = 1; i < trail.count; i++) {
+            const [ax, ay, , bx, by] = trail.positions.slice(i * 3 - 3)
+            assert.ok(Math.hypot(ax - bx, ay - by) < 0.2)
+        }
+    })
+}
+
+test('the clock of the video gets the stamps of the scans, until the layout is left', async () => {
+    const page = await openPage()
+    const { source, transport } = page.debug
+    const state = createNavState({ now: source.now })
+    for (const key of STATE_KEYS) source.subscribe(key, (bytes) => state.ingest(key, bytes))
+    const canvas = page.get('navigation-canvas-3d')
+    const observed = []
+    const forgotten = []
+    const layout = createLayout3d({
+        canvas, viewpointButtons: [], transport, source, state, quality: null, still: () => true,
+        video: { observe: (topic, stampMs) => observed.push([topic, stampMs]), forget: (topic) => forgotten.push(topic), displayStampMs: () => null },
+        onWorking() {}, onGoal() {},
+    })
+    layout.show()
+    await page.run(500)
+    assert.ok(observed.length > 1)
+    assert.ok(observed.every(([topic, stampMs]) => topic === 'fusion/lidar' && stampMs > 0))
+    assert.deepEqual(forgotten, [])
+    layout.hide()
+    assert.deepEqual(forgotten, ['fusion/lidar'])
+})

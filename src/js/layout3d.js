@@ -1,0 +1,222 @@
+// Copyright (C) 2025 Au-Zone Technologies Inc. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+import { castScan } from './mockCloud.js'
+import { createNav3d } from './nav3d.js'
+import { BASE_FRAME } from './navState.js'
+import { createQuality, qualityParam } from './navQuality.js'
+import { headingOf } from './poseTrack.js'
+import { loadRobotModel } from './robotModel.js'
+import { createScanFeed } from './scanFeed.js'
+import { createScanTopicWatch } from './scanTopic.js'
+import { createSceneClock } from './sceneClock.js'
+import { moduleAt } from './scenePose.js'
+import { DISCONTINUITY_MS, stampToMs } from './stamp.js'
+import { createTfTracks } from './tfTracks.js'
+import { createViewGestures } from './viewGestures.js'
+
+const TOPIC_STATUS_TIMEOUT_MS = 5000
+const ROBOT_MODEL_URL = '/models/robot.json'
+/** Time between two drawn places of the module past which the poses received between them join the trail, ms. */
+const TRAIL_GAP_MS = 250
+
+async function fetchStatus(url) {
+    try {
+        const reply = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(TOPIC_STATUS_TIMEOUT_MS) })
+        return { status: reply.status, contentType: reply.headers.get('content-type'), body: await reply.text() }
+    } catch {
+        return null
+    }
+}
+
+/**
+ * The part of the Navigation page that only its 3D layout uses.
+ * @param {object} options
+ * @param {HTMLCanvasElement} options.canvas
+ * @param {Iterable<HTMLButtonElement>} options.viewpointButtons Buttons with a VIEWPOINTS name in `data-viewpoint`.
+ * @param {object} options.transport A live or simulated transport. A simulated one is made to publish scans.
+ * @param {{subscribe: function(string, function(ArrayBuffer): void): function(): void}} options.source
+ * @param {{observe: function(string, number): void, forget: function(string): void,
+ *   displayStampMs: function(): (number|null)}|null} options.video The camera's video, null without one.
+ * @param {object} options.state A createNavState that already receives the messages of `source`.
+ * @param {string|null} options.quality Text of the `quality` page parameter.
+ * @param {function(): boolean} options.still Whether to draw without motion of its own.
+ * @param {function(): void} options.onWorking Called when `working` changes.
+ * @param {function({view: string, x: number, y: number, drawn: (object|null)}): void} options.onGoal Takes a click
+ *   as goalFromClick does.
+ * @returns {object}
+ *   `working` is createNav3d's. `show()` opens the scan stream and `hide()` closes it; both may be repeated.
+ *   `displayStampMs(timeMs)` is the stamp to draw at a page time: the video's, or without one the scene clock's.
+ *   `draw(viewModel, displayMs, timeMs, settings, colors)` draws a frame. `resize(widthPx, heightPx)` sets the
+ *   canvas's size in CSS pixels. `reset(state)` starts again with another createNavState. `scanShown` is whether
+ *   the last frame had a scan and `trailAvailable` whether the grid's frame allows a trail. The trail goes on while
+ *   the layout is hidden. `nav3d`, `quality`, `scanFeed` and `view`, the last frame's floorAt, are the parts.
+ */
+export function createLayout3d({
+    canvas, viewpointButtons, transport, source, video, state, quality: qualityText, still, onWorking, onGoal,
+}) {
+    const quality = createQuality({ screenDensity: () => window.devicePixelRatio, pinned: qualityParam(qualityText) })
+    const clock = createSceneClock()
+    const nav3d = createNav3d(canvas, { quality, still, onWorking })
+    let tracks = null
+    let floor = { frameId: null, mapStampMs: null, floorZ: 0 }
+    let view = null
+    let poses = { revision: 0, waiting: [] }
+    let trailMs = -Infinity
+
+    transport.castScans?.(castScan)
+
+    const scanFeed = createScanFeed({
+        createWorker: () => new Worker(new URL('./scanWorker.js', import.meta.url), { type: 'module' }),
+        topicWatch: transport.kind === 'mock' ? null : (onTopic) => createScanTopicWatch({
+            fetchStatus,
+            serviceStatuses: () => window.serviceCache?.serviceStatuses ?? null,
+            onTopic,
+        }),
+        subscribe: source.subscribe,
+        location: window.location,
+        onScan(scan) {
+            const sensor = floor.frameId ? tracks.poseAt(floor.frameId, scanFeed.frameId, scan.stampMs) : null
+            nav3d.showScan(scan, sensor?.p ?? null)
+        },
+        onArrived: (topic, stampMs) => video?.observe(topic, stampMs),
+    })
+
+    function follow(next) {
+        state = next
+        tracks = createTfTracks()
+        state.followTransforms(tracks)
+        poses = { revision: 0, waiting: [] }
+        trailMs = -Infinity
+    }
+
+    function takePoses() {
+        if (floor.frameId === null) return
+        const news = tracks.posesSince(floor.frameId, BASE_FRAME, poses.revision)
+        poses.revision = news.revision
+        poses.waiting.push(...news.poses)
+    }
+
+    function extendTrail(module, stampMs) {
+        nav3d.trail.update({ ...floor, module })
+        trailMs = stampMs
+    }
+
+    function passPoses(untilMs, extend) {
+        while (poses.waiting.length > 0 && poses.waiting[0].stampMs <= untilMs) {
+            const { stampMs, p, q } = poses.waiting.shift()
+            if (extend && stampMs > trailMs) extendTrail({ x: p[0], y: p[1], yaw: headingOf(q) }, stampMs)
+        }
+    }
+
+    function updateTrail(viewModel, module, displayMs) {
+        const frameId = viewModel.grid?.header.frameId ?? null
+        if (frameId !== floor.frameId || trailMs - displayMs > DISCONTINUITY_MS) {
+            poses = { revision: 0, waiting: [] }
+            trailMs = -Infinity
+        }
+        floor = { frameId, mapStampMs: viewModel.mapStampMs, floorZ: viewModel.floorZ }
+        if (displayMs === null) return
+        takePoses()
+        passPoses(displayMs, displayMs - trailMs > TRAIL_GAP_MS && trailMs !== -Infinity)
+        if (displayMs >= trailMs) extendTrail(module, displayMs)
+    }
+
+    source.subscribe('tf', () => {
+        if (scanFeed.shown) return
+        takePoses()
+        passPoses(Infinity, true)
+    })
+
+    function listen() {
+        const gestures = createViewGestures({
+            onOrbit: nav3d.viewpoint.orbit,
+            onZoom: nav3d.viewpoint.zoom,
+            onClick(clientX, clientY) {
+                const box = canvas.getBoundingClientRect()
+                onGoal({ view: 'scene', x: clientX - box.left, y: clientY - box.top, drawn: view })
+            },
+        })
+        canvas.addEventListener('pointerdown', (event) => {
+            if (gestures.down(event)) canvas.setPointerCapture(event.pointerId)
+        })
+        canvas.addEventListener('pointermove', gestures.move)
+        canvas.addEventListener('pointerup', gestures.up)
+        for (const name of ['pointercancel', 'lostpointercapture']) canvas.addEventListener(name, gestures.cancel)
+        canvas.addEventListener('wheel', (event) => {
+            event.preventDefault()
+            gestures.wheel(event)
+        }, { passive: false })
+        for (const button of viewpointButtons) {
+            button.addEventListener('click', () => {
+                nav3d.viewpoint.choose(button.dataset.viewpoint)
+                for (const other of viewpointButtons) other.setAttribute('aria-pressed', String(other === button))
+            })
+        }
+    }
+
+    follow(state)
+    listen()
+    loadRobotModel(new URL(ROBOT_MODEL_URL, window.location.href).href).then(nav3d.setModel)
+
+    function hide() {
+        if (!scanFeed.shown) return
+        scanFeed.hide()
+        video?.forget(scanFeed.topic)
+        clock.reset()
+        quality.pause()
+    }
+
+    return {
+        get working() {
+            return nav3d.working
+        },
+        get scanShown() {
+            return nav3d.scanShown
+        },
+        get trailAvailable() {
+            return nav3d.trail.available
+        },
+        get view() {
+            return view
+        },
+        nav3d,
+        quality,
+        scanFeed,
+        show: scanFeed.show,
+        hide,
+        displayStampMs(timeMs) {
+            const videoMs = video?.displayStampMs() ?? null
+            if (videoMs === null) return clock.at(timeMs, { gridMs: state.newestGridMs, scanMs: scanFeed.newestMs })
+            clock.reset()
+            return videoMs
+        },
+        draw(viewModel, displayMs, timeMs, settings, colors) {
+            const { grid, floorZ, mapStampMs } = viewModel
+            const frameId = grid?.header.frameId ?? null
+            const known = frameId !== null && displayMs !== null
+            const gridMs = grid ? stampToMs(grid.header.stamp.sec, grid.header.stamp.nanosec) : null
+            const base = known ? tracks.poseAt(frameId, BASE_FRAME, displayMs) : null
+            const place = {
+                module: moduleAt(viewModel, gridMs, displayMs, tracks, BASE_FRAME),
+                heightM: base ? base.p[2] - floorZ : null,
+                displayMs,
+            }
+            updateTrail(viewModel, place.module, displayMs)
+            const drawing = !known || quality.frame(timeMs)
+            if (known) {
+                scanFeed.settings({ quality: quality.level })
+                scanFeed.view({ displayMs, frame: frameId, floorZ, mapStampMs }, tracks)
+            }
+            if (drawing) view = nav3d.draw(viewModel, place, settings, colors, timeMs / 1000)
+        },
+        resize: nav3d.resize,
+        reset(next) {
+            follow(next)
+            clock.reset()
+            nav3d.reset()
+            if (!scanFeed.shown) return
+            scanFeed.hide()
+            scanFeed.show()
+        },
+    }
+}

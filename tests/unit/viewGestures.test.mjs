@@ -90,3 +90,26 @@ test('the wheel zooms in and out', () => {
     assert.ok(closer < 1 && farther > 1 && lines > 1)
     assert.ok(Math.abs(closer * farther - 1) < 1e-9)
 })
+
+test('a press during which the wheel turned is no click, and the next one is', () => {
+    const { gestures, event, named } = make()
+    gestures.down(event(100, 100))
+    gestures.wheel({ deltaY: -100, deltaMode: 0 })
+    gestures.up(event(100, 100))
+    assert.equal(named('click').length, 0)
+    assert.equal(named('zoom').length, 1)
+    gestures.down(event(100, 100))
+    gestures.up(event(100, 100))
+    assert.equal(named('click').length, 1)
+})
+
+test('two fingers held still are no click, whichever is lifted first', () => {
+    for (const order of [[1, 2], [2, 1]]) {
+        const { gestures, event, named } = make()
+        const at = { 1: event(100, 100, 1), 2: event(200, 100, 2) }
+        gestures.down(at[1])
+        gestures.down(at[2])
+        for (const id of order) gestures.up(at[id])
+        assert.equal(named('click').length, 0)
+    }
+})
