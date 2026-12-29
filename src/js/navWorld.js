@@ -3,9 +3,9 @@
 import { createPlanner } from './navPlanner.js'
 import { goalPoseMessage, plannerMessages, yawQuaternion } from './plannerMessages.js'
 import { gridFrame, inWedge } from './mapGeometry.js'
-import { AGE_NEVER, GRID_FIELD_TYPE, NO_CLASS } from './navCodec.js'
+import { AGE_NEVER, GRID_FIELD_TYPE, NO_CLASS, NO_REASON } from './navCodec.js'
 import { REMEMBERED_AGE_S } from './gridImage.js'
-import { POINT_FIELD_DATATYPE } from './vocabulary.js'
+import { CONTROLLER_MODE, CONTROLLER_VERDICT, POINT_FIELD_DATATYPE, REASON_CODE, ROBOT_MODE } from './vocabulary.js'
 
 export const STEP_MS = 100
 export const EPOCH_SEC = 1700000000
@@ -129,6 +129,9 @@ function blocks({ disc, bearing, half, dist }, cellBearing, range, x, y) {
  *   setGoal: function({x: number, y: number, yaw?: number}): object, clearGoal: function(): void,
  *   setPolicy: function(object): void, truth: function(): object}}
  *   step() advances STEP_MS and returns the messages of that step, each ready for CODECS[key].encode.
+ *   The controller status of a scene with a robot has the robot in its automatic mode, following while a goal
+ *   is held and idle without one; of a scene without a robot it has the robot's mode unknown, paused for not
+ *   being in its automatic mode while a goal is held and idle without one.
  *   timeMs is simulated time in ms from 0; stampMs is EPOCH_SEC * 1000 + timeMs. setGoal and clearGoal
  *   apply on the next step; setGoal returns the PoseStamped that step publishes. setPolicy takes
  *   {memory: 'forget'|'hold'|'always', holdS = 5, planThroughRemembered = true}. truth() returns
@@ -354,6 +357,13 @@ export function createWorld(scene, { seed = 1, footprintWidthM } = {}) {
         return plannerMessages(out, header(gridFrameId), { resetStamp: firstStamp, plans: counters.plans, failedChecks: counters.failedChecks }, goal)
     }
 
+    function controllerStatus(statusHead) {
+        const message = { ...statusHead, mode: CONTROLLER_MODE.DRIVE, state: 'idle', robotMode: scene.robot ? ROBOT_MODE.AUTO : ROBOT_MODE.UNKNOWN }
+        if (!goal) return message
+        if (scene.robot) return { ...message, state: 'following', verdict: CONTROLLER_VERDICT.ADMIT }
+        return { ...message, state: 'paused', reason: { ...NO_REASON, code: REASON_CODE.NOT_IN_AUTO } }
+    }
+
     function step() {
         timeMs += STEP_MS
         stepCount++
@@ -429,6 +439,7 @@ export function createWorld(scene, { seed = 1, footprintWidthM } = {}) {
             },
         })
 
+        out.push({ key: 'controller/status', message: controllerStatus({ header: header(BASE_LINK), resetStamp: { ...firstStamp } }) })
         if (goalChanged && goal) out.push({ key: 'planner/goal_pose', message: goalPose(goal, stampMs) })
         if (plannerRunning) out.push(...planMessages(grid, remembered, pose, header))
         return out

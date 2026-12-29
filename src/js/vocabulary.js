@@ -107,6 +107,7 @@ export const REASON_CODE = Object.freeze({
     TURN_LIMITED: 94,
     HOLDING: 95,
     AT_PASSAGE: 96,
+    MANUAL_OVERRIDE: 97,
     MAP_STARTED: 100,
     POSES_STARTED: 101,
     POSES_LOST: 102,
@@ -130,4 +131,61 @@ export const REASON_SUBJECT = Object.freeze({
     SENSOR: 7,
     TARGET: 8,
     PASSAGE: 9,
+})
+
+/**
+ * `edgefirst_msgs/msg/ControllerStatus` mode codes.
+ *
+ * Authority: edgefirst-schemas `edgefirst_msgs/msg/ControllerStatus.msg`, the
+ * `MODE_*` constants.
+ */
+export const CONTROLLER_MODE = Object.freeze({
+    UNKNOWN: 0,
+    WATCH: 1,
+    DRIVE: 2,
+})
+
+/**
+ * `edgefirst_msgs/msg/ControllerStatus` state codes.
+ *
+ * Authority: edgefirst-schemas `edgefirst_msgs/msg/ControllerStatus.msg`, the
+ * `STATE_*` constants.
+ */
+export const CONTROLLER_STATE = Object.freeze({
+    UNKNOWN: 0,
+    IDLE: 1,
+    FOLLOWING: 2,
+    YIELDING: 3,
+    BLOCKED: 4,
+    ARRIVED: 5,
+    PAUSED: 6,
+    HOLDING: 7,
+    AT_PASSAGE: 8,
+})
+
+/**
+ * `edgefirst_msgs/msg/ControllerStatus` robot mode codes.
+ *
+ * Authority: edgefirst-schemas `edgefirst_msgs/msg/ControllerStatus.msg`, the
+ * `ROBOT_MODE_*` constants.
+ */
+export const ROBOT_MODE = Object.freeze({
+    UNKNOWN: 0,
+    MANUAL: 1,
+    AUTO: 2,
+    HOLD: 3,
+    ESTOP: 4,
+})
+
+/**
+ * `edgefirst_msgs/msg/ControllerStatus` verdict codes.
+ *
+ * Authority: edgefirst-schemas `edgefirst_msgs/msg/ControllerStatus.msg`, the
+ * `VERDICT_*` constants.
+ */
+export const CONTROLLER_VERDICT = Object.freeze({
+    UNKNOWN: 0,
+    ADMIT: 1,
+    SLOWED: 2,
+    STOPPED: 3,
 })

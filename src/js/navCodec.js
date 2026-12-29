@@ -3,7 +3,7 @@
 
 import { CdrReader, CdrWriter } from './Cdr.js'
 import { parsePointCloud2 } from './pointcloud2.js'
-import { PLANNER_STATE, POINT_FIELD_DATATYPE } from './vocabulary.js'
+import { CONTROLLER_STATE, PLANNER_STATE, POINT_FIELD_DATATYPE } from './vocabulary.js'
 
 const { INT8, UINT8, INT16, UINT16, INT32, UINT32, FLOAT32, FLOAT64 } = POINT_FIELD_DATATYPE
 
@@ -326,11 +326,16 @@ export const AGE_NEVER = -1
 /** `vision_class` value of an obstacle point with no class. */
 export const NO_CLASS = 255
 
-/** Planner state names, indexed by the `edgefirst_msgs/msg/PlannerStatus` state code. */
-export const PLANNER_STATES = Object.entries(PLANNER_STATE).reduce((names, [name, code]) => {
+const namesByCode = (table) => Object.entries(table).reduce((names, [name, code]) => {
     names[code] = name.toLowerCase()
     return names
 }, [])
+
+/** Planner state names, indexed by the `edgefirst_msgs/msg/PlannerStatus` state code. */
+export const PLANNER_STATES = namesByCode(PLANNER_STATE)
+
+/** Controller state names, indexed by the `edgefirst_msgs/msg/ControllerStatus` state code. */
+export const CONTROLLER_STATES = namesByCode(CONTROLLER_STATE)
 
 const GRID_FIELD_GETTER = {
     [GRID_FIELD_TYPE.UINT8]: (v, o) => v.getUint8(o),
@@ -715,6 +720,90 @@ export function encodeCostmapStatus(message) {
     return w.data
 }
 
+const NO_TWIST = Object.freeze({ linear: NO_POINT, angular: NO_POINT })
+
+function readTwist(r) {
+    return { linear: readVector(r), angular: readVector(r) }
+}
+
+function writeTwist(w, twist) {
+    writeVector(w, twist.linear)
+    writeVector(w, twist.angular)
+}
+
+/**
+ * Decode an edgefirst_msgs/ControllerStatus CDR message.
+ * @param {ArrayBuffer} buffer
+ * @returns {{header: object, resetStamp: object, stops: number, slowdowns: number, waits: number, blocks: number,
+ *   mode: number, state: string, owner: number, robotMode: number, verdict: number, speedCapTerm: number,
+ *   speedCap: number, freeDistance: number, crossTrackError: number, goalDistance: number, targetBearing: number,
+ *   requested: object, sent: object, measured: object, reason: object}}
+ *   `header.stamp` is the time of the control cycle. `state` is a CONTROLLER_STATES entry, 'unknown' for a code
+ *   outside it. `mode`, `owner`, `robotMode`, `verdict` and `speedCapTerm` are the message's MODE_*, OWNER_*,
+ *   ROBOT_MODE_*, VERDICT_* and TERM_* codes. `speedCap` is m/s, `freeDistance`, `crossTrackError` and
+ *   `goalDistance` metres and `targetBearing` radians, each NaN when unknown. `requested`, `sent` and `measured`
+ *   are twists `{linear: {x, y, z}, angular: {x, y, z}}` in m/s and rad/s, NaN when there is none. `reason` is a
+ *   reason as decodePlannerStatus gives it.
+ * @throws {RangeError} When the bytes are not the message.
+ */
+export function decodeControllerStatus(buffer) {
+    const r = reader(buffer)
+    return whole(r, {
+        ...readStatusHead(r),
+        stops: r.uint32(),
+        slowdowns: r.uint32(),
+        waits: r.uint32(),
+        blocks: r.uint32(),
+        mode: r.uint8(),
+        state: CONTROLLER_STATES[r.uint8()] ?? CONTROLLER_STATES[CONTROLLER_STATE.UNKNOWN],
+        owner: r.uint8(),
+        robotMode: r.uint8(),
+        verdict: r.uint8(),
+        speedCapTerm: r.uint8(),
+        speedCap: r.float32(),
+        freeDistance: r.float32(),
+        crossTrackError: r.float32(),
+        goalDistance: r.float32(),
+        targetBearing: r.float32(),
+        requested: readTwist(r),
+        sent: readTwist(r),
+        measured: readTwist(r),
+        reason: readReason(r),
+    })
+}
+
+/**
+ * Encode an edgefirst_msgs/ControllerStatus message.
+ * @param {object} message Same shape as the result of decodeControllerStatus; `state` must be a
+ *   CONTROLLER_STATES entry. An absent count or code is 0, an absent number NaN, an absent twist one of NaN and
+ *   an absent reason NO_REASON.
+ * @returns {Uint8Array}
+ */
+export function encodeControllerStatus(message) {
+    const w = new CdrWriter()
+    writeStatusHead(w, message)
+    w.uint32(message.stops ?? 0)
+    w.uint32(message.slowdowns ?? 0)
+    w.uint32(message.waits ?? 0)
+    w.uint32(message.blocks ?? 0)
+    w.uint8(message.mode ?? 0)
+    w.uint8(CONTROLLER_STATES.indexOf(message.state))
+    w.uint8(message.owner ?? 0)
+    w.uint8(message.robotMode ?? 0)
+    w.uint8(message.verdict ?? 0)
+    w.uint8(message.speedCapTerm ?? 0)
+    w.float32(message.speedCap ?? NaN)
+    w.float32(message.freeDistance ?? NaN)
+    w.float32(message.crossTrackError ?? NaN)
+    w.float32(message.goalDistance ?? NaN)
+    w.float32(message.targetBearing ?? NaN)
+    writeTwist(w, message.requested ?? NO_TWIST)
+    writeTwist(w, message.sent ?? NO_TWIST)
+    writeTwist(w, message.measured ?? NO_TWIST)
+    writeReason(w, message.reason ?? NO_REASON)
+    return w.data
+}
+
 /**
  * Encode a model info message carrying class labels; shapes, types and model strings are empty.
  * @param {{header: object, labels: string[]}} message
@@ -761,6 +850,7 @@ export const CODECS = {
     'planner/goal': { decode: decodePoseStamped, encode: encodePoseStamped },
     'planner/goal_pose': { decode: decodePoseStamped, encode: encodePoseStamped },
     'planner/status': { decode: decodePlannerStatus, encode: encodePlannerStatus },
+    'controller/status': { decode: decodeControllerStatus, encode: encodeControllerStatus },
     tf: { decode: decodeTransformStamped, encode: encodeTransformStamped },
     tf_static: { decode: decodeTransformStamped, encode: encodeTransformStamped },
     'camera/info': { decode: decodeCameraInfo, encode: encodeCameraInfo },
