@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
-    CONTROLLER_MODE, CONTROLLER_STATE, CONTROLLER_VERDICT, PLANNER_STATE, POINT_FIELD_DATATYPE, REASON_CODE, REASON_SUBJECT,
+    CONTROLLER_MODE, CONTROLLER_OWNER, CONTROLLER_STATE, CONTROLLER_VERDICT, PLANNER_STATE, POINT_FIELD_DATATYPE, REASON_CODE, REASON_SUBJECT,
     ROBOT_MODE,
 } from '../../src/js/vocabulary.js'
 import { parsePointCloud2, readField } from '../../src/js/pointcloud2.js'
@@ -109,10 +109,11 @@ test('controller tables match the edgefirst-schemas snapshot', () => {
     assert.deepEqual({ ...CONTROLLER_STATE }, snapshot.controller_state.codes)
     assert.deepEqual({ ...ROBOT_MODE }, snapshot.robot_mode.codes)
     assert.deepEqual({ ...CONTROLLER_VERDICT }, snapshot.controller_verdict.codes)
+    assert.deepEqual({ ...CONTROLLER_OWNER }, snapshot.controller_owner.codes)
 })
 
 test('controller tables are frozen', () => {
-    for (const table of [CONTROLLER_MODE, CONTROLLER_STATE, ROBOT_MODE, CONTROLLER_VERDICT]) assert.ok(Object.isFrozen(table))
+    for (const table of [CONTROLLER_MODE, CONTROLLER_STATE, ROBOT_MODE, CONTROLLER_VERDICT, CONTROLLER_OWNER]) assert.ok(Object.isFrozen(table))
 })
 
 test('the snapshot has the controller codes the page reads', () => {
@@ -120,5 +121,6 @@ test('the snapshot has the controller codes the page reads', () => {
     assert.equal(snapshot.controller_state.codes.PAUSED, 6)
     assert.equal(snapshot.robot_mode.codes.AUTO, 2)
     assert.equal(snapshot.controller_verdict.codes.STOPPED, 3)
+    assert.equal(snapshot.controller_owner.codes.OPERATOR_STOP, 4)
     assert.equal(snapshot.reason_code.codes.MANUAL_OVERRIDE, 97)
 })

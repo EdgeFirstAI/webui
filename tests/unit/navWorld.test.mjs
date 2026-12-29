@@ -8,7 +8,7 @@ import {
 import { AGE_NEVER, CODECS, readGridLayer } from '../../src/js/navCodec.js'
 import { gridFrame } from '../../src/js/mapGeometry.js'
 import { tfToMatrix } from '../../src/js/projection.js'
-import { CONTROLLER_MODE, CONTROLLER_VERDICT, POINT_FIELD_DATATYPE, REASON_CODE, ROBOT_MODE } from '../../src/js/vocabulary.js'
+import { CONTROLLER_MODE, CONTROLLER_OWNER, CONTROLLER_VERDICT, POINT_FIELD_DATATYPE, REASON_CODE, ROBOT_MODE } from '../../src/js/vocabulary.js'
 
 const close = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`)
 
@@ -481,4 +481,71 @@ test('a world with a robot reports it in AUTO, following while a goal is held', 
     world.clearGoal()
     const idle = find(world.step(), 'controller/status')
     assert.deepEqual([idle.state, idle.robotMode, idle.verdict], ['idle', ROBOT_MODE.AUTO, undefined])
+})
+
+test('a world in preview reports the mode, idle with the reason while a goal is held', () => {
+    const world = createWorld(makeScene({ gridFrameId: 'odom', people: [], robot: { speed: 1, waypoints: [{ x: 0, y: 0 }, { x: 0, y: 1 }] } }))
+    assert.equal(find(world.step(), 'controller/status').state, 'following')
+    world.setMode('preview')
+    const preview = find(world.step(), 'controller/status')
+    assert.deepEqual([preview.mode, preview.state, preview.reason.code, preview.verdict], [CONTROLLER_MODE.PREVIEW, 'idle', REASON_CODE.PREVIEW, undefined])
+    world.clearGoal()
+    const empty = find(world.step(), 'controller/status')
+    assert.deepEqual([empty.mode, empty.state, empty.reason], [CONTROLLER_MODE.PREVIEW, 'idle', undefined])
+})
+
+test('a world switched back to drive follows the goal it holds', () => {
+    const world = createWorld(makeScene({ gridFrameId: 'odom', people: [], robot: { speed: 1, waypoints: [{ x: 0, y: 0 }, { x: 0, y: 1 }] } }))
+    world.step()
+    world.setMode('preview')
+    world.step()
+    world.setMode('drive')
+    const held = find(world.step(), 'controller/status')
+    assert.deepEqual([held.mode, held.state, held.verdict, held.reason], [CONTROLLER_MODE.DRIVE, 'following', CONTROLLER_VERDICT.ADMIT, undefined])
+})
+
+test('a world given a mode that is not a drive mode keeps its mode', () => {
+    const world = createWorld(makeScene({ people: [], goal: null }))
+    world.setMode('watch')
+    assert.equal(find(world.step(), 'controller/status').mode, CONTROLLER_MODE.DRIVE)
+})
+
+test('a world with its stop held reports the operator stop and ends its goal', () => {
+    const world = createWorld(makeScene({ gridFrameId: 'odom', people: [], robot: { speed: 1, waypoints: [{ x: 0, y: 0 }, { x: 0, y: 1 }] } }))
+    assert.equal(find(world.step(), 'controller/status').state, 'following')
+    world.setStop(true)
+    const held = find(world.step(), 'controller/status')
+    assert.deepEqual([held.state, held.owner, held.reason.code, held.verdict], ['idle', CONTROLLER_OWNER.OPERATOR_STOP, REASON_CODE.OPERATOR_STOP, undefined])
+    world.setStop(false)
+    const released = find(world.step(), 'controller/status')
+    assert.deepEqual([released.state, released.owner, released.reason.code], ['idle', undefined, REASON_CODE.OPERATOR_STOP])
+    world.setGoal({ x: 3, y: 0 })
+    const driving = find(world.step(), 'controller/status')
+    assert.deepEqual([driving.state, driving.owner, driving.reason], ['following', undefined, undefined])
+})
+
+test('a goal set while the stop is held is not followed when it is released', () => {
+    const world = createWorld(makeScene({ gridFrameId: 'odom', people: [], goal: null, robot: { speed: 1, waypoints: [{ x: 0, y: 0 }, { x: 0, y: 1 }] } }))
+    world.setStop(true)
+    const empty = find(world.step(), 'controller/status')
+    assert.deepEqual([empty.state, empty.owner, empty.reason.code], ['idle', CONTROLLER_OWNER.OPERATOR_STOP, REASON_CODE.OPERATOR_STOP])
+    world.setGoal({ x: 3, y: 0 })
+    world.step()
+    world.setStop(false)
+    const released = find(world.step(), 'controller/status')
+    assert.deepEqual([released.state, released.reason.code], ['idle', REASON_CODE.OPERATOR_STOP])
+})
+
+test('a released stop with no goal leaves no reason, and a held stop wins over preview', () => {
+    const world = createWorld(makeScene({ gridFrameId: 'odom', people: [], goal: null, robot: { speed: 1, waypoints: [{ x: 0, y: 0 }, { x: 0, y: 1 }] } }))
+    world.setStop(true)
+    world.step()
+    world.setStop(false)
+    assert.equal(find(world.step(), 'controller/status').reason, undefined)
+    world.setMode('preview')
+    world.setGoal({ x: 3, y: 0 })
+    assert.equal(find(world.step(), 'controller/status').reason.code, REASON_CODE.PREVIEW)
+    world.setStop(true)
+    const held = find(world.step(), 'controller/status')
+    assert.deepEqual([held.mode, held.owner, held.reason.code], [CONTROLLER_MODE.PREVIEW, CONTROLLER_OWNER.OPERATOR_STOP, REASON_CODE.OPERATOR_STOP])
 })

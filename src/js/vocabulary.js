@@ -108,6 +108,7 @@ export const REASON_CODE = Object.freeze({
     HOLDING: 95,
     AT_PASSAGE: 96,
     MANUAL_OVERRIDE: 97,
+    PREVIEW: 98,
     MAP_STARTED: 100,
     POSES_STARTED: 101,
     POSES_LOST: 102,
@@ -143,6 +144,7 @@ export const CONTROLLER_MODE = Object.freeze({
     UNKNOWN: 0,
     WATCH: 1,
     DRIVE: 2,
+    PREVIEW: 3,
 })
 
 /**
@@ -175,6 +177,20 @@ export const ROBOT_MODE = Object.freeze({
     AUTO: 2,
     HOLD: 3,
     ESTOP: 4,
+})
+
+/**
+ * `edgefirst_msgs/msg/ControllerStatus` owner codes.
+ *
+ * Authority: edgefirst-schemas `edgefirst_msgs/msg/ControllerStatus.msg`, the
+ * `OWNER_*` constants.
+ */
+export const CONTROLLER_OWNER = Object.freeze({
+    NONE: 0,
+    NAVIGATION: 1,
+    FOLLOW: 2,
+    TELEOP: 3,
+    OPERATOR_STOP: 4,
 })
 
 /**

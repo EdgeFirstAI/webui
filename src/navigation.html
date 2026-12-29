@@ -206,6 +206,41 @@
             margin-bottom: 6px;
         }
 
+        .nav-switch {
+            display: flex;
+            gap: 4px;
+            margin-bottom: 6px;
+        }
+
+        .nav-switch[hidden] {
+            display: none;
+        }
+
+        .nav-stop {
+            display: block;
+            width: 100%;
+            margin-bottom: 6px;
+            padding: 10px 12px;
+            border-color: #dc2626;
+            background-color: #dc2626;
+            color: #ffffff;
+            font-size: 15px;
+            font-weight: 700;
+            letter-spacing: 0.05em;
+            text-transform: uppercase;
+        }
+
+        .nav-stop:hover:not(:disabled) {
+            border-color: #b91c1c;
+            background-color: #b91c1c;
+        }
+
+        .nav-switch .nav-control[aria-pressed="true"] {
+            border-color: var(--brand-gold);
+            box-shadow: inset 0 -2px 0 var(--brand-gold);
+            font-weight: 600;
+        }
+
         .nav-toggles {
             display: grid;
             grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
@@ -440,7 +475,17 @@
                     <div id="navigation-note-map" class="nav-note" data-testid="navigation-note-map" role="status" hidden>Map stale</div>
                 </div>
             </section>
-            <aside class="nav-panel nav-side" aria-label="Goal, layout, layers and obstacles">
+            <aside class="nav-panel nav-side" aria-label="Robot, goal, layout, layers and obstacles">
+                <div id="navigation-panel-mode" data-testid="navigation-panel-mode">
+                    <h2 id="navigation-heading-mode">Robot</h2>
+                    <button type="button" id="navigation-button-stop" class="nav-control nav-stop" data-testid="navigation-button-stop">Stop</button>
+                    <div id="navigation-switch-mode" class="nav-switch" role="group" aria-labelledby="navigation-heading-mode" data-testid="navigation-switch-mode" hidden>
+                        <button type="button" class="nav-control" data-drive-mode="preview" data-testid="navigation-button-mode-preview" aria-pressed="false">Preview</button>
+                        <button type="button" class="nav-control" data-drive-mode="drive" data-testid="navigation-button-mode-drive" aria-pressed="false">Drive</button>
+                    </div>
+                    <p id="navigation-hint-mode" class="nav-hint" data-testid="navigation-hint-mode" hidden></p>
+                    <button type="button" id="navigation-button-release-stop" class="nav-control" data-testid="navigation-button-release-stop" hidden>Release stop</button>
+                </div>
                 <div>
                     <h2>Goal</h2>
                     <p class="nav-hint">Click the map or the floor in the path view to set a goal.<span id="navigation-hint-drives" data-testid="navigation-hint-drives" hidden> The robot drives to it.</span></p>

@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createTopicSource } from '../../src/js/topicSource.js'
-import { createLiveTransport } from '../../src/js/liveTransport.js'
+import { createLiveTransport, REQUEST_TIMEOUT_MS } from '../../src/js/liveTransport.js'
 
 function fakeTransport() {
     const clock = { t: 0 }
@@ -137,6 +137,24 @@ test('a rejected fetch resolves with status 0', async () => {
     const fetchImpl = () => Promise.reject(new TypeError('Failed to fetch'))
     const transport = createLiveTransport({ socketFactory: () => ({ stop() {} }), fetchImpl, clock: () => 0 })
     assert.deepEqual(await transport.request('POST', '/api/navigation/goal', { x: 1, y: 2 }), { status: 0, body: null })
+})
+
+test('a request that is not answered within the request time resolves with status 0', async () => {
+    const limits = []
+    const controller = new AbortController()
+    const fetchImpl = (path, init) =>
+        new Promise((resolve, reject) => {
+            init.signal.addEventListener('abort', () => reject(init.signal.reason))
+        })
+    const timeoutSignal = (ms) => {
+        limits.push(ms)
+        return controller.signal
+    }
+    const transport = createLiveTransport({ socketFactory: () => ({ stop() {} }), fetchImpl, timeoutSignal, clock: () => 0 })
+    const reply = transport.request('POST', '/api/navigation/stop')
+    assert.deepEqual(limits, [REQUEST_TIMEOUT_MS])
+    controller.abort()
+    assert.deepEqual(await reply, { status: 0, body: null })
 })
 
 test('a throwing open leaves no subscription behind', () => {

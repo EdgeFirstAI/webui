@@ -6,6 +6,9 @@ import { createMockTransport, SPEEDS, GOAL_PATH } from '../../src/js/mockTranspo
 import { CODECS } from '../../src/js/navCodec.js'
 import { getScene } from '../../src/js/navScenes.js'
 import { stampToMs } from '../../src/js/stamp.js'
+import { MODE_PATH } from '../../src/js/driveMode.js'
+import { STOP_PATH } from '../../src/js/operatorStop.js'
+import { CONTROLLER_MODE, CONTROLLER_OWNER } from '../../src/js/vocabulary.js'
 
 function manualTimer() {
     const timer = {
@@ -295,4 +298,30 @@ test('a footprint width is the simulated planner\'s', () => {
     }
     assert.ok(Math.abs(width({}) - 0.6) < 1e-5)
     assert.ok(Math.abs(width({ footprintWidthM: 0.1 }) - 0.1) < 1e-5)
+})
+
+test('the mode route switches the simulated controller to preview and back', async () => {
+    const timer = manualTimer()
+    const mock = createMockTransport({ scene: 'robot', setTimer: timer.setTimer, clearTimer: timer.clearTimer })
+    const modes = []
+    mock.open('controller/status', (bytes) => modes.push(CODECS['controller/status'].decode(bytes).mode))
+    timer.tick(2)
+    assert.deepEqual(await mock.request('POST', MODE_PATH, { mode: 'preview' }), { status: 204, body: null })
+    timer.tick(2)
+    assert.deepEqual(await mock.request('POST', MODE_PATH, { mode: 'drive' }), { status: 204, body: null })
+    timer.tick(2)
+    assert.deepEqual(modes, [CONTROLLER_MODE.DRIVE, CONTROLLER_MODE.PREVIEW, CONTROLLER_MODE.DRIVE])
+})
+
+test('the stop route holds and releases the stop of the simulated controller', async () => {
+    const timer = manualTimer()
+    const mock = createMockTransport({ scene: 'robot', setTimer: timer.setTimer, clearTimer: timer.clearTimer })
+    const owners = []
+    mock.open('controller/status', (bytes) => owners.push(CODECS['controller/status'].decode(bytes).owner))
+    timer.tick(2)
+    assert.deepEqual(await mock.request('POST', STOP_PATH), { status: 204, body: null })
+    timer.tick(2)
+    assert.deepEqual(await mock.request('DELETE', STOP_PATH), { status: 204, body: null })
+    timer.tick(2)
+    assert.deepEqual(owners, [CONTROLLER_OWNER.NONE, CONTROLLER_OWNER.OPERATOR_STOP, CONTROLLER_OWNER.NONE])
 })

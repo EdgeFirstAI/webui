@@ -906,6 +906,20 @@ test(`the controller state is stale after ${STALE_MS} ms without a controller st
     assert.equal(view.controllerStatus.state, 'following')
 })
 
+test('the controller status is read without a view', () => {
+    const { clock, state, feed } = setup()
+    assert.deepEqual(state.controller(), { controllerStatus: null, controllerState: 'no_data' })
+    feed('controller/status', controllerMessage(BASE_MS, 'following', { robotMode: 2 }))
+    const read = state.controller()
+    assert.equal(read.controllerState, 'following')
+    assert.deepEqual([read.controllerStatus.state, read.controllerStatus.robotMode], ['following', 2])
+    clock.t = STALE_MS + 1
+    assert.equal(state.controller().controllerState, 'stale')
+    assert.equal(state.controller().controllerStatus.state, 'following')
+    feed('controller/status', controllerMessage(BASE_MS + 50, 'paused'))
+    assert.equal(state.controller().controllerState, 'paused')
+})
+
 test('a controller status that does not decode is counted and leaves the state', () => {
     const { state, feed } = setup()
     feed('controller/status', controllerMessage(BASE_MS, 'arrived'))

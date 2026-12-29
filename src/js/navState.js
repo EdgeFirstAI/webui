@@ -90,7 +90,7 @@ function infoValues({ resolution, width, height, origin: { position: p, orientat
  * @param {{now: function(): number, baseFrame?: string}} options Clock in ms used for arrival times; the module's
  *   frame (BASE_FRAME by default).
  * @returns {{ingest: function(string, ArrayBuffer): void, view: function((number|null), (string|null)=): object,
- *   dropped: Object<string, number>}}
+ *   controller: function(): {controllerStatus: (object|null), controllerState: string}, dropped: Object<string, number>}}
  *   ingest decodes the bytes of a key; bytes that do not decode, or a key outside STATE_KEYS, increment
  *   `dropped[key]` and change nothing else. view(displayStampMs, drawFrameId = null) returns
  *   `{grid, gridInfoFrame, floorZ, mapStale, age, shares, module, obstacles, points, labels, plan, corridor, goal, status,
@@ -106,7 +106,7 @@ function infoValues({ resolution, width, height, origin: { position: p, orientat
  *   empty and goal is null when the state is 'no_data' or 'stale'. goal is `{x, y}` from `planner/goal`, null
  *   when that message's frame is ''. controllerStatus is the last `controller/status` received, null before
  *   one; controllerState is 'no_data' without one, 'stale' when it arrived more than STALE_MS ago, otherwise
- *   its state. sensorObstructed is the COSTMAP_FLAG_OBSTRUCTED bit of costmapStatus, or without
+ *   its state; controller() returns those two as they are when it is called. sensorObstructed is the COSTMAP_FLAG_OBSTRUCTED bit of costmapStatus, or without
  *   one of the newest costmap status up to OBSTRUCTED_HOLD_MS before the display stamp. mapStale is
  *   true when a grid has arrived and the last one arrived more than STALE_MS ago. age is the `age` field of the
  *   newest `costmap/layers` at or before the display stamp, held for 1000 ms or twice the layers' period if
@@ -220,6 +220,12 @@ export function createNavState({ now, baseFrame = BASE_FRAME }) {
         }
     }
 
+    function controller() {
+        let controllerState = controllerStatus?.state ?? 'no_data'
+        if (controllerStatus && now() - controllerArrivalMs > STALE_MS) controllerState = 'stale'
+        return { controllerStatus, controllerState }
+    }
+
     function view(displayStampMs, drawFrameId = null) {
         const stampMs = displayStampMs ?? gridStampMs
         const pick = (key) => selectDerived(buffers[key], stampMs)?.value ?? null
@@ -277,9 +283,6 @@ export function createNavState({ now, baseFrame = BASE_FRAME }) {
         const corridorMessage = live ? held('planner/corridor', stampMs) : null
         const corridor = corridorMessage ? placed(corridorMessage.header.frameId, corridorMessage.points) : []
 
-        let controllerState = controllerStatus?.state ?? 'no_data'
-        if (controllerStatus && now() - controllerArrivalMs > STALE_MS) controllerState = 'stale'
-
         const costmapStatus = pick('costmap/status')
         const flagStatus = costmapStatus ?? (stampMs == null ? null : buffers['costmap/status'].atOrBefore(stampMs, OBSTRUCTED_HOLD_MS)?.value)
         let goal = null
@@ -331,13 +334,12 @@ export function createNavState({ now, baseFrame = BASE_FRAME }) {
             sensorObstructed: ((flagStatus?.flags ?? 0) & COSTMAP_FLAG_OBSTRUCTED) !== 0,
             plannerState,
             clearLength: live && Number.isFinite(status?.knownFreeLength) ? status.knownFreeLength : 0,
-            controllerStatus,
-            controllerState,
+            ...controller(),
             frames,
             camera,
             missingFrames,
         }
     }
 
-    return { ingest, view, dropped }
+    return { ingest, view, controller, dropped }
 }

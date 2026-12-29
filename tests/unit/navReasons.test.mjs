@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { advisoryText, causeText, CHANGE_HOLD_MS, changeText, controllerLines, reasonLines } from '../../src/js/navReasons.js'
 import { decodeControllerStatus, decodePlannerStatus, NO_REASON } from '../../src/js/navCodec.js'
-import { CONTROLLER_MODE, CONTROLLER_VERDICT, REASON_CODE, REASON_SUBJECT, ROBOT_MODE } from '../../src/js/vocabulary.js'
+import { CONTROLLER_MODE, CONTROLLER_OWNER, CONTROLLER_VERDICT, REASON_CODE, REASON_SUBJECT, ROBOT_MODE } from '../../src/js/vocabulary.js'
 
 const reason = (fields) => ({ ...NO_REASON, ...fields })
 const stamp = (ms) => ({ sec: Math.floor(ms / 1000), nanosec: (ms % 1000) * 1e6 })
@@ -194,12 +194,16 @@ test('the rerouted payload from the planner service reads as rerouting around pe
 })
 
 test('no controller status gives no controller lines', () => {
-    assert.deepEqual(controllerLines('no_data', null), { mode: null, text: null, drives: false })
-    assert.deepEqual(controllerLines('no_data', controller('following')), { mode: null, text: null, drives: false })
+    const none = { mode: null, text: null, drives: false, driveMode: null, stopHeld: false }
+    assert.deepEqual(controllerLines('no_data', null), none)
+    assert.deepEqual(controllerLines('no_data', controller('following')), none)
 })
 
 test('a stale controller status says the controller is not responding', () => {
-    assert.deepEqual(controllerLines('stale', controller('following')), { mode: null, text: 'Controller not responding', drives: false })
+    assert.deepEqual(
+        controllerLines('stale', controller('following')),
+        { mode: null, text: 'Controller not responding', drives: false, driveMode: null, stopHeld: false },
+    )
 })
 
 test('the robot mode has a line of its own', () => {
@@ -232,6 +236,7 @@ test('a controller reason reads as its sentence', () => {
     assert.equal(text(REASON_CODE.NO_POSE), 'Paused: no pose')
     assert.equal(text(REASON_CODE.BAD_COMMAND), 'Stopped: bad command')
     assert.equal(text(REASON_CODE.OPERATOR_STOP), 'Stopped by an operator: set a goal to drive again')
+    assert.equal(controllerText('idle', { owner: CONTROLLER_OWNER.OPERATOR_STOP, reason: reason({ code: REASON_CODE.OPERATOR_STOP }) }), 'Stop held by an operator')
     assert.equal(text(REASON_CODE.NO_PROGRESS), 'Gave up: no progress. Set a goal to drive again')
     assert.equal(text(REASON_CODE.ARRIVED), 'Arrived')
     assert.equal(text(REASON_CODE.NOT_IN_AUTO), 'Paused until the robot is in AUTO')
@@ -271,14 +276,45 @@ test('payloads from the controller service give their lines', () => {
         controller_idle: ['Robot in AUTO', null, true],
         controller_following: ['Robot in AUTO', 'Driving', true],
         controller_stopped_obstacle: ['Robot in AUTO', 'Stopped for an obstacle', true],
-        controller_operator_stop: ['Robot in HOLD', 'Stopped by an operator: set a goal to drive again', false],
+        controller_operator_stop: ['Robot in HOLD', 'Stop held by an operator', false, true],
         controller_blocked_no_path: ['Robot in AUTO', 'Stopped: no path to follow', true],
         controller_no_progress: ['Robot in AUTO', 'Gave up: no progress. Set a goal to drive again', true],
         controller_arrived: ['Robot in AUTO', 'Arrived', true],
         controller_robot_offline: ['Robot offline', null, false],
     }
-    for (const [name, [mode, text, drives]] of Object.entries(cases)) {
+    for (const [name, [mode, text, drives, stopHeld = false]] of Object.entries(cases)) {
         const decoded = fromController(name)
-        assert.deepEqual(controllerLines(decoded.state, decoded), { mode, text, drives }, name)
+        assert.deepEqual(controllerLines(decoded.state, decoded), { mode, text, drives, driveMode: 'drive', stopHeld }, name)
     }
+})
+
+test('the drive mode follows the mode of the controller', () => {
+    const driveMode = (mode) => controllerLines('idle', controller('idle', { mode })).driveMode
+    assert.equal(driveMode(CONTROLLER_MODE.DRIVE), 'drive')
+    assert.equal(driveMode(CONTROLLER_MODE.PREVIEW), 'preview')
+    assert.equal(driveMode(CONTROLLER_MODE.WATCH), null)
+    assert.equal(driveMode(CONTROLLER_MODE.UNKNOWN), null)
+})
+
+test('a controller in preview says so, with a goal held and without one', () => {
+    const preview = (fields) => controllerLines('idle', controller('idle', { mode: CONTROLLER_MODE.PREVIEW, ...fields }))
+    assert.deepEqual(preview({}), { mode: 'Robot in AUTO', text: 'Preview', drives: false, driveMode: 'preview', stopHeld: false })
+    assert.equal(preview({ reason: reason({ code: REASON_CODE.PREVIEW }) }).text, 'Preview: the path is not driven')
+    assert.equal(preview({ reason: reason({ code: REASON_CODE.OPERATOR_STOP }) }).text, 'Stopped by an operator: set a goal to drive again')
+})
+
+test('the stop is held while the operator stop owns the command', () => {
+    const stopHeld = (owner) => controllerLines('idle', controller('idle', { owner })).stopHeld
+    assert.equal(stopHeld(CONTROLLER_OWNER.OPERATOR_STOP), true)
+    assert.equal(stopHeld(CONTROLLER_OWNER.NONE), false)
+    assert.equal(stopHeld(CONTROLLER_OWNER.NAVIGATION), false)
+    assert.equal(stopHeld(undefined), false)
+    assert.equal(controllerLines('stale', controller('idle', { owner: CONTROLLER_OWNER.OPERATOR_STOP })).stopHeld, false)
+    assert.equal(controllerLines('idle', controller('idle', { owner: CONTROLLER_OWNER.OPERATOR_STOP })).drives, false)
+})
+
+test('a held stop reads as held without a reason and in preview', () => {
+    const held = (fields) => controllerLines('idle', controller('idle', { owner: CONTROLLER_OWNER.OPERATOR_STOP, ...fields })).text
+    assert.equal(held({}), 'Stop held by an operator')
+    assert.equal(held({ mode: CONTROLLER_MODE.PREVIEW, reason: reason({ code: REASON_CODE.PREVIEW }) }), 'Stop held by an operator')
 })

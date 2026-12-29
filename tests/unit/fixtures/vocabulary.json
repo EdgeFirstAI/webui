@@ -15,7 +15,7 @@
   },
   "planner_state": {
     "authority": "edgefirst-schemas edgefirst_msgs/msg/PlannerStatus.msg STATE_*",
-    "source": "https://raw.githubusercontent.com/EdgeFirstAI/schemas/c36b7d26fe770f1bf147c3a2bba4eaafcfeb63ad/edgefirst_msgs/msg/PlannerStatus.msg",
+    "source": "https://raw.githubusercontent.com/EdgeFirstAI/schemas/b5af2334ea71d7a87808d42b9a7fe2d392a8da3c/edgefirst_msgs/msg/PlannerStatus.msg",
     "codes": {
       "UNKNOWN": 0,
       "NO_GOAL": 1,
@@ -30,7 +30,7 @@
   },
   "reason_code": {
     "authority": "edgefirst-schemas edgefirst_msgs/msg/Reason.msg CODE_*",
-    "source": "https://raw.githubusercontent.com/EdgeFirstAI/schemas/c36b7d26fe770f1bf147c3a2bba4eaafcfeb63ad/edgefirst_msgs/msg/Reason.msg",
+    "source": "https://raw.githubusercontent.com/EdgeFirstAI/schemas/b5af2334ea71d7a87808d42b9a7fe2d392a8da3c/edgefirst_msgs/msg/Reason.msg",
     "codes": {
       "NONE": 0,
       "GOAL_NOT_FINITE": 1,
@@ -91,6 +91,7 @@
       "HOLDING": 95,
       "AT_PASSAGE": 96,
       "MANUAL_OVERRIDE": 97,
+      "PREVIEW": 98,
       "MAP_STARTED": 100,
       "POSES_STARTED": 101,
       "POSES_LOST": 102,
@@ -99,7 +100,7 @@
   },
   "reason_subject": {
     "authority": "edgefirst-schemas edgefirst_msgs/msg/Reason.msg SUBJECT_*",
-    "source": "https://raw.githubusercontent.com/EdgeFirstAI/schemas/c36b7d26fe770f1bf147c3a2bba4eaafcfeb63ad/edgefirst_msgs/msg/Reason.msg",
+    "source": "https://raw.githubusercontent.com/EdgeFirstAI/schemas/b5af2334ea71d7a87808d42b9a7fe2d392a8da3c/edgefirst_msgs/msg/Reason.msg",
     "codes": {
       "NONE": 0,
       "OBSTACLE": 1,
@@ -115,16 +116,17 @@
   },
   "controller_mode": {
     "authority": "edgefirst-schemas edgefirst_msgs/msg/ControllerStatus.msg MODE_*",
-    "source": "https://raw.githubusercontent.com/EdgeFirstAI/schemas/c36b7d26fe770f1bf147c3a2bba4eaafcfeb63ad/edgefirst_msgs/msg/ControllerStatus.msg",
+    "source": "https://raw.githubusercontent.com/EdgeFirstAI/schemas/b5af2334ea71d7a87808d42b9a7fe2d392a8da3c/edgefirst_msgs/msg/ControllerStatus.msg",
     "codes": {
       "UNKNOWN": 0,
       "WATCH": 1,
-      "DRIVE": 2
+      "DRIVE": 2,
+      "PREVIEW": 3
     }
   },
   "controller_state": {
     "authority": "edgefirst-schemas edgefirst_msgs/msg/ControllerStatus.msg STATE_*",
-    "source": "https://raw.githubusercontent.com/EdgeFirstAI/schemas/c36b7d26fe770f1bf147c3a2bba4eaafcfeb63ad/edgefirst_msgs/msg/ControllerStatus.msg",
+    "source": "https://raw.githubusercontent.com/EdgeFirstAI/schemas/b5af2334ea71d7a87808d42b9a7fe2d392a8da3c/edgefirst_msgs/msg/ControllerStatus.msg",
     "codes": {
       "UNKNOWN": 0,
       "IDLE": 1,
@@ -139,7 +141,7 @@
   },
   "robot_mode": {
     "authority": "edgefirst-schemas edgefirst_msgs/msg/ControllerStatus.msg ROBOT_MODE_*",
-    "source": "https://raw.githubusercontent.com/EdgeFirstAI/schemas/c36b7d26fe770f1bf147c3a2bba4eaafcfeb63ad/edgefirst_msgs/msg/ControllerStatus.msg",
+    "source": "https://raw.githubusercontent.com/EdgeFirstAI/schemas/b5af2334ea71d7a87808d42b9a7fe2d392a8da3c/edgefirst_msgs/msg/ControllerStatus.msg",
     "codes": {
       "UNKNOWN": 0,
       "MANUAL": 1,
@@ -150,12 +152,23 @@
   },
   "controller_verdict": {
     "authority": "edgefirst-schemas edgefirst_msgs/msg/ControllerStatus.msg VERDICT_*",
-    "source": "https://raw.githubusercontent.com/EdgeFirstAI/schemas/c36b7d26fe770f1bf147c3a2bba4eaafcfeb63ad/edgefirst_msgs/msg/ControllerStatus.msg",
+    "source": "https://raw.githubusercontent.com/EdgeFirstAI/schemas/b5af2334ea71d7a87808d42b9a7fe2d392a8da3c/edgefirst_msgs/msg/ControllerStatus.msg",
     "codes": {
       "UNKNOWN": 0,
       "ADMIT": 1,
       "SLOWED": 2,
       "STOPPED": 3
+    }
+  },
+  "controller_owner": {
+    "authority": "edgefirst-schemas edgefirst_msgs/msg/ControllerStatus.msg OWNER_*",
+    "source": "https://raw.githubusercontent.com/EdgeFirstAI/schemas/b5af2334ea71d7a87808d42b9a7fe2d392a8da3c/edgefirst_msgs/msg/ControllerStatus.msg",
+    "codes": {
+      "NONE": 0,
+      "NAVIGATION": 1,
+      "FOLLOW": 2,
+      "TELEOP": 3,
+      "OPERATOR_STOP": 4
     }
   }
 }
