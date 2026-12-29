@@ -7,8 +7,9 @@ import { createLayout3d } from '../../src/js/layout3d.js'
 import { NO_CLASS } from '../../src/js/navCodec.js'
 import { createNavState, STATE_KEYS } from '../../src/js/navState.js'
 import { parsePointCloud2 } from '../../src/js/pointcloud2.js'
+import * as THREE from '../../src/js/three.js'
 import { REASON_CODE } from '../../src/js/vocabulary.js'
-import { openPage } from './fixtures/page.mjs'
+import { drawnBy, openPage } from './fixtures/page.mjs'
 
 const SCRIPTS = new URL('../../src/js/', import.meta.url)
 const DEFAULT_MODULES = [
@@ -379,7 +380,7 @@ test('the radius is read as the 3D view opens and never by the other layouts', a
 test('the label radius is shown by default and the published labels are not, and both have a toggle', async () => {
     const page = await open3d({ query: '&scene=pair' })
     await page.run(500)
-    const ring = () => page.debug.layout3d.overImage.object.children[0].children[2].visible
+    const ring = () => page.debug.layout3d.overImage.object.children[0].children[2].children[0].visible
     assert.equal(ring(), true)
     assert.equal(lastSetting(page, 'labelsAsPublished'), false)
     assert.equal(lastSetting(page, 'personClass'), 0)
@@ -398,6 +399,18 @@ test('the label radius is shown by default and the published labels are not, and
     assert.equal(lastSetting(page, 'labelsAsPublished'), true)
     assert.equal(ring(), false)
     assert.equal(page.debug.layout3d.overImage.count, 2)
+})
+
+test('over the camera people are drawn first, then the path, then the rings', async () => {
+    const page = await open3d({ query: '&scene=pair' })
+    const canvas = page.get('navigation-canvas-route')
+    await page.run(1500)
+    const { object } = page.debug.layout3d.overImage
+    const renderer = new THREE.WebGLRenderer({ canvas, context: canvas.getContext('webgl2') })
+    const drawn = drawnBy(() => renderer.render(object.parent, new THREE.Camera())).map(({ material }) => (
+        ['opacity', 'routeLength', 'reach'].find((name) => name in material.uniforms)
+    ))
+    assert.deepEqual(drawn, ['opacity', 'opacity', 'routeLength', 'reach', 'reach'])
 })
 
 test('the page never calls the label radius a safety distance or a clearance', () => {

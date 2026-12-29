@@ -7,7 +7,7 @@ import { createNav3d, createSceneStrip, floorUnder } from '../../src/js/nav3d.js
 import { createFloorLayer } from '../../src/js/floorLayer.js'
 import { createRobotLayer, markerParts } from '../../src/js/robotLayer.js'
 import { gridFrame } from '../../src/js/mapGeometry.js'
-import { createFakeGl } from './fixtures/page.mjs'
+import { createFakeGl, drawnBy } from './fixtures/page.mjs'
 
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`)
 const INFO = { resolution: 0.5, width: 4, height: 6, origin: { position: { x: -1, y: -1, z: -0.3 }, orientation: { x: 0, y: 0, z: 0, w: 1 } } }
@@ -116,10 +116,10 @@ function working() {
     canvas.getContext = () => gl
     const view = createNav3d(canvas, { quality: { settings: { density: 1, glow: true } } })
     view.resize(800, 600)
-    const draw = ({ frameId = 'odom', displayMs = 1000, module = { x: 0, y: 0, yaw: 0 }, seconds = 0, settings = {} } = {}) => view.draw({
-        ...viewModel, grid: { header: { frameId }, info: INFO, data: new Int8Array(24) }, mapStale: false, goal: null,
+    const draw = ({ frameId = 'odom', displayMs = 1000, module = { x: 0, y: 0, yaw: 0 }, moved = [], seconds = 0, settings = {} } = {}) => view.draw({
+        ...viewModel, grid: { header: { frameId }, info: INFO, data: new Int8Array(24) }, mapStale: false, goal: { x: 1, y: 0, yaw: 0 },
         plannerState: 'following', planIncomplete: false, clearLength: 10,
-    }, { module, heightM: 1, displayMs, moved: [] }, { layers: LAYERS, footprintWidthM: 0.5, ...settings }, COLORS, seconds)
+    }, { module, heightM: 1, displayMs, moved }, { layers: LAYERS, footprintWidthM: 0.5, ...settings }, COLORS, seconds)
     return { view, gl, draw }
 }
 
@@ -154,4 +154,18 @@ test('a change of frame drops the scan and moves the view at once', () => {
     draw({ frameId: 'map', module: { x: 5, y: 0, yaw: 0 }, seconds: 0.032 })
     assert.equal(view.scanShown, false)
     near(view.viewpoint.eye[0], from[0] + 5, 1e-3)
+})
+
+test('rings are drawn after the floor, the goal and the path, which hide nothing', () => {
+    const { view, draw } = working()
+    draw()
+    const surface = { id: 7, positions: new Float32Array(9), indices: new Uint32Array([0, 1, 2]) }
+    view.showScan({ ...SCAN, labels: new Uint8Array([1]) }, [0, 0, 1], { people: [{ id: 7, x: 1, y: 2, radius: 0.5, held: false }], surfaces: [surface] })
+    const own = { opacity: 'surface', costs: 'floor', moving: 'goal', routeLength: 'path', reach: 'ring' }
+    const drawn = drawnBy(() => draw({ moved: [{ x: 0, y: 0 }] })).flatMap(({ material }) => (
+        Object.keys(own).filter((name) => name in material.uniforms).map((name) => [own[name], material.depthTest, material.depthWrite])
+    ))
+    assert.deepEqual(drawn, [
+        ['surface', true, true], ['floor', true, false], ['goal', true, false], ['path', true, false], ['ring', true, false],
+    ])
 })

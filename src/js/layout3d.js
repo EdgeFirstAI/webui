@@ -77,7 +77,7 @@ export function createLayout3d({
     let radiusReads = 0
     let colorsSet = null
     const people = createPeopleTrack()
-    const overImage = createPeopleLayer({ order: { surface: -3, points: -2, ring: -1 }, overImage: true })
+    const overImage = createPeopleLayer({ order: { surface: -3, points: -2, ring: 1 }, overImage: true })
 
     transport.castScans?.(castScan)
 

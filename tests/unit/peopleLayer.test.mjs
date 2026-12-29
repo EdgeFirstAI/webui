@@ -16,7 +16,7 @@ function make(options = {}) {
     layer.setColor('#d94f4f')
     layer.show(SCAN, FOUND)
     const parts = (k) => {
-        const [surface, points, ring] = layer.object.children[k].children
+        const [surface, points, { children: [ring] }] = layer.object.children[k].children
         return { all: layer.object.children[k], surface, points, ring }
     }
     return { layer, parts }
@@ -30,7 +30,7 @@ test('each person has their own points, and a surface when there is one', () => 
     assert.deepEqual(xs(parts(1)), [3])
     assert.equal(parts(0).surface.visible, true)
     assert.equal(parts(1).surface.visible, false)
-    assert.deepEqual([parts(0).surface, parts(0).points, parts(0).ring].map((p) => p.renderOrder), [1, 2, 4])
+    assert.deepEqual([parts(0).surface, parts(0).points, parts(0).ring.parent].map((p) => p.renderOrder), [1, 2, 4])
 })
 
 test('the ring is centred on the person, on the floor, at the radius', () => {

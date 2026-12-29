@@ -192,7 +192,7 @@ export function createNav3d(canvas, { quality, still = () => false, onWorking = 
     trailPoints.setSize(TRAIL_SIZE)
     trailPoints.object.position.z = TRAIL_ABOVE_FLOOR_M
     route.object.position.z = ROUTE_ABOVE_FLOOR_M
-    const people = createPeopleLayer({ order: { surface: 1, points: 2, ring: 4 } })
+    const people = createPeopleLayer({ order: { surface: 1, points: 2, ring: 9 } })
     scene.add(people.object)
     const orders = [[robot, 0], [floor, 3], [scanPoints, 5], [trailPoints, 6], [goal, 7], [route, 8]]
     for (const [{ object }, order] of orders) {

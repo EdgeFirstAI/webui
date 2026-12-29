@@ -8,6 +8,7 @@ import { createPointLayer } from './pointLayer.js'
 const RING_ABOVE_FLOOR_M = 0.02
 const RING_WIDTH_M = 0.014
 const RING_MARGIN_M = 0.12
+const RING_GAIN = 1.2
 /** How far behind its points a surface is drawn, metres. */
 const BEHIND_POINTS_M = 0.012
 const POINT_CAPACITY = 1024
@@ -63,7 +64,7 @@ const RING_VERTEX_SHADER = `
 const RING_FRAGMENT_SHADER = `
     uniform vec3 color;
     uniform float radius;
-    uniform float covers;
+    uniform float gain;
     in vec2 fromCentre;
     out vec4 pc_fragColor;
 
@@ -73,8 +74,8 @@ const RING_FRAGMENT_SHADER = `
         float offset = length(fromCentre) - radius;
         float share = line(offset, max(${RING_WIDTH_M.toFixed(3)}, fwidth(offset))) + 0.15 * line(offset, 0.045);
         if (share < 0.004) discard;
-        vec3 light = linearToOutputTexel(vec4(color * mix(1.2, 1.0, covers), 1.0)).rgb;
-        pc_fragColor = vec4(light * min(share, 1.0), covers * min(share, 1.0));
+        vec3 light = linearToOutputTexel(vec4(color * gain, 1.0)).rgb;
+        pc_fragColor = vec4(light, 1.0) * min(share, 1.0);
     }
 `
 
@@ -104,9 +105,9 @@ function pointsByPerson({ positions, labels, count }, people) {
  * The people of a scan: a surface through each one's points, the points, and a ring on the floor at their radius.
  * Surfaces and points hide what is drawn after them and is farther away.
  * @param {object} options
- * @param {{surface: number, points: number, ring: number}} options.order Render order of each part.
- * @param {boolean} [options.overImage] Draw for a transparent canvas over an image: surfaces are see-through, and
- *   rings cover the image in place of adding light.
+ * @param {{surface: number, points: number, ring: number}} options.order Render order of each part; that of the ring is
+ *   the order of a group.
+ * @param {boolean} [options.overImage] Draw for a transparent canvas over an image, with see-through surfaces.
  * @returns {object}
  *   `object` is the THREE.Object3D to add to a scene, in the frame of the scan.
  *   `show(scan, found)` takes the `scan` {positions, labels, count} and the `{people, surfaces}` of scanWorker.js.
@@ -135,7 +136,7 @@ export function createPeopleLayer({ order, overImage = false }) {
 
     function createRing() {
         return new THREE.Mesh(ringSheet, new THREE.ShaderMaterial({
-            uniforms: { color, radius: { value: 0 }, reach: { value: 0 }, covers: { value: overImage ? 1 : 0 } },
+            uniforms: { color, radius: { value: 0 }, reach: { value: 0 }, gain: { value: overImage ? 1 : RING_GAIN } },
             vertexShader: RING_VERTEX_SHADER,
             fragmentShader: RING_FRAGMENT_SHADER,
             glslVersion: THREE.GLSL3,
@@ -150,11 +151,15 @@ export function createPeopleLayer({ order, overImage = false }) {
         const points = createPointLayer({ capacity: POINT_CAPACITY, laid: true })
         const ring = createRing()
         const parts = new THREE.Object3D()
-        for (const [name, part] of Object.entries({ surface, points: points.object, ring })) {
+        for (const [name, part] of Object.entries({ surface, points: points.object })) {
             part.renderOrder = order[name]
-            part.frustumCulled = false
             parts.add(part)
         }
+        const ringGroup = new THREE.Group()
+        ringGroup.renderOrder = order.ring
+        ringGroup.add(ring)
+        parts.add(ringGroup)
+        for (const part of [surface, points.object, ring]) part.frustumCulled = false
         points.setSize({ ...POINT_SIZE, minPixels: POINT_SIZE.minPixels * pointScale })
         object.add(parts)
         return { parts, surface, points, ring, colors: new Float32Array(0), placed: null }
