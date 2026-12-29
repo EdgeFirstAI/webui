@@ -199,6 +199,17 @@ test('a person the camera misses is kept for 1.2 s and moves with their points',
     assert.deepEqual(find(body(3, 0.6), { stampMs: HOLD_MS + 1, previous }), [])
 })
 
+test('a missed person walking at 1.5 m/s keeps their points and centre', () => {
+    let previous = find(body(3, 0, labelled))
+    for (let stampMs = 100; stampMs <= HOLD_MS; stampMs += 100) {
+        const y = (1.5 * stampMs) / 1000
+        const points = body(3, y)
+        previous = find(points, { stampMs, previous })
+        assert.equal(previous[0]?.indices.length, points.length, `${stampMs}`)
+        assert.ok(Math.abs(previous[0].y - y) < 0.12, `${stampMs}: ${previous[0].y}`)
+    }
+})
+
 test('a missed person goes at once when their points do', () => {
     const previous = find(body(3, 0, labelled))
     assert.deepEqual(find(sheet(range(3.6, 4, 0.05), range(-1, 1, 0.05), [1]), { stampMs: 100, previous }), [])
@@ -215,9 +226,34 @@ test('a chair beside a missed person stays unlabelled', () => {
     assert.equal(share(kept, person.length, chair.length), 0)
 })
 
-test('a person who gets another track is not kept beside themselves', () => {
+test('a chair 0.3 m outside the circle of a missed person stays unlabelled', () => {
     const previous = find(body(3, 0, labelled))
-    assert.deepEqual(ids(find(body(3, 0.1, { ...labelled, track: 8 }), { stampMs: 100, previous })), [8])
+    const person = body(3, 0)
+    const chair = sheet(range(2.8, 3.2, 0.05), range(0.8, 1.2, 0.05), range(0.15, 0.9, 0.05))
+    const [kept] = find([...person, ...chair], { stampMs: 100, previous })
+    assert.equal(share(kept, 0, person.length), person.length)
+    assert.equal(share(kept, person.length, chair.length), 0)
+})
+
+test('a person whose track number changes is one person and is not kept as well', () => {
+    const previous = find(body(3, 0, labelled))
+    const half = body(3, 0.1).map((p, i) => (i % 2 === 0 ? { ...p, ...labelled, track: 8 } : p))
+    const people = find(half, { stampMs: 100, previous })
+    assert.deepEqual(people.map(({ id, seenMs }) => [id, seenMs]), [[8, 100]])
+})
+
+test('a labelled person within the radius of a missed one ends the hold, and one farther away does not', () => {
+    const missed = body(3, 0)
+    const other = body(3, 0.7, { ...labelled, track: 8 })
+    for (const [radius, kept] of [[0.5, [8, 7]], [0.8, [8]]]) {
+        const previous = find(body(3, 0, labelled), { radius })
+        assert.deepEqual(ids(find([...missed, ...other], { radius, stampMs: 100, previous })), kept, `${radius}`)
+    }
+})
+
+test('labels of the same track outside the height band end the hold', () => {
+    const previous = find(body(3, 0, labelled))
+    assert.deepEqual(find([...body(3, 0), { x: 3, y: 0, z: FLOOR_Z, ...labelled }], { stampMs: 100, previous }), [])
 })
 
 test('a missed person takes no point of a labelled one', () => {

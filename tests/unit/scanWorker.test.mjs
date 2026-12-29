@@ -316,3 +316,11 @@ test('a cloud without labels has nobody', () => {
     assert.equal(of('people').length, 0)
     assert.equal(of('scan')[0].count, 450)
 })
+
+test('a track number that changes between two scans leaves one person with one ring', () => {
+    const { scan, view, poses, of } = makePeople()
+    scan(100, standing(0))
+    scan(200, standing(0.05, { vision_class: 0, instance_id: 1, track_id: 8 }))
+    for (const ms of [100, 200]) view(ms, { poses })
+    assert.deepEqual(of('people').map((m) => m.people.map(({ id, radius, held }) => [id, radius, held])), [[[7, 0.5, false]], [[8, 0.5, false]]])
+})

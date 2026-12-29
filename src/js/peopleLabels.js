@@ -22,8 +22,8 @@ const CELL_M = 0.1
 const FILL_REACH = 1
 const MIN_CORE = 10
 
-/** Distance within which a kept person and a labelled one are the same, metres. */
-const SAME_M = 0.5
+/** How many times the centre of a kept person is taken in one scan. */
+const HELD_PASSES = 3
 /** Farthest a person without a track moves between two scans, metres. */
 const MATCH_M = 0.8
 
@@ -177,10 +177,23 @@ function findLabelled(scan, { radius, previous }, claims) {
     return identify(places, previous).map((person) => ({ ...person, seenMs: scan.stampMs }))
 }
 
+/** The points around a person without labels and their centre, null when too few are left. */
+function followMissed(scan, last, unclassed, claims) {
+    let centre = last
+    let core = []
+    for (let pass = 0; pass < HELD_PASSES; pass++) {
+        core = unclassed.filter((i) => claims.distanceTo(centre, i) <= FILL_START_M)
+        if (core.length < MIN_CORE) return null
+        centre = middleOf(scan, core)
+    }
+    return { core, centre }
+}
+
 /** Add the people before who have no labels now and whose points are still there. */
-function keepMissed(scan, previous, people, claims) {
+function keepMissed(scan, { radius, previous }, people, claims) {
     const { stampMs, count, classes } = scan
     const labelled = [...people]
+    const tracks = new Set(labelledGroups(scan).map(({ track }) => track))
     const unclassed = []
     for (let i = 0; i < count; i++) {
         if (classes[i] === NO_CLASS && claims.inBand(i)) unclassed.push(i)
@@ -188,12 +201,12 @@ function keepMissed(scan, previous, people, claims) {
     for (const last of previous) {
         const age = stampMs - last.seenMs
         if (age < 0 || age > HOLD_MS) continue
-        if (labelled.some((p) => p.id === last.id || Math.hypot(p.x - last.x, p.y - last.y) < SAME_M)) continue
-        const core = unclassed.filter((i) => claims.distanceTo(last, i) <= FILL_START_M)
-        if (core.length < MIN_CORE) continue
-        const centre = middleOf(scan, core)
-        claims.fill(centre, core, people.length)
-        people.push({ id: last.id, ...centre, seenMs: last.seenMs })
+        const near = ({ x, y }) => labelled.some((p) => Math.hypot(p.x - x, p.y - y) <= radius)
+        if (tracks.has(last.id) || labelled.some(({ id }) => id === last.id) || near(last)) continue
+        const kept = followMissed(scan, last, unclassed, claims)
+        if (!kept || near(kept.centre)) continue
+        claims.fill(kept.centre, kept.core, people.length)
+        people.push({ id: last.id, ...kept.centre, seenMs: last.seenMs })
     }
 }
 
@@ -203,7 +216,7 @@ function keepMissed(scan, previous, people, claims) {
  * The points labelled as people are taken by track, or by instance without one. Of each group, the points within the
  * radius of its centre stay, and points without a class join from the floor cells at and beside the middle of the
  * person. A person of `previous` without labels is kept for up to HOLD_MS after the last ones, while MIN_CORE points
- * without a class remain around their last centre.
+ * without a class remain around their centre and no labelled person is within the radius of it.
  * @param {object} scan
  * @param {number} scan.stampMs Header stamp, ms.
  * @param {number} scan.count Points.
@@ -226,7 +239,7 @@ export function findPeople(scan, { radius, floorZ, previous = [] }) {
     if (radius === null || floorZ === null) return []
     const claims = createClaims(scan, { radius, floorZ })
     const people = findLabelled(scan, { radius, previous }, claims)
-    keepMissed(scan, previous, people, claims)
+    keepMissed(scan, { radius, previous }, people, claims)
     const taken = people.map(() => [])
     claims.owner.forEach((person, i) => {
         if (person >= 0) taken[person].push(i)
