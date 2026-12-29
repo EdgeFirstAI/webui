@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { createLayout3d } from '../../src/js/layout3d.js'
 import { NO_CLASS } from '../../src/js/navCodec.js'
 import { createNavState, STATE_KEYS } from '../../src/js/navState.js'
@@ -124,6 +124,7 @@ const NOTES = [
     ['navigation-note-pinhole-3d', (vm) => ({ camera: { ...vm.camera, distorted: true } }), /Lens distortion/],
     ['navigation-note-frames-3d', () => ({ missingFrames: [['odom', 'lidar']] }), /No transform from lidar to odom/],
     ['navigation-note-trail', (vm) => ({ grid: { ...vm.grid, header: { ...vm.grid.header, frameId: 'base_footprint' } } }), /odometry/],
+    ['navigation-note-room', (vm) => ({ grid: { ...vm.grid, header: { ...vm.grid.header, frameId: 'base_footprint' } } }), /odometry/],
 ]
 
 for (const [id, change, text, before = () => {}] of NOTES) {
@@ -312,6 +313,7 @@ test('the clock of the video gets the stamps of the scans, until the layout is l
     const layout = createLayout3d({
         canvas, viewpointButtons: [], transport, source, state, quality: null, still: () => true,
         video: { observe: (topic, stampMs) => observed.push([topic, stampMs]), forget: (topic) => forgotten.push(topic), displayStampMs: () => null },
+        picture: { stampMs: () => null },
         onWorking() {}, onGoal() {},
     })
     layout.show()
@@ -417,4 +419,119 @@ test('the page never calls the label radius a safety distance or a clearance', (
     const html = readFileSync(new URL('../navigation.html', SCRIPTS), 'utf8')
     assert.match(html, /Label radius/)
     assert.doesNotMatch(html, /safety|clearance|keep-out/i)
+})
+
+/** The worker's messages of a type from now on. */
+function answers(page, type) {
+    const [worker] = page.workers
+    const { onmessage } = worker
+    const found = []
+    worker.onmessage = (event) => {
+        if (event.data.type === type) found.push(event.data)
+        onmessage(event)
+    }
+    return found
+}
+
+const roomCount = (page) => page.debug.layout3d.nav3d.roomCount
+const postedOf = (page, type) => page.workers[0].posted.filter((m) => m.type === type)
+
+test('the room is read by the 3D view and by nothing else', () => {
+    const importers = (name) => readdirSync(SCRIPTS).filter((file) => file.endsWith('.js') && readFileSync(new URL(file, SCRIPTS), 'utf8').includes(`./${name}'`)).sort()
+    assert.deepEqual(importers('roomMap.js'), ['roomLayer.js', 'scanWorker.js'])
+    assert.deepEqual(importers('roomLayer.js'), ['nav3d.js'])
+    const readers = readdirSync(SCRIPTS).filter((file) => file.endsWith('.js') && /roomCount|onRoom\b/.test(readFileSync(new URL(file, SCRIPTS), 'utf8'))).sort()
+    assert.deepEqual(readers, ['layout3d.js', 'nav3d.js', 'scanFeed.js'])
+})
+
+test('the room fills in, in the colours of the camera, with one picture a scan at most', async () => {
+    const page = await open3d({ query: '&scene=room' })
+    const runs = answers(page, 'room')
+    await page.run(1500)
+    const early = roomCount(page)
+    assert.ok(early > 1000, `${early}`)
+    await page.run(2000)
+    assert.ok(roomCount(page) > early)
+    assert.equal(roomCount(page), runs.at(-1).total)
+    assert.ok(runs.some(({ colors }) => colors[0] === 200))
+    const pictures = postedOf(page, 'frame')
+    assert.ok(pictures.length > 20 && pictures.length <= postedOf(page, 'message').length + 1, `${pictures.length}`)
+})
+
+for (const [name, leave, back] of ABSENCES) {
+    test(`the room is kept while ${name}, though the robot drives on`, async () => {
+        const page = await open3d({ query: '&scene=robot' })
+        await page.run(2500)
+        const cleared = answers(page, 'roomCleared')
+        const before = roomCount(page)
+        assert.ok(before > 1000)
+        leave(page)
+        await page.run(4000, { drawing: !page.document.hidden })
+        assert.equal(roomCount(page), before)
+        back(page)
+        await page.run(1000)
+        assert.deepEqual(cleared, [])
+        assert.ok(roomCount(page) > before)
+    })
+
+    test(`a jump of the odometry while ${name} clears the room`, async () => {
+        const page = await open3d({ query: '&scene=odometry-jump' })
+        await page.run(5500)
+        const cleared = answers(page, 'roomCleared')
+        assert.ok(roomCount(page) > 1000)
+        leave(page)
+        await page.run(2500, { drawing: !page.document.hidden })
+        assert.deepEqual(cleared.map(({ reason }) => reason), ['poseJump'])
+        assert.equal(roomCount(page), 0)
+        back(page)
+        await page.run(1000)
+        assert.equal(cleared.length, 1)
+    })
+}
+
+test('Clear room empties the room, which fills in again', async () => {
+    const page = await open3d({ query: '&scene=room' })
+    await page.run(1500)
+    const cleared = answers(page, 'roomCleared')
+    const before = roomCount(page)
+    page.get('navigation-button-clear-room').dispatch('click')
+    assert.deepEqual(cleared.map(({ reason }) => reason), ['button'])
+    assert.equal(roomCount(page), 0)
+    await page.run(1500)
+    assert.ok(roomCount(page) > before / 2)
+})
+
+test('the room switched off is kept, not drawn, and reads no picture', async () => {
+    const page = await open3d({ query: '&scene=room' })
+    await page.run(1500)
+    const before = roomCount(page)
+    const pictures = postedOf(page, 'frame').length
+    const toggle = page.get('navigation-toggle-room')
+    toggle.checked = false
+    toggle.dispatch('change')
+    await page.run(1000)
+    assert.equal(lastSetting(page, 'room'), false)
+    assert.equal(roomCount(page), before)
+    assert.equal(postedOf(page, 'frame').length, pictures)
+})
+
+test('there is no room without odometry, and its controls say so', async () => {
+    const page = await open3d({ query: '&scene=crossing' })
+    const runs = answers(page, 'room')
+    await page.run(2000)
+    assert.equal(postedOf(page, 'frame').length, 0)
+    assert.deepEqual([runs.length, roomCount(page)], [0, 0])
+    assert.equal(page.get('navigation-toggle-room').disabled, true)
+    assert.equal(page.get('navigation-button-clear-room').disabled, true)
+    assert.equal(page.shown(page.get('navigation-note-room')), true)
+})
+
+test('the controls of the room show with the 3D layout only', async () => {
+    const page = await open3d({ query: '&scene=room' })
+    await page.run(300)
+    const controls = ['navigation-toggle-room', 'navigation-button-clear-room'].map(page.get)
+    assert.ok(controls.every((control) => page.shown(control) && !control.disabled))
+    choose(page, 'split')
+    await page.run(100)
+    assert.ok(controls.every((control) => !page.shown(control)))
 })

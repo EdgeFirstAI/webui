@@ -31,7 +31,7 @@ test('defaults when storage is empty', () => {
         layers: {
             obstacles: true, plan: true, corridor: false, goal: true, footprint: true, wedge: true,
             scale: true, extent: true, hidden: false, points: false, figures: true, trail: true, pulse: true,
-            rings: true, published: false,
+            rings: true, published: false, room: true,
         },
         wedgeFovDeg: 120,
         wedgeRangeM: null,
@@ -107,9 +107,9 @@ test('a simulated page takes every obstacle point', () => {
     for (const points of [false, true]) assert.equal(obstaclePointsKey('mock', { points }), OBSTACLE_POINTS_KEY, String(points))
 })
 
-test('the page offers seven layer toggles unless every layer is asked for', () => {
-    assert.deepEqual(layerToggles(null), ['points', 'wedge', 'figures', 'trail', 'pulse', 'rings', 'published'])
-    assert.deepEqual(layerToggles('some'), ['points', 'wedge', 'figures', 'trail', 'pulse', 'rings', 'published'])
+test('the page offers eight layer toggles unless every layer is asked for', () => {
+    assert.deepEqual(layerToggles(null), ['points', 'wedge', 'figures', 'trail', 'pulse', 'rings', 'published', 'room'])
+    assert.deepEqual(layerToggles('some'), ['points', 'wedge', 'figures', 'trail', 'pulse', 'rings', 'published', 'room'])
     assert.deepEqual(layerToggles('all'), Object.keys(DEFAULT_NAV_SETTINGS.layers))
 })
 
@@ -125,4 +125,9 @@ test('a curve gain parameter is a number of at least 1', () => {
     assert.equal(curveGainParam('1'), 1)
     assert.equal(curveGainParam('2.5'), 2.5)
     for (const raw of [null, undefined, '', 'big', '0.5', '0', '-2', 'Infinity', 'NaN']) assert.equal(curveGainParam(raw), null, String(raw))
+})
+
+test('the room is drawn unless it was switched off', () => {
+    assert.equal(normalizeNavSettings({ layers: {} }).layers.room, true)
+    assert.equal(normalizeNavSettings({ layers: { room: false } }).layers.room, false)
 })

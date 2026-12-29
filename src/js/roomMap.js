@@ -1,0 +1,391 @@
+// Copyright (C) 2025 Au-Zone Technologies Inc. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+import { JUMP_M, applyPose, invertPose } from './poseTrack.js'
+import { DISCONTINUITY_MS } from './stamp.js'
+
+// The surfaces that LiDAR scans have hit, one point for each cell, coloured by the camera. No DOM or three.js dependency.
+
+const CELL_M = 0.03
+/** Scans that hit a cell before its point is added. */
+export const SCANS_TO_ADD = 3
+/** Points at most this far from the sensor are left out, metres. */
+export const NEAREST_M = 0.75
+/** Points higher than this above the floor are left out, metres. */
+export const HIGHEST_M = 2.55
+/** Points a room holds. */
+export const ROOM_CAPACITY = 1_200_000
+/** Cells that wait for their point. */
+const WAITING_CAPACITY = 1_000_000
+/** Share of the way a point's colour moves to that of a later sighting. */
+export const COLOR_SHARE = 0.2
+const EVEN_BRIGHTNESS = 255
+/** Changed slots at most this far apart are given in one run. */
+const RUN_GAP = 64
+
+const CELLS_A_SIDE = 2 ** 17
+const HALF_SIDE = CELLS_A_SIDE / 2
+
+/** Side of the squares of the image that people cover, pixels. */
+const COVER_PX = 8
+
+const NONE = -1
+
+/** Slots `first` to `end` in the order they were last touched. */
+function createQueue(first, end, older, newer) {
+    let oldest = NONE
+    let newest = NONE
+    let next = first
+    let freed = NONE
+
+    function link(slot) {
+        older[slot] = newest
+        newer[slot] = NONE
+        if (newest === NONE) oldest = slot
+        else newer[newest] = slot
+        newest = slot
+    }
+
+    function unlink(slot) {
+        if (older[slot] === NONE) oldest = newer[slot]
+        else newer[older[slot]] = newer[slot]
+        if (newer[slot] === NONE) newest = older[slot]
+        else older[newer[slot]] = older[slot]
+    }
+
+    return {
+        get used() {
+            return next - first
+        },
+        /** A slot, now the newest. `replaced` is called with the oldest one before it is taken again. */
+        take(replaced) {
+            let slot = freed
+            if (freed !== NONE) {
+                freed = newer[freed]
+            } else if (next < end) {
+                slot = next++
+            } else {
+                slot = oldest
+                replaced(slot)
+                unlink(slot)
+            }
+            link(slot)
+            return slot
+        },
+        touch(slot) {
+            if (slot === newest) return
+            unlink(slot)
+            link(slot)
+        },
+        free(slot) {
+            unlink(slot)
+            newer[slot] = freed
+            freed = slot
+        },
+        clear() {
+            oldest = NONE
+            newest = NONE
+            next = first
+            freed = NONE
+        },
+    }
+}
+
+/** A number for the cell of a place, negative or NaN outside the cells there are. */
+function cellOf(x, y, z) {
+    const column = Math.floor(x / CELL_M) + HALF_SIDE
+    const row = Math.floor(y / CELL_M) + HALF_SIDE
+    const layer = Math.floor(z / CELL_M) + HALF_SIDE
+    if (Math.min(column, row, layer) < 0 || Math.max(column, row, layer) >= CELLS_A_SIDE) return NONE
+    return (column * CELLS_A_SIDE + row) * CELLS_A_SIDE + layer
+}
+
+/** Cells by their number. Slots with the same bucket are chained through `chain`; 0 ends a chain. */
+function createIndex(size, cells) {
+    const buckets = new Int32Array(2 ** Math.ceil(Math.log2(size)))
+    const chain = new Int32Array(size)
+
+    function bucketOf(cell) {
+        const high = Math.floor(cell / 2 ** 26)
+        const mixed = Math.imul(cell - high * 2 ** 26, 0x9e3779b1) ^ Math.imul(high, 0x85ebca6b)
+        return (mixed ^ (mixed >>> 15)) & (buckets.length - 1)
+    }
+
+    return {
+        find(cell) {
+            let slot = buckets[bucketOf(cell)] - 1
+            while (slot !== NONE && cells[slot] !== cell) slot = chain[slot] - 1
+            return slot
+        },
+        add(slot, cell) {
+            const bucket = bucketOf(cell)
+            cells[slot] = cell
+            chain[slot] = buckets[bucket]
+            buckets[bucket] = slot + 1
+        },
+        remove(slot) {
+            const bucket = bucketOf(cells[slot])
+            if (buckets[bucket] === slot + 1) {
+                buckets[bucket] = chain[slot]
+                return
+            }
+            let before = buckets[bucket] - 1
+            while (chain[before] !== slot + 1) before = chain[before] - 1
+            chain[before] = chain[slot]
+        },
+        clear() {
+            buckets.fill(0)
+        },
+    }
+}
+
+/** Slots that changed, each listed once. */
+function createChanges(size) {
+    const listed = new Uint8Array(size)
+    let slots = new Int32Array(1024)
+    let count = 0
+    return {
+        add(slot) {
+            if (listed[slot]) return
+            listed[slot] = 1
+            if (count === slots.length) {
+                const longer = new Int32Array(count * 2)
+                longer.set(slots)
+                slots = longer
+            }
+            slots[count++] = slot
+        },
+        /** The slots in ascending order, now unlisted; valid until the next `add`. */
+        take() {
+            const taken = slots.subarray(0, count).sort()
+            for (const slot of taken) listed[slot] = 0
+            count = 0
+            return taken
+        },
+    }
+}
+
+/**
+ * The pixels in which a camera sees places, leaving out those behind a person.
+ * @param {object} picture
+ * @param {number} picture.width Pixels.
+ * @param {number} picture.height Pixels.
+ * @param {Uint8ClampedArray} picture.pixels RGBA, row by row from the top.
+ * @param {{k: {fx: number, fy: number, cx: number, cy: number}, pose: {p: number[], q: number[]}}} picture.calibration
+ *   The camera matrix for this size, and the pose of the camera's optical frame in the frame of the places.
+ * @param {{count: number, positions: Float32Array, people: Uint8Array}} scan x, y and z of each point, metres, and
+ *   1 for a point of a person.
+ * @returns {function(number, number, number): number} Offset in `pixels` of the pixel a place is seen in; -1 for one
+ *   outside the image, behind the camera, or farther than a person whose points are in the same COVER_PX square of the
+ *   image or one beside it.
+ */
+export function createCameraView({ width, height, calibration: { k, pose } }, { count, positions, people }) {
+    const back = invertPose(pose)
+    const origin = applyPose(back, 0, 0, 0)
+    const [ax, ay, az] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map((axis) => applyPose(back, ...axis).map((v, i) => v - origin[i]))
+    const columns = Math.ceil(width / COVER_PX)
+    const rows = Math.ceil(height / COVER_PX)
+    const covered = new Float32Array(columns * rows).fill(Infinity)
+    const seen = { u: 0, v: 0, depth: 0 }
+
+    function project(x, y, z) {
+        seen.depth = origin[2] + ax[2] * x + ay[2] * y + az[2] * z
+        seen.u = k.cx + (k.fx * (origin[0] + ax[0] * x + ay[0] * y + az[0] * z)) / seen.depth
+        seen.v = k.cy + (k.fy * (origin[1] + ax[1] * x + ay[1] * y + az[1] * z)) / seen.depth
+        return seen.depth > 0
+    }
+
+    function cover(column, row, depth) {
+        for (let r = Math.max(0, row - 1); r <= Math.min(rows - 1, row + 1); r++) {
+            for (let c = Math.max(0, column - 1); c <= Math.min(columns - 1, column + 1); c++) {
+                covered[r * columns + c] = Math.min(covered[r * columns + c], depth)
+            }
+        }
+    }
+
+    for (let i = 0; i < count; i++) {
+        if (!people[i] || !project(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2])) continue
+        cover(Math.floor(seen.u / COVER_PX), Math.floor(seen.v / COVER_PX), seen.depth)
+    }
+
+    return (x, y, z) => {
+        if (!project(x, y, z) || !(seen.u >= 0 && seen.u < width && seen.v >= 0 && seen.v < height)) return NONE
+        const column = Math.floor(seen.u)
+        const row = Math.floor(seen.v)
+        if (seen.depth > covered[Math.floor(row / COVER_PX) * columns + Math.floor(column / COVER_PX)]) return NONE
+        return (row * width + column) * 4
+    }
+}
+
+/**
+ * The room: at most `capacity` points, the first one found in each 3 cm cell in the SCANS_TO_ADD-th scan that hits it.
+ * A full room replaces the point whose cell was hit longest ago. Of the cells without a point the last `waiting` hit are
+ * remembered.
+ * @param {{capacity?: number, waiting?: number}} [options]
+ * @returns {{add: function(object, (object|null)=): void, takeRuns: function(): object[], clear: function(): void,
+ *   count: number, empty: boolean}}
+ *   add({count, positions, ranges, reflect, people, floorZ}, picture) takes a scan: x, y and z of each point in a frame
+ *   fixed to the floor with z up, and its distance from the sensor, metres; its reflectivity 0 to 255, or null for a
+ *   cloud without; 1 for the points of people, which are left out; and the height of the floor. Points up to NEAREST_M
+ *   from the sensor and more than HIGHEST_M above the floor are left out. `picture` is as createCameraView takes it. The
+ *   first time the camera sees a cell the cell takes the pixel's colour, and moves COLOR_SHARE of the way at each later
+ *   scan.
+ *   takeRuns gives the points that are new or recoloured since the last call, `{first, count, positions, colors}` for
+ *   each run of the point slots: x, y and z, and red, green, blue and brightness 0 to 255 of each. Slots at most
+ *   RUN_GAP apart are in one run, with the unchanged points between them. Red, green
+ *   and blue are 0 until the camera has seen the cell and at least 1 after that. Brightness is the reflectivity of the
+ *   point, 255 without.
+ *   count is the number of points, in slots 0 to count - 1. empty is whether no cell was hit since the last clear.
+ */
+export function createRoomMap({ capacity = ROOM_CAPACITY, waiting = WAITING_CAPACITY } = {}) {
+    const size = capacity + waiting
+    const older = new Int32Array(size)
+    const newer = new Int32Array(size)
+    const points = createQueue(0, capacity, older, newer)
+    const others = createQueue(capacity, size, older, newer)
+    const cells = new Float64Array(size)
+    const index = createIndex(size, cells)
+    const hitIn = new Uint32Array(size)
+    const scansHit = new Uint8Array(waiting)
+    const colors = new Uint8Array(size * 4)
+    const positions = new Float32Array(capacity * 3)
+    const changes = createChanges(capacity)
+    let scanNumber = 0
+
+    const drop = (slot) => index.remove(slot)
+
+    function startCell(cell) {
+        const slot = others.take(drop)
+        index.add(slot, cell)
+        scansHit[slot - capacity] = 0
+        colors.fill(0, slot * 4, slot * 4 + 4)
+        return slot
+    }
+
+    function addPoint(from, cell) {
+        index.remove(from)
+        const slot = points.take(drop)
+        index.add(slot, cell)
+        colors.copyWithin(slot * 4, from * 4, from * 4 + 4)
+        others.free(from)
+        return slot
+    }
+
+    /** Whether the colour changed. */
+    function look(slot, pixels, at) {
+        const c = slot * 4
+        const share = colors[c] === 0 ? 1 : COLOR_SHARE
+        let changed = false
+        for (let i = 0; i < 3; i++) {
+            const before = colors[c + i]
+            colors[c + i] = Math.max(1, Math.round(before + (pixels[at + i] - before) * share))
+            if (colors[c + i] !== before) changed = true
+        }
+        return changed
+    }
+
+    function add(scan, picture = null) {
+        const { count, positions: at, ranges, reflect, people, floorZ } = scan
+        const pixelOf = picture && createCameraView(picture, scan)
+        scanNumber++
+        for (let i = 0; i < count; i++) {
+            const x = at[i * 3]
+            const y = at[i * 3 + 1]
+            const z = at[i * 3 + 2]
+            if (people[i] || ranges[i] <= NEAREST_M || z - floorZ > HIGHEST_M) continue
+            const cell = cellOf(x, y, z)
+            if (!(cell >= 0)) continue
+            let slot = index.find(cell)
+            if (slot === NONE) slot = startCell(cell)
+            else if (hitIn[slot] === scanNumber) continue
+            hitIn[slot] = scanNumber
+            const pixel = pixelOf ? pixelOf(x, y, z) : NONE
+            const recolored = pixel !== NONE && look(slot, picture.pixels, pixel)
+            if (slot < capacity) {
+                points.touch(slot)
+                if (recolored) changes.add(slot)
+                continue
+            }
+            if (++scansHit[slot - capacity] < SCANS_TO_ADD) {
+                others.touch(slot)
+                continue
+            }
+            slot = addPoint(slot, cell)
+            hitIn[slot] = scanNumber
+            positions[slot * 3] = x
+            positions[slot * 3 + 1] = y
+            positions[slot * 3 + 2] = z
+            colors[slot * 4 + 3] = reflect ? reflect[i] : EVEN_BRIGHTNESS
+            changes.add(slot)
+        }
+    }
+
+    function takeRuns() {
+        const slots = changes.take()
+        const runs = []
+        for (let i = 0; i < slots.length; i++) {
+            const first = slots[i]
+            while (slots[i + 1] - slots[i] <= RUN_GAP) i++
+            const end = slots[i] + 1
+            runs.push({
+                first,
+                count: end - first,
+                positions: positions.slice(first * 3, end * 3),
+                colors: colors.slice(first * 4, end * 4),
+            })
+        }
+        return runs
+    }
+
+    return {
+        add,
+        takeRuns,
+        clear() {
+            points.clear()
+            others.clear()
+            index.clear()
+            changes.take()
+        },
+        get count() {
+            return points.used
+        },
+        get empty() {
+            return points.used === 0 && others.used === 0
+        },
+    }
+}
+
+/**
+ * When a room no longer fits the frame it was built in.
+ * @returns {function({frame: string, mapStamp: (number|null), displayMs: number,
+ *   poses: {stampMs: number, p: number[]}[]}): ({reason: string, fromMs: number}|null)}
+ *   Takes the name of the grid's frame, the stamp the map began at, null when unknown, the display time, and new
+ *   samples of the sensor's place in the frame, metres, oldest first; stamps in ms. Gives why the room must be cleared,
+ *   and the stamp from which scans belong to the new one: `frame` for another frame, `mapStamp` for a map that began at
+ *   another time, or `poseJump` for a move of more than JUMP_M between two samples. null while the room stands.
+ *   Samples up to the newest one taken are ignored, unless all of them are more than DISCONTINUITY_MS older.
+ */
+export function createRoomWatch() {
+    let frame = null
+    let mapStamp = null
+    let last = null
+
+    return ({ frame: nextFrame, mapStamp: nextStamp = null, displayMs, poses }) => {
+        let cleared = null
+        if (nextFrame !== frame) {
+            if (frame !== null) cleared = { reason: 'frame', fromMs: displayMs }
+            frame = nextFrame
+            last = null
+        }
+        if (nextStamp !== null) {
+            if (mapStamp !== null && nextStamp !== mapStamp) cleared ??= { reason: 'mapStamp', fromMs: displayMs }
+            mapStamp = nextStamp
+        }
+        const wentBack = last !== null && poses.length > 0 && last.stampMs - poses.at(-1).stampMs > DISCONTINUITY_MS
+        for (const pose of wentBack ? poses : poses.filter(({ stampMs }) => stampMs > (last?.stampMs ?? -Infinity))) {
+            const moved = last ? Math.hypot(...pose.p.map((v, i) => v - last.p[i])) : 0
+            if (moved > JUMP_M) cleared = { reason: cleared?.reason ?? 'poseJump', fromMs: pose.stampMs }
+            last = pose
+        }
+        return cleared
+    }
+}

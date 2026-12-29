@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - People in the 3D layout of the Navigation page are red surfaces and points, in 3D and see-through over the camera, where the path passes behind them. Labels that reach the floor, a wall or furniture near a person are taken off, points of the person that were missed are added, and a person the camera misses is kept for up to 1.2 s. A red ring on the floor shows the label radius, the `person` entry of fusion's `CLASS_RADIUS` or 0.5 m when it is not set; "Label radius" turns the rings off. "Labels as published" shows the labels as fusion sends them. The simulated data gains scenes with a person beside a chair, a person in front of a wall, two people 0.6 m apart and a person the camera misses for a second.
 
+- The room stays on screen in the 3D layout of the Navigation page: surfaces the LiDAR has hit in three scans are kept as points in the camera's colours, soft blue where the camera has not looked, and brighter where they reflect more. People are left out. "Room" hides it and "Clear room" empties it; it is also emptied when the map starts again or the odometry jumps, and holds up to 1.2 million points. It needs a map that is fixed to the floor. The room is a picture: the planner, goals and alerts do not use it. The simulated data gains scenes with a drive through a room, a person walking through one and a jump of the odometry, with walls in the simulated picture.
+
 ### Changed
 
 - People are red instead of orange in every view of the Navigation page.

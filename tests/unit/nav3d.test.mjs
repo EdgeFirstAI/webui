@@ -107,14 +107,14 @@ test('without WebGL 2 the view is not working and draws nothing', () => {
     assert.equal(view.draw(viewModel, {}, {}, {}, 0), null)
 })
 
-const COLORS = Object.fromEntries(['Background', 'Free', 'Occupied', 'Robot', 'Scan', 'Edge', 'Plan', 'Text', 'Goal', 'Pulse', 'Trail', 'Person'].map((name) => [`scene${name}`, '#808080']))
-const LAYERS = { plan: true, goal: true, footprint: true, trail: true, pulse: true, rings: true }
+const COLORS = Object.fromEntries(['Background', 'Free', 'Occupied', 'Robot', 'Scan', 'Edge', 'Plan', 'Text', 'Goal', 'Pulse', 'Trail', 'Person', 'Room'].map((name) => [`scene${name}`, '#808080']))
+const LAYERS = { plan: true, goal: true, footprint: true, trail: true, pulse: true, rings: true, room: false }
 
-function working() {
+function working(quality = { settings: { density: 1, glow: true, roomShare: 1 } }) {
     const canvas = { width: 800, height: 600, style: {}, addEventListener() {} }
     const gl = createFakeGl(canvas)
     canvas.getContext = () => gl
-    const view = createNav3d(canvas, { quality: { settings: { density: 1, glow: true } } })
+    const view = createNav3d(canvas, { quality })
     view.resize(800, 600)
     const draw = ({ frameId = 'odom', displayMs = 1000, module = { x: 0, y: 0, yaw: 0 }, moved = [], seconds = 0, settings = {} } = {}) => view.draw({
         ...viewModel, grid: { header: { frameId }, info: INFO, data: new Int8Array(24) }, mapStale: false, goal: { x: 1, y: 0, yaw: 0 },
@@ -168,4 +168,64 @@ test('rings are drawn after the floor, the goal and the path, which hide nothing
     assert.deepEqual(drawn, [
         ['surface', true, true], ['floor', true, false], ['goal', true, false], ['path', true, false], ['ring', true, false],
     ])
+})
+
+const roomOf = (count, first = 0, total = count) => ({ first, count, positions: new Float32Array(count * 3).fill(first + 1), colors: new Uint8Array(count * 4).fill(9), total })
+const WITH_ROOM = { layers: { ...LAYERS, room: true } }
+/** Everything three.js draws in a frame, in order. */
+function allDrawn(draw, options) {
+    const { prototype } = THREE.Object3D
+    const { onAfterRender } = prototype
+    const drawn = []
+    prototype.onAfterRender = function record() { drawn.push(this) }
+    try {
+        draw(options)
+    } finally {
+        prototype.onAfterRender = onAfterRender
+    }
+    return drawn
+}
+const uniformsOf = ({ material }) => material?.uniforms ?? {}
+const roomDrawn = (draw, options) => allDrawn(draw, options).filter((object) => 'unseen' in uniformsOf(object))
+
+test('the room is drawn in a frame fixed to the floor while its layer is on, before the floor', () => {
+    const { view, draw } = working()
+    draw()
+    assert.equal(roomDrawn(draw, { settings: WITH_ROOM }).length, 0)
+    view.updateRoom(roomOf(5))
+    assert.equal(view.roomCount, 5)
+    assert.equal(roomDrawn(draw, { settings: WITH_ROOM }).length, 1)
+    assert.equal(roomDrawn(draw, {}).length, 0)
+    const drawn = allDrawn(draw, { settings: WITH_ROOM }).map(uniformsOf)
+    assert.ok(drawn.findIndex((u) => 'unseen' in u) < drawn.findIndex((u) => 'costs' in u))
+    assert.equal(roomDrawn(draw, { settings: WITH_ROOM, frameId: 'base_footprint' }).length, 0)
+    view.clearRoom()
+    assert.equal(view.roomCount, 0)
+    assert.equal(roomDrawn(draw, { settings: WITH_ROOM }).length, 0)
+})
+
+test('the room follows the share of the points that the quality allows', () => {
+    const quality = { settings: { density: 1, glow: true, roomShare: 1 } }
+    const { view, draw } = working(quality)
+    draw()
+    view.updateRoom(roomOf(7))
+    const range = () => { const [{ geometry }] = roomDrawn(draw, { settings: WITH_ROOM }); return [geometry.drawRange.count, geometry.index?.array.slice(0, 3)] }
+    assert.deepEqual(range(), [7, undefined])
+    quality.settings.roomShare = 0.5
+    assert.deepEqual(range(), [4, Uint32Array.of(0, 2, 4)])
+    assert.equal(view.roomCount, 7)
+    quality.settings.roomShare = 1
+    assert.deepEqual(range(), [7, undefined])
+})
+
+test('nothing of the room is drawn around the people shown, where they are now', () => {
+    const { view, draw } = working()
+    draw()
+    view.updateRoom(roomOf(3))
+    view.showScan({ ...SCAN, labels: new Uint8Array([1]) }, [0, 0, 1], { people: [{ id: 7, x: 1, y: 2, radius: 0.5, held: false }], surfaces: [] })
+    const [{ material }] = roomDrawn(draw, { settings: WITH_ROOM, moved: [{ x: 0.25, y: -1 }] })
+    assert.deepEqual(material.uniforms.people.value[0].toArray(), [1.25, 1, 0.5])
+    assert.equal(material.uniforms.people.value[1].z, 0)
+    roomDrawn(draw, { settings: WITH_ROOM, displayMs: 9000 })
+    assert.equal(material.uniforms.people.value[0].z, 0)
 })

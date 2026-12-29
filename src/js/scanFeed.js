@@ -16,16 +16,21 @@ import { SCAN_TOPICS, scanUrl } from './scanTopic.js'
  *   Called with the scan to show, in the grid's frame, when it changes.
  * @param {function({stampMs: number, people: object[], surfaces: object[]}): void} options.onPeople Called with the
  *   people of a scan, before the scan.
+ * @param {function({first: number, count: number, positions: Float32Array, colors: Uint8Array, total: number}): void}
+ *   options.onRoom Called with the points of the room that changed, whether or not the scans are shown.
+ * @param {function(): void} options.onRoomCleared Called when the room was emptied, whether or not the scans are shown.
  * @param {function(string, number): void} options.onArrived Called with the topic and stamp of each scan received.
  * @returns {{show: function(): void, hide: function(): void, view: function(object, object): void,
- *   settings: function(object): void, topic: string, frameId: (string|null), newestMs: (number|null), shown: boolean}}
+ *   settings: function(object): void, picture: function(object): void, clearRoom: function(): void, topic: string, frameId: (string|null), newestMs: (number|null), shown: boolean}}
  *   show opens the stream and hide closes it. view({displayMs, frame, floorZ, mapStampMs}, tracks) asks for the
- *   scan at a display time, with the poses from createTfTracks that the worker does not have yet. settings takes
- *   the fields of the worker's `settings` that changed.
+ *   scan at a display time, with the poses from createTfTracks that the worker does not have yet; while the scans are
+ *   not shown it only tells the worker where the sensor is. settings takes the fields of the worker's `settings` that
+ *   changed. picture hands over a result of createPictureReader's read, before the view that reaches its stamp.
+ *   clearRoom empties the room. Before the first show view, picture and clearRoom do nothing.
  *   frameId is the frame of the newest scan received. newestMs is the stamp of the newest scan received since the
  *   stream was opened, null before one.
  */
-export function createScanFeed({ createWorker, topicWatch, subscribe, location, onScan, onPeople, onArrived }) {
+export function createScanFeed({ createWorker, topicWatch, subscribe, location, onScan, onPeople, onRoom, onRoomCleared, onArrived }) {
     let worker = null
     let shown = false
     let topic = SCAN_TOPICS[0]
@@ -37,6 +42,8 @@ export function createScanFeed({ createWorker, topicWatch, subscribe, location, 
     const watch = topicWatch?.(open) ?? null
 
     function receive({ data }) {
+        if (data.type === 'room') onRoom(data)
+        else if (data.type === 'roomCleared') onRoomCleared()
         if (!shown) return
         if (data.type === 'arrived') {
             newestMs = data.stampMs
@@ -81,6 +88,7 @@ export function createScanFeed({ createWorker, topicWatch, subscribe, location, 
             worker.postMessage({ type: 'close' })
         },
         view({ displayMs, frame, floorZ, mapStampMs }, tracks) {
+            if (!worker) return
             let poses = []
             if (scanFrame !== null) {
                 if (sentPoses.tracks !== tracks || sentPoses.frame !== frame || sentPoses.scanFrame !== scanFrame) {
@@ -97,6 +105,12 @@ export function createScanFeed({ createWorker, topicWatch, subscribe, location, 
             if (news.length === 0) return
             Object.assign(settings, changed)
             worker?.postMessage({ type: 'settings', ...Object.fromEntries(news) })
+        },
+        picture(picture) {
+            worker?.postMessage({ type: 'frame', ...picture }, [picture.pixels.buffer])
+        },
+        clearRoom() {
+            worker?.postMessage({ type: 'clearRoom' })
         },
         get topic() {
             return topic

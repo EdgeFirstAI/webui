@@ -432,7 +432,7 @@ The 2D canvas holds the video, corridor, goal and obstacle points (`drawPath()` 
 
 ## Navigation in 3D
 
-The 3D layout of the Navigation page draws the robot, the live scan, the people in it, the floor map, the goal and the planned path on `navigation-canvas-3d`, in the frame of the costmap's grid.
+The 3D layout of the Navigation page draws the robot, the live scan, the people in it, the room, the floor map, the goal and the planned path on `navigation-canvas-3d`, in the frame of the costmap's grid.
 
 ```mermaid
 flowchart LR
@@ -450,10 +450,13 @@ flowchart LR
 | `nav3d.js` | The scene, its camera and the floor point under a click | Yes |
 | `glowPass.js` | Draws the scene in linear light, adds the glow and finishes the image | Yes |
 | `floorLayer.js`, `robotLayer.js` | The dots of the grid; the robot as a marker or a model | Yes |
-| `scanWorker.js` | Its own connection to the scan topic: decodes scans, keeps them by stamp, places the one to show in the grid's frame and finds the people in it | No |
+| `scanWorker.js` | Its own connection to the scan topic: decodes scans, keeps them by stamp, places the one to show in the grid's frame, finds the people in it and runs the room | No |
 | `peopleLabels.js`, `personSurface.js` | Which points are a person's; the surface through them. Run in the worker | No |
 | `peopleTrack.js` | The people of each scan and their places between scans | No |
 | `peopleLayer.js` | People's surfaces, points and rings, for the 3D view and for the canvas over the camera | Yes |
+| `roomMap.js` | The room: one coloured point for each 3 cm cell that scans have hit, and when it must be cleared. Run in the worker | No |
+| `roomLayer.js` | The page's copy of the room's points, for the 3D view | Yes |
+| `pictureReader.js` | Reads the video back for the scans, small and within a time budget | No |
 | `scanFeed.js`, `scanTopic.js` | The page's side of the worker; the choice of topic and the address of its stream | No |
 | `poseTrack.js`, `tfTracks.js`, `scenePose.js` | Poses between samples, for one transform, for a chain of them and for the module | No |
 | `sceneClock.js` | Display time without a video | No |
@@ -490,16 +493,34 @@ The radius is the `person` entry of `CLASS_RADIUS` in `GET /api/config/fusion`, 
 
 This is the saved setting; fusion uses a new one after it restarts. "Labels as published" shows the points exactly as labelled, without surfaces, hold or rings.
 
+### Room
+
+The room is the surfaces that scans have hit since it was last cleared. It is a picture and not a map: the worker sends it to `roomLayer.js`, and nothing else on the page reads it.
+
+- **Points.** Each scan the display time has passed is added once, placed with the pose of its stamp. A 3 cm cell gets its point in the third scan that hits it; several hits in one scan count once. Left out are people, by the same cleaned labels as above, points up to 0.75 m from the sensor and points more than 2.55 m above the floor. "Labels as published" does not change what is left out. While the model's classes are not known, every point with a class is left out.
+- **Limit.** The room holds 1.2 million points. A full room replaces the point whose cell was hit longest ago. The worker also remembers the last million cells hit fewer than three times.
+- **Colour.** `pictureReader.js` reads the video frame nearest to a scan at 480 x 270 pixels, and the worker looks each hit cell up in it with the camera's pose at the frame's own stamp. A cell takes the first colour the camera sees and moves 20% of the way at each later scan. A cell behind a person in the image takes none. Until the camera has seen it a point is soft blue. Lens distortion is not taken into account.
+- **Brightness** is the `reflect` field of the point. Without that field all points are equally bright.
+- **Messages.** The worker sends new and recoloured points as runs of slots. Runs at most 64 slots apart are sent as one, with the unchanged points between them.
+- **Drawing.** The points lie behind the live scan and the marks on the floor. Nothing above the floor is drawn within the label radius of a person on the screen. From level 4 every other point is drawn.
+- **Cleared** by a change of the grid's frame or of the map's start stamp, a pose jump of more than 1 m between two messages, "Clear room", or a restart of the simulated data. While another layout shows or the page is hidden the room stays but does not grow; the worker still gets the poses, so that a jump clears it and a drive does not.
+- **Off** in a frame that moves with the robot, where the controls are disabled and read "Needs odometry". With "Room" switched off no picture is read, nothing is added, and the points are kept.
+
+Reading the video back is timed. When it takes more than 4 ms on average over the last ten times, it is done for every second scan, over 8 ms for every third, and so on. The points do not depend on it. `navDebug.layout3d.pictureReader` has `readMs` and `scansPerRead`.
+
+A room takes about 95 MB in the worker, whatever its number of points, and 20 MB in the page and again on the graphics adapter. They are allocated when the first scan is added. If the worker cannot allocate it, there is no room and the scan is shown as before.
+
 ### Load
 
 The scan stream is open only while the layout is shown and the page is visible. The page uses `fusion/lidar`, or `lidar/points` when only that one is published.
 
-| Level | Largest pixel density | Glow |
-|---|---|---|
-| 0 | 2 | Yes |
-| 1 | 1.5 | Yes |
-| 2 | 1 | Yes |
-| 3, 4 | 1 | No |
+| Level | Largest pixel density | Glow | Room points |
+|---|---|---|---|
+| 0 | 2 | Yes | All |
+| 1 | 1.5 | Yes | All |
+| 2 | 1 | Yes | All |
+| 3 | 1 | No | All |
+| 4 | 1 | No | Half |
 
 The page starts at level 0 and goes to the next level that looks different on the screen when frames take more than 33 ms on average for two seconds. It never goes back. The first 5 seconds after the layout is shown, or after the page becomes visible again, are not measured. When frames are 33 to 40 ms apart, seven frames are left undrawn: if they still come 1/30 s apart, that is the refresh interval of the display, and the limit becomes 1.1 times that interval until the layout or the page is hidden. `?quality=` holds a level.
 

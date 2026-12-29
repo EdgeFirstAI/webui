@@ -650,6 +650,8 @@
                             <li><span class="nav-swatch" style="background-color: var(--color-nav-3d-free)"></span>Dots on the floor: free, dimmer with cost and distance</li>
                             <li><span class="nav-swatch" style="background-color: var(--color-nav-3d-occupied)"></span>Dots on the floor: occupied</li>
                             <li><span class="nav-swatch" style="background-color: var(--color-nav-3d-scan)"></span>Fine points: live LiDAR scan</li>
+                            <li><span class="nav-swatch" style="background: linear-gradient(90deg, #b5651d 33%, #8a9a5b 33% 66%, #c9c0b0 66%)"></span>Points in the camera's colours: the room, surfaces seen since it was cleared</li>
+                            <li><span class="nav-swatch" style="background-color: var(--color-nav-3d-room)"></span>Soft blue points: the room where the camera has not looked</li>
                             <li><span class="nav-swatch" style="background-color: var(--color-nav-3d-person)"></span>Surfaces and points: people</li>
                             <li><span class="nav-swatch" style="background-color: var(--color-nav-3d-person)"></span>Label radius: red ring around a person</li>
                             <li><span class="nav-swatch" style="background-color: var(--color-nav-3d-pulse)"></span>Wave through the points: a new scan has arrived</li>
@@ -716,7 +718,9 @@
                         <label data-scene-layer><input type="checkbox" data-layer="pulse" data-testid="navigation-toggle-pulse"> Scan pulse</label>
                         <label data-scene-layer><input type="checkbox" data-layer="rings" data-testid="navigation-toggle-rings"> Label radius</label>
                         <label data-scene-layer><input type="checkbox" data-layer="published" data-testid="navigation-toggle-published"> Labels as published</label>
+                        <label data-scene-layer><input type="checkbox" data-layer="room" data-testid="navigation-toggle-room"> Room <span id="navigation-note-room" class="nav-toggle-note" data-testid="navigation-note-room" hidden>Needs odometry</span></label>
                     </div>
+                    <button type="button" id="navigation-button-clear-room" class="nav-control" data-scene-layer data-testid="navigation-button-clear-room">Clear room</button>
                 </div>
                 <div>
                     <h2>Dynamic obstacles</h2>

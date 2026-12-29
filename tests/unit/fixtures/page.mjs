@@ -130,8 +130,12 @@ function hidingRules(css) {
     })
 }
 
+const IMAGE_CALLS = {
+    createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+    getImageData: (x, y, w, h) => ({ data: new Uint8ClampedArray(w * h * 4).fill(200) }),
+}
 const context2d = () => new Proxy({}, {
-    get: (target, name) => target[name] ?? (name === 'createImageData' ? (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }) : () => ({ width: 10, addColorStop() {} })),
+    get: (target, name) => target[name] ?? (IMAGE_CALLS[name] ? IMAGE_CALLS[name] : () => ({ width: 10, addColorStop() {} })),
     set: (target, name, value) => Boolean(Object.assign(target, { [name]: value })),
 })
 

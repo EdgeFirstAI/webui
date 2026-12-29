@@ -54,3 +54,22 @@ test('points are in the frame of the sensor', () => {
     const [turned] = above(cast([person(1, 5)], { x: 1, y: 1, yaw: Math.PI / 2 }))
     assert.ok(Math.abs(turned.x - 4) < 0.5 && Math.abs(turned.y) < 0.4)
 })
+
+const wall = (fromX, fromY, toX, toY, heightM = 2.4) => ({ from: { x: fromX, y: fromY }, to: { x: toX, y: toY }, heightM })
+const castWalls = (walls, pose = { x: 0, y: 0, yaw: 0 }, discs = []) => castScan({ discs, walls, pose, heightM: 1.5, sensor: SENSOR, noClass: NO_CLASS, random: () => 0.5 })
+
+test('a wall stops the rays that meet it, between its ends and up to its height', () => {
+    const points = castWalls([wall(3, -1, 3, 1, 1)])
+    const onWall = above(points)
+    assert.ok(onWall.length > 200)
+    for (const p of onWall) assert.ok(Math.abs(p.x - 3) < 0.02 && Math.abs(p.y) < 1.02 && p.z < -0.49, JSON.stringify(p))
+    assert.ok(points.some((p) => p.x > 4 && Math.abs(p.y) > 1.5))
+    assert.ok(points.every((p) => p.vision_class === NO_CLASS))
+})
+
+test('a wall stands still while the sensor moves, and someone in front of it is hit first', () => {
+    for (const p of above(castWalls([wall(3, -9, 3, 9)], { x: 1, y: 2, yaw: 0.5 }))) {
+        assert.ok(Math.abs(1 + p.x * Math.cos(0.5) - p.y * Math.sin(0.5) - 3) < 0.02)
+    }
+    assert.ok(castWalls([wall(3, -9, 3, 9)], undefined, [person(2, 0)]).some((p) => p.vision_class === 0 && p.z > -1.4 && p.x < 2))
+})

@@ -5,6 +5,8 @@ import { circlePoints, imageFit } from './pathView.js'
 
 const FLOOR_LINE_STEP_M = 1
 const FLOOR_RANGE_M = 20
+const PANEL_M = 1
+const NEAREST_WALL_M = 0.05
 
 function horizonSide(cameraFromFloor, k) {
     const nx = cameraFromFloor[8]
@@ -73,6 +75,39 @@ function drawFloorLines(ctx, fit, s) {
     ctx.stroke()
 }
 
+/** The pixels of the outline of a flat shape in front of the camera. */
+function outline({ m, k }, corners) {
+    const seen = corners.map(({ x, y, z }) => [0, 1, 2].map((r) => m[r] * x + m[r + 4] * y + m[r + 8] * z + m[r + 12]))
+    const out = []
+    seen.forEach((b, i) => {
+        const a = seen[(i + seen.length - 1) % seen.length]
+        const inFront = b[2] >= NEAREST_WALL_M
+        if (inFront !== a[2] >= NEAREST_WALL_M) {
+            const share = (NEAREST_WALL_M - a[2]) / (b[2] - a[2])
+            out.push(a.map((v, axis) => v + share * (b[axis] - v)))
+        }
+        if (inFront) out.push(b)
+    })
+    return out.map(([x, y, z]) => ({ u: k.cx + (k.fx * x) / z, v: k.cy + (k.fy * y) / z }))
+}
+
+function drawWall(ctx, fit, s, { from, to, heightM, colors }) {
+    const length = Math.hypot(to.x - from.x, to.y - from.y)
+    const at = (metres, z) => {
+        const share = Math.min(1, metres / length)
+        return { x: from.x + share * (to.x - from.x), y: from.y + share * (to.y - from.y), z }
+    }
+    for (let panel = 0; panel * PANEL_M < length; panel++) {
+        const [start, end] = [panel * PANEL_M, (panel + 1) * PANEL_M]
+        const shape = outline(s, [at(start, 0), at(end, 0), at(end, heightM), at(start, heightM)])
+        if (shape.length < 3) continue
+        ctx.beginPath()
+        tracePolyline(ctx, fit, shape, true)
+        ctx.fillStyle = colors[panel % colors.length]
+        ctx.fill()
+    }
+}
+
 function drawDisc(ctx, fit, s, disc) {
     const bottom = circlePoints(disc, disc.radius, 0)
     const top = circlePoints(disc, disc.radius, disc.heightM)
@@ -99,12 +134,13 @@ function drawDisc(ctx, fit, s, disc) {
 }
 
 /**
- * Paint a stand-in camera image: sky, ground, floor lines every 1 m out to 20 m and each disc as an upright
+ * Paint a stand-in camera image: sky, ground, floor lines every 1 m out to 20 m, the walls in their order and each disc as an upright
  * cylinder filled by class colour, nearest last, all through the pinhole projection. Fills the canvas outside
  * the image, which is fitted to the canvas by imageFit, with the letterbox colour.
  * @param {CanvasRenderingContext2D} ctx Drawn in the units of its current transform.
  * @param {{widthPx: number, heightPx: number}} size Canvas size in those units.
- * @param {{truth: {discs: {x: number, y: number, radius: number, heightM: number, classId: (number|null)}[]},
+ * @param {{truth: {discs: {x: number, y: number, radius: number, heightM: number, classId: (number|null)}[],
+ *   walls: ({from: {x: number, y: number}, to: {x: number, y: number}, heightM: number, colors: string[]}[]|undefined)},
  *   cameraFromFloor: Float64Array, k: {fx: number, fy: number, cx: number, cy: number}, imageWidth: number,
  *   imageHeight: number, labels: string[]}} scene Discs in metres in the floor's frame (z = 0 is the floor);
  *   cameraFromFloor maps that frame to the camera optical frame; labels names each classId.
@@ -135,6 +171,7 @@ export function paintMockBackground(ctx, size, { truth, cameraFromFloor, k, imag
     const eye = { x: eyeMatrix[12], y: eyeMatrix[13] }
     const s = { m: cameraFromFloor, k, eye, labels, colors }
     drawFloorLines(ctx, fit, s)
+    for (const wall of truth.walls ?? []) drawWall(ctx, fit, s, wall)
 
     const discs = [...truth.discs].sort((a, b) => Math.hypot(b.x - eye.x, b.y - eye.y) - Math.hypot(a.x - eye.x, a.y - eye.y))
     for (const disc of discs) drawDisc(ctx, fit, s, disc)

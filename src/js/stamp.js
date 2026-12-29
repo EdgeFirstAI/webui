@@ -30,6 +30,16 @@ export function readHeaderStampMs(arrayBuffer) {
 }
 
 /**
+ * Read `header.stamp` in milliseconds and `header.frame_id` from such a message.
+ * @returns {{stampMs: number, frameId: string}}
+ */
+export function readHeader(arrayBuffer) {
+    const reader = new CdrReader(new DataView(arrayBuffer))
+    const stampMs = stampToMs(reader.uint32(), reader.uint32())
+    return { stampMs, frameId: reader.string() }
+}
+
+/**
  * Associates each encoded chunk with its stamp so the VideoDecoder output
  * callback can recover it from `VideoFrame.timestamp`, whatever the number
  * of frames in flight.

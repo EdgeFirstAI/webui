@@ -30,6 +30,8 @@ function make({ mock = false } = {}) {
         location: { protocol: 'https:', host: 'maivin.local' },
         onScan: (scan) => events.push(['scan', scan.stampMs]),
         onPeople: ({ stampMs, people }) => events.push(['people', stampMs, people.length]),
+        onRoom: ({ total }) => events.push(['room', total]),
+        onRoomCleared: () => events.push(['room cleared']),
         onArrived: (topic, stampMs) => events.push(['arrived', topic, stampMs]),
     })
     const say = (data) => workers[0].onmessage({ data })
@@ -170,4 +172,30 @@ test('the people of a scan are passed on while the view shows', () => {
     const { length } = events
     say({ type: 'people', stampMs: 6, people: [], surfaces: [] })
     assert.equal(events.length, length)
+})
+
+test('changes of the room are passed on whether or not the view shows', () => {
+    const { feed, say, events } = make()
+    feed.show()
+    say({ type: 'room', first: 0, count: 1, total: 4 })
+    feed.hide()
+    events.length = 0
+    say({ type: 'room', first: 4, count: 1, total: 5 })
+    say({ type: 'roomCleared', reason: 'poseJump' })
+    assert.deepEqual(events, [['room', 5], ['room cleared']])
+})
+
+test('a picture is handed over with its pixels, and the room is cleared on request', () => {
+    const { feed, workers, posted } = make()
+    const picture = { stampMs: 3, width: 1, height: 1, pixels: new Uint8ClampedArray(4), calibration: {} }
+    feed.picture(picture)
+    feed.clearRoom()
+    feed.view({ displayMs: 0, frame: 'odom', floorZ: 0, mapStampMs: null }, createTfTracks())
+    assert.equal(workers.length, 0)
+    feed.show()
+    feed.picture(picture)
+    feed.clearRoom()
+    assert.deepEqual(posted('frame'), [{ type: 'frame', ...picture }])
+    assert.deepEqual(workers[0].transfers[workers[0].posted.findIndex((m) => m.type === 'frame')], [picture.pixels.buffer])
+    assert.deepEqual(posted('clearRoom'), [{ type: 'clearRoom' }])
 })

@@ -425,3 +425,160 @@ test('a track number that changes between two scans leaves one person with one r
     for (const ms of [100, 200]) view(ms, { poses })
     assert.deepEqual(of('people').map((m) => m.people.map(({ id, radius, held }) => [id, radius, held])), [[[7, 0.5, false]], [[8, 0.5, false]]])
 })
+
+const WALL = { x: 3, y: 1.5, z: 0.21, vision_class: 255 }
+
+/** A worker whose people and floor are known, with a scan of `points` each 100 ms shown as it comes. */
+function makeRoom(settings = {}, { layout = 'fusion' } = {}) {
+    const made = makePeople(settings)
+    let ms = 0
+    let base = 0
+    return {
+        ...made,
+        drive(times, points = [WALL], extra = {}) {
+            for (let i = 0; i < times; i++) {
+                ms += 100
+                made.worker({ type: 'message', buffer: cloud(ms % 1000, points, { layout }) })
+                made.view(ms % 1000, { poses: [made.pose(ms % 1000, base)], ...extra })
+            }
+        },
+        jump(metres) { base += metres },
+        get ms() { return ms },
+        total: () => made.of('room').at(-1)?.total ?? 0,
+    }
+}
+
+test('the room is sent after the third scan that hits it, behind the scan and with its buffers', () => {
+    const { drive, of, sent, transfers } = makeRoom()
+    drive(2)
+    assert.equal(of('room').length, 0)
+    drive(1)
+    const [room] = of('room')
+    assert.deepEqual({ first: room.first, count: room.count, total: room.total }, { first: 0, count: 1, total: 1 })
+    assert.deepEqual([...room.positions], [...Float32Array.from([3, 1.5, 1.21])])
+    assert.deepEqual([...room.colors], [0, 0, 0, 255])
+    assert.ok(sent.indexOf(room) > sent.findLastIndex((m) => m.type === 'scan'))
+    assert.deepEqual(transfers[sent.indexOf(room)], [room.positions.buffer, room.colors.buffer])
+    drive(3)
+    assert.equal(of('room').length, 1)
+})
+
+test('every scan the display has passed is added, also those not shown', () => {
+    const { worker, view, poses, of } = makePeople()
+    for (const ms of [100, 200, 300]) worker({ type: 'message', buffer: cloud(ms, [WALL]) })
+    view(310, { poses })
+    assert.equal(of('scan').length, 1)
+    assert.equal(of('room').at(-1).total, 1)
+})
+
+test('reflectivity is the brightness of the room', () => {
+    const { drive, of } = makeRoom({}, { layout: 'fusionReflect' })
+    drive(3, [{ ...WALL, reflect: 42 }])
+    assert.equal(of('room')[0].colors[3], 42)
+})
+
+/** Points behind the person at y = 1 that have their labels. */
+const SPILLED = Array.from({ length: 5 }, (_, i) => ({ x: 6, y: 1 + i * 0.1, z: 0, vision_class: 0, instance_id: 1, track_id: 7 }))
+
+test('people are left out of the room by their cleaned labels, and what their labels spill on is not', () => {
+    const { drive, total } = makeRoom()
+    drive(5, [...standing(1), ...SPILLED])
+    assert.equal(total(), 5)
+})
+
+test('the room leaves out the same people when the labels are shown as published', () => {
+    const { drive, total } = makeRoom({ labelsAsPublished: true })
+    drive(5, [...standing(1), ...SPILLED])
+    assert.equal(total(), 5)
+})
+
+test('the room leaves out everything with a class while the class of people is not known', () => {
+    const { drive, total } = makeRoom({ personClass: null })
+    drive(5, [...standing(1), WALL])
+    assert.equal(total(), 1)
+})
+
+test('more people than the scan can number are all left out of the room', () => {
+    const { drive, total } = makeRoom({ radius: null })
+    const crowd = Array.from({ length: 300 }, (_, i) => ({ x: 2 + (i % 20) * 0.3, y: Math.floor(i / 20) * 0.3, z: 0, vision_class: 0, instance_id: i + 1, track_id: i + 1 }))
+    drive(4, [...crowd, WALL])
+    assert.equal(total(), 1)
+})
+
+test('a picture near a scan colours the room, one too far from it does not', () => {
+    const pixels = new Uint8ClampedArray(480 * 270 * 4).fill(150)
+    const calibration = { k: { fx: 200, fy: 200, cx: 240, cy: 135 }, pose: { p: [0, 0, 1], q: [-0.5, 0.5, -0.5, 0.5] } }
+    for (const [stampMs, red] of [[300, 150], [360, 150], [361, 0]]) {
+        const { worker, drive, of } = makeRoom()
+        drive(2)
+        worker({ type: 'frame', stampMs: MS + stampMs, width: 480, height: 270, pixels, calibration })
+        drive(1)
+        assert.equal(of('room')[0].colors[0], red, `${stampMs}`)
+    }
+})
+
+for (const [reason, change] of [
+    ['frame', () => ({ frame: 'map' })],
+    ['mapStamp', () => ({ mapStamp: 2 })],
+    ['poseJump', (room) => { room.jump(1.5); return {} }],
+]) {
+    test(`the room is cleared once by ${reason} and grows again from later scans`, () => {
+        const room = makeRoom()
+        room.drive(3, [WALL], { mapStamp: 1 })
+        assert.equal(room.total(), 1)
+        const extra = { mapStamp: 1, ...change(room) }
+        room.drive(2, [WALL], extra)
+        assert.deepEqual(room.of('roomCleared'), [{ type: 'roomCleared', reason }])
+        assert.equal(room.of('room').length, 1)
+        room.drive(2, [WALL], extra)
+        assert.equal(room.of('roomCleared').length, 1)
+        assert.deepEqual([room.of('room').length, room.total()], [2, 1])
+    })
+}
+
+test('scans from before a jump that are displayed after it was seen are not added', () => {
+    const { worker, view, pose, drive, of } = makeRoom()
+    drive(3)
+    for (const ms of [350, 360, 370, 380]) worker({ type: 'message', buffer: cloud(ms, [WALL]) })
+    view(340, { poses: [pose(390, 0), pose(400, 2)] })
+    assert.equal(of('roomCleared').length, 1)
+    view(385)
+    assert.equal(of('scan').at(-1).stampMs, MS + 380)
+    assert.equal(of('room').length, 1)
+})
+
+test('the button clears the room, and an empty room needs no answer', () => {
+    const { worker, drive, of } = makeRoom()
+    worker({ type: 'clearRoom' })
+    assert.deepEqual(of('roomCleared'), [])
+    drive(3)
+    worker({ type: 'clearRoom' })
+    assert.deepEqual(of('roomCleared'), [{ type: 'roomCleared', reason: 'button' }])
+    drive(3)
+    assert.equal(of('room').length, 2)
+})
+
+test('the room is kept over a close, and while it is switched off', () => {
+    const { worker, drive, of } = makeRoom()
+    drive(3)
+    worker({ type: 'close' })
+    drive(1)
+    worker({ type: 'settings', room: false })
+    drive(2, [{ ...WALL, y: -1 }])
+    assert.equal(of('room').length, 1)
+    assert.equal(of('roomCleared').length, 0)
+    worker({ type: 'settings', room: true })
+    drive(2, [{ ...WALL, y: -1 }])
+    assert.equal(of('room').length, 1)
+    drive(1, [{ ...WALL, y: -1 }])
+    assert.equal(of('room').at(-1).total, 2)
+})
+
+test('there is no room in a frame that moves with the robot, nor before the floor is known', () => {
+    for (const extra of [{ frame: 'base_footprint' }, { frame: 'base_link' }, { floorZ: null }]) {
+        const { drive, of } = makeRoom()
+        drive(6, [WALL], extra)
+        assert.ok(of('scan').length > 0)
+        assert.deepEqual([of('room').length, of('roomCleared').length], [0, 0])
+    }
+})
