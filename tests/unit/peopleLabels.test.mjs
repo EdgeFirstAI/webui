@@ -35,7 +35,14 @@ function scanOf(points, stampMs = 0) {
     }
 }
 
-const find = (points, { stampMs = 0, ...options } = {}) => findPeople(scanOf(points, stampMs), { radius: 0.5, floorZ: FLOOR_Z, ...options })
+const knownWith = new WeakMap()
+
+/** The people of points; `previous` is what this gave for the scan before. */
+function find(points, { stampMs = 0, previous, ...options } = {}) {
+    const { people, known } = findPeople(scanOf(points, stampMs), { radius: 0.5, floorZ: FLOOR_Z, known: knownWith.get(previous), ...options })
+    knownWith.set(people, known)
+    return people
+}
 const labelled = { label: PERSON, instance: 1, track: 7 }
 /** The people of the second of two scans of the same points. */
 const findTwice = (points, { stampMs = 0, ...options } = {}) => (
@@ -84,7 +91,7 @@ test('a person has their points and their centre', () => {
     const [person, ...others] = find(points, { stampMs: 40 })
     assert.equal(others.length, 0)
     assert.equal(person.id, 7)
-    assert.equal(person.seenMs, 40)
+    assert.equal(person.held, false)
     assert.equal(person.indices.length, points.length)
     assert.ok(Math.hypot(person.x - 3, person.y - 1) < 0.2)
 })
@@ -207,23 +214,97 @@ test('a person without a track is kept after two scans too', () => {
     assert.deepEqual(ids(find(body(3, 0.1), { stampMs: 200, previous: twice })), ids(once))
 })
 
-test('a person the camera misses is kept for 1.2 s and moves with their points', () => {
+const untracked = (instance) => ({ label: PERSON, instance })
+
+test('without tracks, a person labelled beyond the radius of a missed one is another person, not kept after one scan', () => {
+    const previous = findTwice(body(3, 0, untracked(1)))
+    const [first] = ids(previous)
+    const both = find([...body(3, 0), ...body(3, 0.7, untracked(2))], { stampMs: 100, previous })
+    assert.deepEqual(both.map(({ id, held }) => [id === first, held]), [[false, false], [true, true]])
+    const later = find([...body(3, 0), ...body(3, 0.7)], { stampMs: 200, previous: both })
+    assert.deepEqual(ids(later), [first])
+})
+
+test('without tracks, a person is followed as far as the radius', () => {
+    for (const [radius, step, same] of [[0.5, 0.45, true], [0.5, 0.6, false], [0.8, 0.7, true], [0.3, 0.4, false]]) {
+        const previous = find(body(3, 0, untracked(1)), { radius })
+        const next = find(body(3, step, untracked(2)), { radius, stampMs: 100, previous })
+        assert.equal(ids(next)[0] === ids(previous)[0], same, `${radius} ${step}`)
+    }
+})
+
+test('a group is the nearest person first, and by its instance only when nobody is near', () => {
+    const at = (y, instance) => body(3, y, untracked(instance))
+    const first = find([...at(1, 1), ...at(-1, 2)])
+    const swapped = find([...at(1, 2), ...at(-1, 1)], { stampMs: 100, previous: first })
+    assert.deepEqual(ids(swapped), ids(first))
+    const jumped = find([...at(2, 2), ...at(-1, 1)], { stampMs: 200, previous: swapped })
+    assert.deepEqual(ids(jumped), ids(first))
+})
+
+test('a missed person is kept though another person now has their instance', () => {
+    const previous = findTwice([...body(3, 1, untracked(1)), ...body(3, -1, untracked(2))])
+    const people = find([...body(3, 1), ...body(3, -1, untracked(1))], { stampMs: 100, previous })
+    assert.deepEqual(people.map(({ id, held }) => [id, held]), [[ids(previous)[1], false], [ids(previous)[0], true]])
+})
+
+test('a person labelled in every other scan is kept in the scans between', () => {
+    for (const labels of [labelled, untracked(1)]) {
+        let previous
+        const shown = []
+        for (let k = 0; k < 8; k++) {
+            previous = find(body(3, k * 0.02, k % 2 === 0 ? labels : {}), { stampMs: k * 100, previous })
+            shown.push(previous.map(({ held }) => held))
+        }
+        assert.deepEqual(shown, [[false], [], [false], [true], [false], [true], [false], [true]])
+        assert.equal(new Set(ids(previous)).size, 1)
+    }
+})
+
+test('only the scans of the last 1.2 s count, whatever comes between them', () => {
+    for (const [secondMs, missedMs, kept] of [[1100, 1200, 1], [1100, 1201, 0], [1200, 1200.5, 0], [1300, 1400, 0]]) {
+        const once = find(body(3, 0, labelled))
+        const between = find([], { stampMs: 500, previous: once })
+        assert.deepEqual(between, [])
+        const again = find(body(3, 0, labelled), { stampMs: secondMs, previous: between })
+        assert.equal(find(body(3, 0), { stampMs: missedMs, previous: again }).length, kept, `${secondMs} ${missedMs}`)
+    }
+})
+
+test('a person whose points went is not kept when points come back, until they are labelled again', () => {
+    const gone = find([], { stampMs: 100, previous: findTwice(body(3, 0, labelled)) })
+    const back = find(body(3, 0), { stampMs: 200, previous: gone })
+    assert.deepEqual(back, [])
+    const again = find(body(3, 0, labelled), { stampMs: 300, previous: back })
+    assert.deepEqual(ids(find(body(3, 0), { stampMs: 400, previous: again })), [7])
+})
+
+test('a changed track number carries the scans of the person on', () => {
+    const once = find(body(3, 0, labelled))
+    const changed = find(body(3, 0.1, { ...labelled, track: 8 }), { stampMs: 100, previous: once })
+    assert.deepEqual(find(body(3, 0.1), { stampMs: 200, previous: changed }).map(({ id, held }) => [id, held]), [[8, true]])
+})
+
+/** Stamp of the last scan in which someone from findTwice is kept. */
+const LAST_KEPT_MS = HOLD_MS - 100
+
+test('a person the camera misses is kept while two scans of the last 1.2 s have labels, and moves with their points', () => {
     let previous = findTwice(body(3, 0, labelled))
-    for (let stampMs = 100; stampMs <= HOLD_MS; stampMs += 100) {
+    for (let stampMs = 100; stampMs <= LAST_KEPT_MS; stampMs += 100) {
         const y = stampMs / 2000
         const points = body(3, y)
         previous = find(points, { stampMs, previous })
         assert.deepEqual(ids(previous), [7], `${stampMs}`)
-        assert.equal(previous[0].seenMs, 0)
+        assert.equal(previous[0].held, true)
         assert.ok(Math.abs(previous[0].y - y) < 0.1, `${stampMs}: ${previous[0].y}`)
         assert.ok(previous[0].indices.length > points.length * 0.8)
     }
-    assert.deepEqual(find(body(3, 0.6), { stampMs: HOLD_MS + 1, previous }), [])
+    assert.deepEqual(find(body(3, 0.55), { stampMs: LAST_KEPT_MS + 1, previous }), [])
 })
 
 test('a missed person walking at 1.5 m/s keeps their points and centre', () => {
     let previous = findTwice(body(3, 0, labelled))
-    for (let stampMs = 100; stampMs <= HOLD_MS; stampMs += 100) {
+    for (let stampMs = 100; stampMs <= LAST_KEPT_MS; stampMs += 100) {
         const y = (1.5 * stampMs) / 1000
         const points = body(3, y)
         previous = find(points, { stampMs, previous })
@@ -261,7 +342,7 @@ test('a person whose track number changes is one person and is not kept as well'
     const previous = findTwice(body(3, 0, labelled))
     const half = body(3, 0.1).map((p, i) => (i % 2 === 0 ? { ...p, ...labelled, track: 8 } : p))
     const people = find(half, { stampMs: 100, previous })
-    assert.deepEqual(people.map(({ id, seenMs }) => [id, seenMs]), [[8, 100]])
+    assert.deepEqual(people.map(({ id, held }) => [id, held]), [[8, false]])
 })
 
 test('a labelled person within the radius of a missed one ends the hold, and one farther away does not', () => {
@@ -298,7 +379,7 @@ test('without a floor height, a radius or a class for people nobody is found', (
     const points = body(3, 0, labelled)
     assert.deepEqual(find(points, { floorZ: null }), [])
     assert.deepEqual(find(points, { radius: null }), [])
-    assert.deepEqual(findPeople({ ...scanOf(points), personClass: null }, { radius: 0.5, floorZ: FLOOR_Z }), [])
+    assert.deepEqual(findPeople({ ...scanOf(points), personClass: null }, { radius: 0.5, floorZ: FLOOR_Z }).people, [])
 })
 
 test('the radius limits the points', () => {

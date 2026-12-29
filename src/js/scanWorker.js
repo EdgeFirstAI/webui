@@ -102,7 +102,7 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
     let frame = null
     let floorZ = null
     let shown = null
-    let found = { stampMs: -Infinity, people: [] }
+    let followed = { stampMs: -Infinity, known: [] }
     /** How many people the page was sent for each scan. */
     const peopleSent = new StampBuffer({ capacity: SCANS_KEPT })
 
@@ -130,7 +130,7 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
 
     function forget() {
         shown = null
-        found = { stampMs: -Infinity, people: [] }
+        followed = { stampMs: -Infinity, known: [] }
         for (const { value } of scans.entries) value.placed = null
     }
 
@@ -151,9 +151,9 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
         const { radius, labelsAsPublished } = settings
         const cleaned = !labelsAsPublished && radius !== null && floorZ !== null
         if (!cleaned) return { cleaned, people: publishedPeople(scan) }
-        const previous = found.stampMs < scan.stampMs ? found.people : []
-        const people = findPeople(scan, { radius, floorZ, previous })
-        found = { stampMs: scan.stampMs, people }
+        const before = followed.stampMs < scan.stampMs ? followed.known : []
+        const { people, known } = findPeople(scan, { radius, floorZ, known: before })
+        followed = { stampMs: scan.stampMs, known }
         return { cleaned, people }
     }
 
@@ -168,7 +168,7 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
         post({
             type: 'people',
             stampMs,
-            people: people.map(({ id, x, y, seenMs }) => ({ id, x, y, radius: cleaned ? settings.radius : null, held: seenMs < stampMs })),
+            people: people.map(({ id, x, y, held }) => ({ id, x, y, radius: cleaned ? settings.radius : null, held })),
             surfaces,
         }, surfaces.flatMap(({ positions, indices }) => [positions.buffer, indices.buffer]))
     }
