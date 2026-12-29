@@ -222,7 +222,9 @@ export class StreamRecord {
         }
     }
 
+    /** Record a long task. One that started before the last reset is ignored. */
     longTask(startMs, durationMs) {
+        if (startMs < this.startedMs) return
         this.longTasks.push({ startMs, durationMs })
     }
 

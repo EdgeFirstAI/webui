@@ -401,7 +401,8 @@ test('memory is sampled every ten seconds where the browser reports it', () => {
     assert.deepEqual(win.streamTiming.report().memory, [{ atMs: START_MS + win.elapsedMs, usedBytes: 81200000 }])
 })
 
-test('long tasks are recorded where the browser reports them', () => {
+/** Start timing in a window that reports long tasks, delivered by calling `deliver` with their entries. */
+function startWithLongTasks() {
     const win = fakeWindow('?timing=true')
     let callback
     win.PerformanceObserver = class {
@@ -409,7 +410,27 @@ test('long tasks are recorded where the browser reports them', () => {
         constructor(fn) { callback = fn }
         observe(options) { assert.equal(options.type, 'longtask') }
     }
-    startStreamTiming({ page: 'lidar', win })
-    callback({ getEntries: () => [{ startTime: 1000, duration: 61 }] })
-    assert.deepEqual(win.streamTiming.report().longTasks, [{ startMs: START_MS + 1000, durationMs: 61 }])
+    const timing = startStreamTiming({ page: 'lidar', win })
+    return { win, timing, deliver: (...entries) => callback({ getEntries: () => entries }) }
+}
+
+test('long tasks are recorded where the browser reports them', () => {
+    const { win, deliver } = startWithLongTasks()
+    deliver({ startTime: 3000, duration: 61 })
+    assert.deepEqual(win.streamTiming.report().longTasks, [{ startMs: START_MS + 3000, durationMs: 61 }])
+})
+
+test('a long task from before a reset or a topic change is left out when it is delivered late', () => {
+    for (const restart of [
+        ({ win }) => win.streamTiming.reset(),
+        ({ timing }) => timing.connectionUrl('/api/rt/lidar/points/?compress=false'),
+    ]) {
+        const started = startWithLongTasks()
+        const { win, timing, deliver } = started
+        timing.connectionUrl(LIDAR_URL)
+        win.elapsedMs = 9000
+        restart(started)
+        deliver({ startTime: 8000, duration: 61 }, { startTime: 8980, duration: 70 }, { startTime: 9100, duration: 55 })
+        assert.deepEqual(win.streamTiming.report().longTasks, [{ startMs: START_MS + 9100, durationMs: 55 }])
+    }
 })
