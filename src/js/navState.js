@@ -4,6 +4,7 @@ import { CODECS, readGridLayer } from './navCodec.js'
 import StampBuffer, { selectDerived } from './StampBuffer.js'
 import { stampToMs } from './stamp.js'
 import { createFrameTree } from './frameTree.js'
+import { TF_HOLD_MS, createTfTracks } from './tfTracks.js'
 import { gridFrame } from './mapGeometry.js'
 import { gridShares } from './gridImage.js'
 import { hasDistortion } from './projection.js'
@@ -22,8 +23,7 @@ const STAMPED_KEYS = ['costmap/costmap', 'costmap/pose', 'costmap/obstacles', 'c
 const LATEST_KEYS = ['camera/info', 'model/info']
 /** Keys of the messages createNavState's ingest takes. */
 export const STATE_KEYS = Object.freeze([...STAMPED_KEYS, ...LATEST_KEYS, 'tf', 'tf_static', 'costmap/layers', 'controller/status'])
-/** How long after its stamp a `tf` transform stands, in ms. */
-export const TF_HOLD_MS = 1000
+export { TF_HOLD_MS } from './tfTracks.js'
 const TF_CAPACITY = 128
 /** Bit of a costmap status's flags set while something close to the sensor hides much of its view. */
 export const COSTMAP_FLAG_OBSTRUCTED = 8
@@ -33,6 +33,11 @@ const SHORT_PLAN_STATES = ['no_path', 'goal_blocked']
 const NO_LABELS = Object.freeze([])
 
 const msOf = (header) => stampToMs(header.stamp.sec, header.stamp.nanosec)
+
+function mapStampOf(costmapStatus) {
+    const stamp = costmapStatus?.mapStamp
+    return stamp && (stamp.sec !== 0 || stamp.nanosec !== 0) ? stampToMs(stamp.sec, stamp.nanosec) : null
+}
 
 function check(key, message) {
     if (key === 'costmap/costmap') {
@@ -90,11 +95,13 @@ function infoValues({ resolution, width, height, origin: { position: p, orientat
  * @param {{now: function(): number, baseFrame?: string}} options Clock in ms used for arrival times; the module's
  *   frame (BASE_FRAME by default).
  * @returns {{ingest: function(string, ArrayBuffer): void, view: function((number|null), (string|null)=): object,
- *   controller: function(): {controllerStatus: (object|null), controllerState: string}, dropped: Object<string, number>}}
- *   ingest decodes the bytes of a key; bytes that do not decode, or a key outside STATE_KEYS, increment
- *   `dropped[key]` and change nothing else. view(displayStampMs, drawFrameId = null) returns
+ *   controller: function(): {controllerStatus: (object|null), controllerState: string}, dropped: Object<string, number>,
+ *   tracks: object, newestGridMs: (number|null)}}
+ *   tracks is the createTfTracks of every transform received, and newestGridMs the stamp in ms of the last grid
+ *   received, null before one. ingest decodes the bytes of a key; bytes that do not decode, or a key outside
+ *   STATE_KEYS, increment `dropped[key]` and change nothing else. view(displayStampMs, drawFrameId = null) returns
  *   `{grid, gridInfoFrame, floorZ, mapStale, age, shares, module, obstacles, points, labels, plan, corridor, goal, status,
- *   costmapStatus, sensorObstructed, plannerState, planIncomplete, clearLength, controllerStatus, controllerState, frames, camera,
+ *   costmapStatus, mapStampMs, sensorObstructed, plannerState, planIncomplete, clearLength, controllerStatus, controllerState, frames, camera,
  *   missingFrames}`: stamped messages selected
  *   for the display stamp (the stamp of the last grid received when null), positions in metres in the drawing
  *   frame (the grid's frame unless drawFrameId is given). Display stamps passed to view must not go backwards: buffered messages
@@ -106,7 +113,8 @@ function infoValues({ resolution, width, height, origin: { position: p, orientat
  *   empty and goal is null when the state is 'no_data' or 'stale'. goal is `{x, y}` from `planner/goal`, null
  *   when that message's frame is ''. controllerStatus is the last `controller/status` received, null before
  *   one; controllerState is 'no_data' without one, 'stale' when it arrived more than STALE_MS ago, otherwise
- *   its state; controller() returns those two as they are when it is called. sensorObstructed is the COSTMAP_FLAG_OBSTRUCTED bit of costmapStatus, or without
+ *   its state; controller() returns those two as they are when it is called. mapStampMs is the stamp in ms at
+ *   which the map of costmapStatus began, null when it does not say. sensorObstructed is the COSTMAP_FLAG_OBSTRUCTED bit of costmapStatus, or without
  *   one of the newest costmap status up to OBSTRUCTED_HOLD_MS before the display stamp. mapStale is
  *   true when a grid has arrived and the last one arrived more than STALE_MS ago. age is the `age` field of the
  *   newest `costmap/layers` at or before the display stamp, held for 1000 ms or twice the layers' period if
@@ -127,6 +135,7 @@ export function createNavState({ now, baseFrame = BASE_FRAME }) {
     const latest = {}
     const dropped = {}
     const frames = createFrameTree()
+    const tracks = createTfTracks()
     const dynamic = new Map()
     let resetStamp = null
     let statusArrivalMs = null
@@ -184,12 +193,14 @@ export function createNavState({ now, baseFrame = BASE_FRAME }) {
     function store(key, message) {
         if (key === 'tf_static') {
             frames.set(message.header.frameId, message.childFrameId, message.translation, message.rotation)
+            tracks.setStatic(message.header.frameId, message.childFrameId, message.translation, message.rotation)
         } else if (key === 'tf') {
             const parent = message.header.frameId
             const child = message.childFrameId
             const pair = JSON.stringify([parent, child])
             if (!dynamic.has(pair)) dynamic.set(pair, { parent, child, buffer: new StampBuffer({ capacity: TF_CAPACITY }) })
             dynamic.get(pair).buffer.push(msOf(message.header), message)
+            tracks.push(parent, child, msOf(message.header), message.translation, message.rotation)
         } else if (key === 'costmap/layers') {
             const { header: { frameId }, pose, columnCount, cellSize } = message
             layers.push(msOf(message.header), { age: readGridLayer(message, 'age'), frameId, pose, columnCount, cellSize })
@@ -331,6 +342,7 @@ export function createNavState({ now, baseFrame = BASE_FRAME }) {
             goal,
             status,
             costmapStatus,
+            mapStampMs: mapStampOf(costmapStatus),
             sensorObstructed: ((flagStatus?.flags ?? 0) & COSTMAP_FLAG_OBSTRUCTED) !== 0,
             plannerState,
             clearLength: live && Number.isFinite(status?.knownFreeLength) ? status.knownFreeLength : 0,
@@ -341,5 +353,14 @@ export function createNavState({ now, baseFrame = BASE_FRAME }) {
         }
     }
 
-    return { ingest, view, controller, dropped }
+    return {
+        ingest,
+        view,
+        controller,
+        dropped,
+        tracks,
+        get newestGridMs() {
+            return gridStampMs
+        },
+    }
 }

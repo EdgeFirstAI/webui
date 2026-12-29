@@ -15,7 +15,7 @@ export function grownCapacity(capacity, count) {
     return count <= capacity ? capacity : Math.max(count, capacity * 2)
 }
 
-const VERTEX_SHADER = `
+const vertexShader = (light) => `
     uniform float metres;
     uniform float minPixels;
     uniform float pixelRatio;
@@ -27,6 +27,8 @@ const VERTEX_SHADER = `
     out vec3 vColor;
     out float vDiameter;
 
+    ${light}
+
     void main() {
         if (shown < 0.5) {
             // Outside the clip volume
@@ -34,7 +36,7 @@ const VERTEX_SHADER = `
             gl_PointSize = 1.0;
             return;
         }
-        vColor = color;
+        vColor = lit(color, position);
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
         float pixelsPerMetre = abs(projectionMatrix[1][1]) * viewportHeight * 0.5 / gl_Position.w;
         vDiameter = max(metres * pixelsPerMetre, minPixels * pixelRatio);
@@ -42,6 +44,8 @@ const VERTEX_SHADER = `
         gl_PointSize = vDiameter + 1.0;
     }
 `
+
+const UNLIT = 'vec3 lit(vec3 color, vec3 place) { return color; }'
 
 const FRAGMENT_SHADER = `
     in vec3 vColor;
@@ -53,28 +57,46 @@ const FRAGMENT_SHADER = `
         float radius = length(gl_PointCoord - 0.5) * (vDiameter + 1.0);
         float coverage = clamp(vDiameter * 0.5 - radius + 0.5, 0.0, 1.0);
         if (coverage <= 0.0) discard;
+        #ifdef ADDED
+        pc_fragColor = vec4(linearToOutputTexel(vec4(vColor, 1.0)).rgb * coverage, coverage);
+        #else
         pc_fragColor = linearToOutputTexel(vec4(vColor, coverage));
+        #endif
     }
 `
 
-function createMaterial() {
+// The coverage in alpha selects samples; the canvas keeps its own alpha.
+const OPAQUE = {
+    alphaToCoverage: true,
+    blending: THREE.CustomBlending,
+    blendSrc: THREE.OneFactor,
+    blendDst: THREE.ZeroFactor,
+    blendSrcAlpha: THREE.ZeroFactor,
+    blendDstAlpha: THREE.OneFactor,
+}
+
+const ADDED = {
+    defines: { ADDED: 1 },
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.CustomBlending,
+    blendSrc: THREE.OneFactor,
+    blendDst: THREE.OneFactor,
+}
+
+function createMaterial({ added, light }) {
     return new THREE.ShaderMaterial({
         uniforms: {
+            ...light?.uniforms,
             metres: { value: 0.05 },
             minPixels: { value: 2 },
             pixelRatio: { value: 1 },
             viewportHeight: { value: 1 },
         },
-        vertexShader: VERTEX_SHADER,
+        vertexShader: vertexShader(light?.glsl ?? UNLIT),
         fragmentShader: FRAGMENT_SHADER,
         glslVersion: THREE.GLSL3,
-        // The coverage in alpha selects samples; the canvas keeps its own alpha.
-        alphaToCoverage: true,
-        blending: THREE.CustomBlending,
-        blendSrc: THREE.OneFactor,
-        blendDst: THREE.ZeroFactor,
-        blendSrcAlpha: THREE.ZeroFactor,
-        blendDstAlpha: THREE.OneFactor,
+        ...(added ? ADDED : OPAQUE),
     })
 }
 
@@ -86,10 +108,14 @@ function createMaterial() {
  *
  * @param {object} options
  * @param {number} options.capacity points the buffers hold before they grow
+ * @param {boolean} [options.added] add the points' light to what is behind them, without hiding it
+ * @param {{glsl: string, uniforms: Object<string, {value: *}>}} [options.light] a GLSL function
+ *   `vec3 lit(vec3 color, vec3 place)` that gives the colour a point is drawn in, from its colour and position,
+ *   with the uniforms it declares
  */
-export function createPointLayer({ capacity }) {
+export function createPointLayer({ capacity, added = false, light }) {
     const geometry = new THREE.BufferGeometry()
-    const material = createMaterial()
+    const material = createMaterial({ added, light })
     const object = new THREE.Points(geometry, material)
     const viewport = new THREE.Vector4()
     object.frustumCulled = false

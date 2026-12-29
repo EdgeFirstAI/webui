@@ -17,6 +17,8 @@ const DEFAULT_MAX_DELAY_MS = 8000
  * @param {object} options
  * @param {string} options.url
  * @param {(event: MessageEvent) => void} options.onmessage
+ * @param {() => void} [options.onopen] called after each open
+ * @param {() => void} [options.onclose] called after each close that stop() did not ask for
  * @param {string} [options.label] name used in log messages
  * @param {() => boolean} [options.shouldReconnect]
  * @param {number} [options.minDelayMs]
@@ -30,6 +32,8 @@ const DEFAULT_MAX_DELAY_MS = 8000
 export default function createReconnectingSocket({
     url,
     onmessage,
+    onopen = () => {},
+    onclose = () => {},
     label = url,
     shouldReconnect = () => true,
     minDelayMs = DEFAULT_MIN_DELAY_MS,
@@ -58,11 +62,15 @@ export default function createReconnectingSocket({
         socket.binaryType = 'arraybuffer'
         socket.onmessage = onmessage
         socket.onerror = (e) => logger.warn(`${label} WebSocket error:`, e)
-        socket.onopen = () => { delay = minDelayMs }
+        socket.onopen = () => {
+            delay = minDelayMs
+            onopen()
+        }
         socket.onclose = () => {
             detach(socket)
             if (ws === socket) ws = null
             if (stopped) return
+            onclose()
             if (!shouldReconnect()) {
                 stopped = true
                 return

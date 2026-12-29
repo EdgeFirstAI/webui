@@ -3,6 +3,7 @@
 import { createPlanner } from './navPlanner.js'
 import { goalPoseMessage, plannerMessages, yawQuaternion } from './plannerMessages.js'
 import { gridFrame, inWedge } from './mapGeometry.js'
+import { castScan } from './mockCloud.js'
 import { AGE_NEVER, GRID_FIELD_TYPE, NO_CLASS, NO_REASON } from './navCodec.js'
 import { REMEMBERED_AGE_S } from './gridImage.js'
 import { CONTROLLER_MODE, CONTROLLER_OWNER, CONTROLLER_VERDICT, POINT_FIELD_DATATYPE, REASON_CODE, ROBOT_MODE } from './vocabulary.js'
@@ -29,6 +30,7 @@ const POINT_LEVEL_M = 0.2
 const POINTS_PER_LEVEL = 5
 const NOISE_M = 0.02
 const UNCLASSIFIED_SHARE = 0.03
+const SCAN_SEED = 0x9e3779b1
 const SKIP_CHANCE = 0.01
 const CLASS_MISS_CHANCE = 0.02
 const DEFAULT_HEIGHT_M = 1.7
@@ -39,6 +41,9 @@ const { UINT8, UINT16, UINT32, FLOAT32 } = POINT_FIELD_DATATYPE
 const POINT_FIELDS = [
     ['x', FLOAT32], ['y', FLOAT32], ['z', FLOAT32], ['reflect', UINT8], ['vision_class', UINT16],
     ['instance_id', UINT16], ['provenance', UINT8], ['height', FLOAT32], ['cluster_id', UINT32], ['track_id', UINT32],
+].map(([name, datatype]) => ({ name, datatype, count: 1 }))
+const SCAN_FIELDS = [
+    ['x', FLOAT32], ['y', FLOAT32], ['z', FLOAT32], ['vision_class', UINT16], ['instance_id', UINT16], ['track_id', UINT32], ['reflect', UINT8],
 ].map(([name, datatype]) => ({ name, datatype, count: 1 }))
 
 function mulberry32(seed) {
@@ -300,6 +305,23 @@ export function createWorld(scene, { seed = 1, footprintWidthM } = {}) {
         return { header, fields: POINT_FIELDS.map((f) => ({ ...f })), points }
     }
 
+    /** The whole scan of a step, cast when its message is first read. */
+    function scanMessage(discs, pose, header) {
+        const random = mulberry32(seed + stepCount * SCAN_SEED)
+        let message = null
+        return {
+            key: 'fusion/lidar',
+            get message() {
+                message ??= {
+                    header,
+                    fields: SCAN_FIELDS.map((f) => ({ ...f })),
+                    points: castScan({ discs, pose, heightM: camera.heightM, sensor, noClass: NO_CLASS, random }),
+                }
+                return message
+            },
+        }
+    }
+
     const goalPose = (g, ms) => goalPoseMessage(g, { stamp: stampOf(ms), frameId: gridFrameId })
 
     function staticMessages(header) {
@@ -430,6 +452,7 @@ export function createWorld(scene, { seed = 1, footprintWidthM } = {}) {
         }
 
         out.push({ key: 'costmap/obstacles', message: obstaclePoints(discs, shadows, pose, header(gridFrameId)) })
+        out.push(scanMessage(discs, pose, header(LIDAR_FRAME)))
         counters.scansProcessed++
         if (counterRng() < SKIP_CHANCE) counters.scansSkipped++
         if (counterRng() < CLASS_MISS_CHANCE) counters.classMisses++

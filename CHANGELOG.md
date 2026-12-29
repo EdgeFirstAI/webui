@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The planned path over the camera on the Navigation page is animated. It has bright edges and a soft glow, and pulses move along it toward the goal while the planner is following it. A new route sweeps out from the robot while the old one fades to blue. Remembered floor keeps its dashes and the part being replanned stays faded. The path is drawn still when the system asks for reduced motion, and as a flat ribbon in a browser without WebGL 2.
 
+- A 3D layout on the Navigation page, chosen under Layout or with `?layout=3d`; the default layout is unchanged. It shows the robot, the live LiDAR scan, the floor map, the goal and the planned path, point for point as published, with the path view inset and a button to swap the two. It has Chase, Above and Close-up viewpoints; dragging orbits, the wheel or a pinch zooms, and a click on the floor sets the goal. A trail shows where the module has been when the map is fixed to the floor, a wave through the points shows that new scans arrive, and a legend explains the colours. The LiDAR stream is open only while this layout is shown. Detail is lowered when frames take more than 33 ms on average, and `?quality=0` to `4` holds a level. A robot model is drawn when the device serves `/models/robot.json`. Without WebGL 2 the page shows the side by side layout and says so. The simulated data gains a whole LiDAR scan.
+
 ### Changed
 
 - The LiDAR page and the camera page's LiDAR overlay draw round points that are larger when nearer and sharp on high-density screens, up to a pixel ratio of 2.

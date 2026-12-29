@@ -200,7 +200,7 @@ The Navigation page runs without a device on simulated data. Serve `src/` with a
 cd src && python3 -m http.server 8000 --bind 127.0.0.1
 ```
 
-Choose the scene in the bar at the top, or with `&scene=` in the address. Repeat in both themes and in the three layouts:
+Choose the scene in the bar at the top, or with `&scene=` in the address. Repeat in both themes and in the layouts Side by side, Tabs and Map inset:
 
 1. "Empty floor": the path has bright edges and pulses that move toward the goal
 2. "Box placed on the plan": while replanning the pulses stop and the path past the box is faded; then the new route sweeps out from the robot and the old one fades to blue
@@ -211,6 +211,22 @@ Choose the scene in the bar at the top, or with `&scene=` in the address. Repeat
 7. Click the floor on and beside the path; the goal moves to the click
 8. Turn on the system's reduced-motion setting; the path is drawn whole and nothing on it moves
 9. In the browser console, run `document.getElementById('navigation-canvas-route').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()`; the flat gold ribbon replaces the animated path
+
+### Navigation 3D Testing
+
+Serve `src/` as above and open `/navigation.html?source=mock&layout=3d`. Repeat in both themes; the scene is dark in both and the controls follow the theme.
+
+1. "Robot turning a corner": the scan, the map and the path move smoothly with the robot, a trail of thin dots follows it, and a wave runs through the scan about every two seconds
+2. Choose Chase, Above and Close-up; drag to orbit, and turn the wheel or pinch to zoom; choosing a viewpoint again resets the view
+3. Click the floor; the goal moves to the click. Drag and come back to where the drag began; the goal stays
+4. Swap; the path view fills the area with the banners over it and the 3D view is inset
+5. Open the legend; every colour in the scene is explained
+6. "Person crossing the plan": the Trail control is disabled with "Needs odometry"
+7. "Planner stops publishing": the banner reads "Stale" and the path disappears
+8. Choose another layout; the browser's network view shows no scan stream on a device. Choose 3D again; the scan returns
+9. Add `&quality=0` to `&quality=4`; the image gets coarser and from 3 on has no glow
+10. In the browser console, run `document.getElementById('navigation-canvas-3d').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()`; the side by side layout is shown with a note
+11. Turn on the system's reduced-motion setting; the wave, the pulses and the ring do not move
 
 ### Configuration Pages Testing
 
@@ -474,6 +490,18 @@ data-testid="<page>-<element>-<name>"
 **Navigation Page (`navigation.html`):**
 - `navigation-canvas-path` - Camera image with the goal, corridor and obstacle points; takes the goal clicks
 - `navigation-canvas-route` - Animated path over it; passes clicks through, hidden while WebGL 2 is not available
+- `navigation-select-layout` - Layout: `split`, `tabs`, `inset` or `3d`
+- `navigation-note-3d` - Note under the layout when 3D is chosen and WebGL 2 is not available
+- `navigation-canvas-3d` - 3D view; dragged, zoomed and clicked for a goal
+- `navigation-switch-viewpoint` - Group of the viewpoint buttons
+- `navigation-button-viewpoint-chase`, `navigation-button-viewpoint-above`, `navigation-button-viewpoint-close` - Viewpoints; `aria-pressed` marks the last one chosen
+- `navigation-button-swap` - Swaps the 3D view and the path view
+- `navigation-legend-3d` - Legend, closed by default; `navigation-button-legend` opens it
+- `navigation-toggle-trail` - Trail of the module; disabled without odometry, when `navigation-note-trail` reads "Needs odometry"
+- `navigation-toggle-pulse` - Wave through the scan
+- `navigation-banner-obstructed-3d`, `navigation-banner-state-3d`, `navigation-note-advisory-3d`, `navigation-note-controller-3d`, `navigation-note-map-3d`, `navigation-note-frames-3d` - Banners and notes over the 3D view, with the texts of those over the path view and the map
+- `navigation-note-scan` - "No live scan"
+- `navigation-note-camera` - "No camera"
 
 **Settings Page (`config/settings.html`):**
 - `settings-card-recorder`

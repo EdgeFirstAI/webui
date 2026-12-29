@@ -167,3 +167,15 @@ test('a backoff timer firing while a socket is open does not open a second one',
     assert.equal(sockets.length, 2)
     assert.equal(handle.socket, sockets[1])
 })
+
+test('each open and each close it did not ask for are reported', () => {
+    const { sockets, timers, options } = make()
+    const calls = []
+    const handle = createReconnectingSocket({ ...options, onopen: () => calls.push('open'), onclose: () => calls.push('close') })
+    sockets[0].open()
+    sockets[0].drop()
+    timers.run()
+    sockets[1].open()
+    handle.stop()
+    assert.deepEqual(calls, ['open', 'close', 'open'])
+})

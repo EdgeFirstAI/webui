@@ -11,6 +11,7 @@ The EdgeFirst WebUI provides web-based access to:
 - **Live Camera Streams** - H.264 video with hardware-accelerated decoding, including tiled 4K
 - **AI Model Outputs** - Object detection bounding boxes and segmentation masks
 - **Sensor Visualization** - Radar and lidar point clouds in 2D grid and 3D views
+- **Navigation** - Planned path over the camera image, a top-down map and a 3D view with the live LiDAR scan
 - **GPS/IMU Display** - Real-time position tracking and orientation visualization
 - **System Configuration** - Service management, model settings, and device configuration
 - **MCAP Recording** - Record, playback, and upload sessions to EdgeFirst Studio
@@ -51,6 +52,12 @@ git clone https://github.com/EdgeFirstAI/webui.git
 
 # No build step required - static files only
 # Copy to device or serve with WebSRV locally
+```
+
+The Navigation page runs without a device on simulated data. Serve `src/` with any static file server and open `/navigation.html?source=mock`, or `/navigation.html?source=mock&layout=3d` for the 3D view:
+
+```bash
+cd src && python3 -m http.server 8000 --bind 127.0.0.1
 ```
 
 ## Deployment

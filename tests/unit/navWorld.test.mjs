@@ -549,3 +549,20 @@ test('a released stop with no goal leaves no reason, and a held stop wins over p
     const held = find(world.step(), 'controller/status')
     assert.deepEqual([held.mode, held.owner, held.reason.code], [CONTROLLER_MODE.PREVIEW, CONTROLLER_OWNER.OPERATOR_STOP, REASON_CODE.OPERATOR_STOP])
 })
+
+test('the whole scan has the fields of the fusion topic, in the frame of the sensor', () => {
+    const [messages] = steps(createWorld(makeScene()), 1)
+    const scan = find(messages, 'fusion/lidar')
+    assert.equal(scan.header.frameId, 'lidar')
+    assert.deepEqual(scan.header.stamp, find(messages, 'costmap/costmap').header.stamp)
+    assert.deepEqual(scan.fields.map((f) => f.name), ['x', 'y', 'z', 'vision_class', 'instance_id', 'track_id', 'reflect'])
+    assert.ok(scan.points.length > 5000)
+})
+
+test('reading the whole scan changes nothing else the world publishes', () => {
+    const run = (read) => steps(createWorld(makeScene()), 5).map((messages) => {
+        if (read) assert.ok(find(messages, 'fusion/lidar').points.length > 0)
+        return messages.filter((m) => m.key !== 'fusion/lidar').map((m) => m.message)
+    })
+    assert.deepEqual(run(true), run(false))
+})

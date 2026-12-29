@@ -4,8 +4,8 @@
 /** Storage key of the saved Navigation page settings. */
 export const NAV_SETTINGS_KEY = 'navigationSettings'
 
-/** Page layouts: map beside the path view, one view per tab, or the map inset in the path view. */
-export const LAYOUTS = ['split', 'tabs', 'inset']
+/** Page layouts: map beside the path view, one view per tab, the map inset in the path view, or the 3D view. */
+export const LAYOUTS = ['split', 'tabs', 'inset', '3d']
 
 const TABS = ['path', 'map']
 
@@ -27,6 +27,8 @@ export const DEFAULT_NAV_SETTINGS = Object.freeze({
         hidden: false,
         points: false,
         figures: true,
+        trail: true,
+        pulse: true,
     }),
     wedgeFovDeg: 120,
     wedgeRangeM: null,
@@ -89,12 +91,12 @@ export function curveGainParam(raw) {
     return Number.isFinite(value) && value >= 1 ? value : null
 }
 
-const TOGGLE_LAYERS = Object.freeze(['points', 'wedge', 'figures'])
+const TOGGLE_LAYERS = Object.freeze(['points', 'wedge', 'figures', 'trail', 'pulse'])
 
 /**
  * The layers a page offers a toggle for.
  * @param {string|null|undefined} raw The `layers` URL parameter's text.
- * @returns {string[]} Every layer for 'all', otherwise points, wedge and figures.
+ * @returns {string[]} Every layer for 'all', otherwise points, wedge, figures, trail and pulse.
  */
 export function layerToggles(raw) {
     return raw === 'all' ? Object.keys(DEFAULT_NAV_SETTINGS.layers) : [...TOGGLE_LAYERS]

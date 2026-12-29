@@ -127,3 +127,22 @@ test('dispose frees the geometry and the material', () => {
     layer.dispose()
     assert.deepEqual(freed, ['geometry', 'material'])
 })
+
+test('points are opaque by default and add their light when asked', () => {
+    const plain = createPointLayer({ capacity: 1 }).object.material
+    assert.equal(plain.alphaToCoverage, true)
+    assert.equal(plain.depthWrite, true)
+    const added = createPointLayer({ capacity: 1, added: true }).object.material
+    assert.equal(added.alphaToCoverage, false)
+    assert.equal(added.depthWrite, false)
+    assert.equal(added.blendDst, added.blendSrc)
+})
+
+test('a light function takes the place of the plain colour, with its uniforms', () => {
+    const glsl = 'uniform float half_; vec3 lit(vec3 color, vec3 place) { return color * half_; }'
+    const half_ = { value: 0.5 }
+    const { material } = createPointLayer({ capacity: 1, light: { glsl, uniforms: { half_ } } }).object
+    assert.ok(material.vertexShader.includes(glsl))
+    assert.equal(material.vertexShader.match(/vec3 lit\(/g).length, 1)
+    assert.equal(material.uniforms.half_, half_)
+})

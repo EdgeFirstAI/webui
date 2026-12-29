@@ -236,6 +236,19 @@
   --color-nav-edge: #1a1726;
   --color-nav-banner-bg: rgba(26, 23, 38, 0.82);
   --color-nav-banner-text: #ffffff;
+
+  /* 3D view, the same in every theme */
+  --color-nav-3d-background: #07050c;
+  --color-nav-3d-free: #1fa0a8;
+  --color-nav-3d-occupied: #8fa3d4;
+  --color-nav-3d-scan: #1fa0a8;
+  --color-nav-3d-pulse: #8fa3d4;
+  --color-nav-3d-plan: #e8b820;
+  --color-nav-3d-goal: #e8b820;
+  --color-nav-3d-trail: #c99a14;
+  --color-nav-3d-robot: #3e3371;
+  --color-nav-3d-edge: #8fa3d4;
+  --color-nav-3d-text: #f6f7f8;
 }
 
 [data-theme="dark"] {

@@ -73,6 +73,13 @@ The WebSRV backend subscribes to Zenoh topics and bridges them to WebSocket endp
 | `routeStrip.js` | Strip of floor along a planned path, new-route detection and the length drawn solid in each planner state. Pure. |
 | `routeLayer.js` | `createRouteLayer()`: the animated planned path as Three.js meshes, from a strip, the planner's state and a clock. Independent of the view. |
 | `routeOverlay.js` | `createRouteOverlay()`: the route layer over the Navigation page's camera image, on a transparent WebGL canvas with a pinhole camera from the calibration. |
+| `nav3d.js` | `createNav3d()`: the Navigation page's 3D view: scene, viewpoints and the floor point under a click. Draws with `floorLayer.js`, `robotLayer.js`, `routeLayer.js`, `pointLayer.js` and `glowPass.js`. |
+| `glowPass.js` | `createGlowPass()`: draws a scene in linear light with a glow around its bright parts. |
+| `scanWorker.js` | Web Worker with its own connection to `fusion/lidar` or `lidar/points`: decodes whole scans, keeps them by stamp and places the one to show in the grid's frame. No DOM or Three.js. |
+| `scanFeed.js` | The page's side of `scanWorker.js`; opens the stream only while the 3D view is shown. Pure (worker injectable). |
+| `poseTrack.js` / `tfTracks.js` | Poses by stamp, interpolated and carried on for 100 ms, for one transform and for chains of `tf` and `tf_static`. Pure. |
+| `sceneClock.js` | Display time without a video, for the 3D view. Pure. |
+| `navQuality.js` | Drawing levels of the 3D view and the `?quality=` parameter. Pure. |
 | `grid.js` | Radar point cloud viewer on a polar range/bearing grid with source, colour mode, and elevation controls. |
 | `pointColors.js` | Shared colour helpers (Turbo, distance, cluster ID, diverging speed, theme-aware fixed) for the LiDAR and Radar viewers; re-exports the pure maps from `colorMaps.js`. |
 | `colorMaps.js` | Turbo, distance, neutral grey and diverging colour maps. Pure. |

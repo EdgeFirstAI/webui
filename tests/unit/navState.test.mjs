@@ -931,3 +931,30 @@ test('a controller status that does not decode is counted and leaves the state',
 test('the controller status is one of the keys the state takes', () => {
     assert.ok(STATE_KEYS.includes('controller/status'))
 })
+
+test('the transforms received are kept by stamp beside the view', () => {
+    const { state, feed } = setup()
+    feed('tf_static', staticTf(BASE_MS, 'base_link', 'lidar', 0.5))
+    feed('tf', staticTf(BASE_MS, 'odom', 'base_link', 1))
+    feed('tf', staticTf(BASE_MS + 100, 'odom', 'base_link', 1.2))
+    close(state.tracks.poseAt('odom', 'lidar', BASE_MS + 50).p[0], 1.6)
+})
+
+test('the newest grid stamp is known as soon as it arrives', () => {
+    const { state, feed } = setup()
+    assert.equal(state.newestGridMs, null)
+    feed('costmap/costmap', gridMessage(BASE_MS))
+    feed('costmap/costmap', gridMessage(BASE_MS + 100))
+    state.view(BASE_MS)
+    assert.equal(state.newestGridMs, BASE_MS + 100)
+})
+
+test('the stamp the map began at is given, and is null when the status has none', () => {
+    for (const [mapStamp, expected] of [[stampOf(BASE_MS - 3000), BASE_MS - 3000], [{ sec: 0, nanosec: 0 }, null]]) {
+        const { state, feed } = setup()
+        feed('costmap/costmap', gridMessage(BASE_MS))
+        assert.equal(state.view(BASE_MS).mapStampMs, null)
+        feed('costmap/status', { ...costmapStatusMessage(BASE_MS, 0), mapStamp })
+        assert.equal(state.view(BASE_MS).mapStampMs, expected)
+    }
+})

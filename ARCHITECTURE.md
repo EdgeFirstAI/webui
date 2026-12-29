@@ -242,7 +242,7 @@ Overlays recover without a page reload.
 | `jpeg.html` | JPEG camera viewer |
 | `gps.html` | GPS map tracking |
 | `imu.html` | IMU orientation display |
-| `navigation.html` | Planned path over the camera image, beside a top-down map of the costmap |
+| `navigation.html` | Planned path over the camera image, beside a top-down map of the costmap, or a 3D view |
 
 ### Configuration Pages
 
@@ -396,7 +396,7 @@ A mode whose field is missing from a sample falls back to Range. Points are fill
 
 The LiDAR page and the Camera page's LiDAR overlay draw with the same two modules.
 
-- `pointLayer.js`: `createPointLayer({ capacity })` owns one Three.js `Points` object with position, colour and visibility buffers. `update()` copies a scan into them in place. A scan larger than the capacity replaces the buffers once with ones at least twice as large. Points are round, with a diameter set by `setSize()` in metres that scales with distance and never falls below a minimum number of pixels times the pixel ratio (the screen's, at most 2).
+- `pointLayer.js`: `createPointLayer({ capacity, added, light })` owns one Three.js `Points` object with position, colour and visibility buffers. `update()` copies a scan into them in place. A scan larger than the capacity replaces the buffers once with ones at least twice as large. Points are round, with a diameter set by `setSize()` in metres that scales with distance and never falls below a minimum number of pixels times the pixel ratio (the screen's, at most 2). Points hide what is behind them, or with `added` add their light to it, and `light` gives a shader function for their colour.
 - `lidarColors.js`: the colour modes. It fills the colour and the visibility of each point from the positions, the mode's field and the page's palette. Distance colours span a fixed 0 to 30 m, so a colour means the same distance in every scan. The Noise and Ground filters, and the points the Camera page leaves out (background, no track, no instance), clear the point's visibility.
 
 | | LiDAR page | Camera page |
@@ -428,6 +428,70 @@ The 2D canvas holds the video, corridor, goal and obstacle points (`drawPath()` 
 - **Remembered floor** has dashed edges in the text colour. It is looked up where the plan is, not where the curve is drawn.
 - **A new route** sweeps out from its start in 0.9 s while the one before it fades to soft blue over 1.3 s. Any other change of the plan updates the strip in place, and the pulses keep their places on the floor.
 - **Reduced motion:** with the system setting on, the path has no pulses, sweep or fade.
+
+## Navigation in 3D
+
+The 3D layout of the Navigation page draws the robot, the live scan, the floor map, the goal and the planned path on `navigation-canvas-3d`, in the frame of the costmap's grid.
+
+```mermaid
+flowchart LR
+    Topic["fusion/lidar<br/>or lidar/points"] -->|WebSocket| Worker["scanWorker.js<br/>(Web Worker)"]
+    Page["navigation.js"] <-->|"scanFeed.js"| Worker
+    State["navState.js<br/>every other topic"] --> Page
+    Page --> View["nav3d.js"]
+    View --> Glow["glowPass.js"] --> Canvas["navigation-canvas-3d"]
+```
+
+| Module | Role | Three.js |
+|---|---|---|
+| `nav3d.js` | The scene, its camera and the floor point under a click | Yes |
+| `glowPass.js` | Draws the scene in linear light, adds the glow and finishes the image | Yes |
+| `floorLayer.js`, `robotLayer.js` | The dots of the grid; the robot as a marker or a model | Yes |
+| `scanWorker.js` | Its own connection to the scan topic: decodes scans, keeps them by stamp and places the one to show in the grid's frame | No |
+| `scanFeed.js`, `scanTopic.js` | The page's side of the worker; the choice of topic and the address of its stream | No |
+| `poseTrack.js`, `tfTracks.js`, `scenePose.js` | Poses between samples, for one transform, for a chain of them and for the module | No |
+| `sceneClock.js` | Display time without a video | No |
+| `scanPulse.js`, `poseTrail.js`, `navQuality.js`, `viewpoint.js`, `viewGestures.js`, `robotModel.js` | The wave through the scan, the trail, the drawing level, the viewpoint, pointer input and the robot model's format | No |
+
+The path is drawn by `routeLayer.js` without the exaggerated curve of the path view. The scan and the trail are drawn by `pointLayer.js`, with points that add their light.
+
+### Time and frames
+
+- The display time is the stamp of the video frame on screen. While the layout is shown the playout clock also observes the scan topic. Without a video, and on simulated data, `sceneClock.js` follows the newest grid smoothly, at least 100 ms behind the newest scan.
+- Poses are interpolated between samples. Past the newest one a pose carries on at its last speed for 100 ms and is then held.
+- In a frame fixed to the floor a scan is shown only with a pose for its stamp. A scan more than 500 ms from the display time is not drawn.
+- In a frame that moves with the robot there is no trail and its control is disabled. The trail is cleared when the frame or the map's start stamp changes and when the pose jumps more than 1 m.
+
+### Load
+
+The scan stream is open only while the layout is shown and the page is visible. The page uses `fusion/lidar`, or `lidar/points` when only that one is published.
+
+| Level | Largest pixel density | Glow | Room points |
+|---|---|---|---|
+| 0 | 2 | Yes | All |
+| 1 | 1.5 | Yes | All |
+| 2 | 1 | Yes | All |
+| 3 | 1 | No | All |
+| 4 | 1 | No | Half |
+
+The page starts at level 0 and goes to the next level that looks different on the screen when frames take more than 33 ms on average for two seconds. It never goes back. `?quality=` holds a level. The levels carry the share of room points for the scan worker; no room is drawn.
+
+Without WebGL 2, while the context is lost, or when a shader does not compile, the page shows the side by side layout with a note, and the saved layout stays 3D.
+
+### Robot model
+
+The robot is a plate as large as the footprint with an arrow toward its front, and a box at the module's place and height. When the device serves `/models/robot.json`, that model is drawn instead:
+
+```json
+{
+  "binary": "robot.bin",
+  "offset": [0, 0, 0],
+  "yaw": 0,
+  "parts": { "body": { "v": [0, 1200], "i": [19200, 3600], "e": [33600, 800] } }
+}
+```
+
+`binary` is an address relative to the description. `offset` in metres and `yaw` in radians place the model from the floor under the module, x forward, y left and z up. Each part gives `[byte offset, count]` into the little-endian binary: `v` for vertices of four 32-bit floats (x, y, z and a tone), `i` for unsigned 32-bit triangle indices and `e`, optional, for points along the edges, laid out as vertices. Byte offsets are multiples of four. Tone 0 is the body, 1 the sensor module and 2 a dark part.
 
 ## Service Status
 

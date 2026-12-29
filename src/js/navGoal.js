@@ -48,10 +48,10 @@ export function isClick(down, up, slopPx = CLICK_SLOP_PX) {
 
 /**
  * Whether a clicked point can be sent as a goal. Checks, in order: a map, the module pose, for a path view click
- * a camera and a floor point, then the grid and the view wedge.
+ * a camera, for a path or 3D view click a floor point, then the grid and the view wedge.
  * @param {{x: number, y: number}|null} point Metres in the grid's frame; null when the click has no point.
  * @param {{settings: object, gridInfoFrame: (object|null), pose: ({x: number, y: number, yaw: number}|null),
- *   view?: ('map'|'path'), camera?: boolean}} opts settings as for viewWedge; gridInfoFrame a gridFrame result;
+ *   view?: ('map'|'path'|'scene'), camera?: boolean}} opts settings as for viewWedge; gridInfoFrame a gridFrame result;
  *   view is the view clicked ('map' by default); camera is whether the path view has a camera placed in the grid's
  *   frame (true by default).
  * @returns {{ok: true}|{ok: false, reason: 'no_map'|'no_pose'|'no_camera'|'no_floor'|'outside_grid'|'outside_view'}}
@@ -61,16 +61,16 @@ export function checkGoalClick(point, { settings, gridInfoFrame, pose, view = 'm
     if (!gridInfoFrame) return { ok: false, reason: 'no_map' }
     if (!pose) return { ok: false, reason: 'no_pose' }
     if (view === 'path' && !camera) return { ok: false, reason: 'no_camera' }
-    if (!point) return { ok: false, reason: view === 'path' ? 'no_floor' : 'no_map' }
+    if (!point) return { ok: false, reason: view === 'map' ? 'no_map' : 'no_floor' }
     return checkGoal(point, { grid: gridInfoFrame, wedge: viewWedge(settings, gridInfoFrame, pose) })
 }
 
 /**
  * The goal a click on a view asks for.
- * @param {{view: ('map'|'path'), x: number, y: number,
+ * @param {{view: ('map'|'path'|'scene'), x: number, y: number,
  *   drawn: ({toWorld: function(number, number): {x: number, y: number}}|
  *   {floorAt: function(number, number): ({x: number, y: number}|null)}|null)}} click Canvas position in the units
- *   the view was drawn in; drawn is what drawMap (view 'map') or drawPath (view 'path') returned for that view.
+ *   the view was drawn in; drawn is what drawMap (view 'map'), drawPath (view 'path') or the 3D view's draw (view 'scene') returned for that view.
  * @param {{viewModel: (object|null), settings: object}} context The view model the view was drawn from; settings as
  *   for viewWedge.
  * @returns {{ok: true, goal: {frameId: string, x: number, y: number}}|{ok: false, reason: string}} goal is the
@@ -78,7 +78,7 @@ export function checkGoalClick(point, { settings, gridInfoFrame, pose, view = 'm
  */
 export function goalFromClick({ view, x, y, drawn }, { viewModel, settings }) {
     let point = null
-    if (drawn) point = view === 'path' ? drawn.floorAt(x, y) : drawn.toWorld(x, y)
+    if (drawn) point = view === 'map' ? drawn.toWorld(x, y) : drawn.floorAt(x, y)
     const check = checkGoalClick(point, {
         settings,
         gridInfoFrame: viewModel?.gridInfoFrame ?? null,
