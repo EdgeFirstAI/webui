@@ -147,6 +147,8 @@ Accept the self-signed certificate when prompted.
 - Overlay toggles show/hide each layer independently
 - Bounding boxes track objects correctly
 - Labels show class names and confidence
+- LiDAR points are round, larger when nearer, sharp on a high-density screen, and lie under the bounding boxes
+- LiDAR points stay on the same objects when the view is mirrored and when the window is resized while streaming
 - LiDAR points in cluster mode: noise (id=0) renders grey, not a hue color
 - In non-cluster modes, noise/ground points are NOT filtered even if checkboxes were unchecked
 - Radar points are larger than LiDAR dots; turning the radar overlay off clears them and removes `radar` from the statistics box, and `window.overlaySync.radarDeltaMs` becomes `null`
@@ -183,7 +185,9 @@ Accept the self-signed certificate when prompted.
 - LiDAR card only appears on home page when `lidarpub` is enabled
 - "LiDAR Unavailable" overlay when `lidarpub` is enabled but not running
 - Smooth 3D navigation with orbit controls
-- Distance mode: Turbo colourmap based on point distance from origin
+- Points are round, larger when nearer, and sharp on a high-density screen
+- Distance mode: Turbo colourmap over a fixed 0 to 30 m; the colour of a still object does not change from scan to scan
+- Memory in the browser's task manager stays steady over 10 minutes of streaming
 - Fixed mode: Single colour (lavender dark / deep purple light)
 - Cluster mode: Distinct colours per cluster ID (requires cluster topic)
 - Vision Class mode: Segmentation mask colours per class (requires fusion topic)
@@ -300,11 +304,13 @@ Test on supported browsers:
 
 ## Unit Tests
 
-The stamp, buffer, clock, frame and tile modules, and the overlay modules (`projection.js`, `radarOverlay.js`, `colorMaps.js`, `reconnectingSocket.js`, `topicGate.js`, `serviceGate.js`, `viewMirror.js`), are pure and covered by `node --test` unit tests in `tests/unit/`. They need Node.js 22 or later and no `npm install`:
+The stamp, buffer, clock, frame and tile modules, and the overlay modules (`projection.js`, `radarOverlay.js`, `colorMaps.js`, `reconnectingSocket.js`, `topicGate.js`, `serviceGate.js`, `viewMirror.js`, `lidarColors.js`), are pure and covered by `node --test` unit tests in `tests/unit/`. They need Node.js 22 or later and no `npm install`:
 
 ```bash
 node --test "tests/unit/*.test.mjs"
 ```
+
+`pointLayer.js` and `lidarOverlay.js` import Three.js, which loads in Node.js without a browser; their tests check the buffers, the matrices and the pixels the points land on, not the shader. `tests/unit/fixtures/pointCloud.mjs` encodes PointCloud2 messages for them.
 
 Quote the glob; Node 24 does not accept a bare directory argument.
 
@@ -355,9 +361,8 @@ data-testid="<page>-<element>-<name>"
 **Camera Page (`camera.html`):**
 - `camera-viewport` - Main viewport container
 - `camera-stage` - Container of the video and overlay canvases (mirrored by the Mirror option)
-- `camera-player` - Video canvas
+- `camera-player` - Video canvas, which also holds the LiDAR points
 - `camera-boxes` - Bounding box overlay canvas
-- `camera-lidar-overlay` - LiDAR projection overlay canvas
 - `camera-radar-overlay` - Radar projection overlay canvas
 - `camera-controls` - Overlay control panel
 - `camera-controls-header` - Control panel header

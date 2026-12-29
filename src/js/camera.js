@@ -6,13 +6,16 @@ import modelstream from './model.js'
 import ModelInfo from './modelInfo.js'
 import { mask_colors } from './utils.js'
 import { CdrReader } from './Cdr.js'
-import { parsePointCloud2, readField } from './pointcloud2.js'
+import { parsePointCloud2 } from './pointcloud2.js'
 import createSyncedVideo from './SyncedVideo.js'
 import StampBuffer, {
     LIDAR_BUFFER_CAPACITY, MODEL_BUFFER_CAPACITY, RADAR_BUFFER_CAPACITY, selectDerived, selectSensor, sensorToleranceMs,
 } from './StampBuffer.js'
 import { readHeaderStampMs, stampToMs } from './stamp.js'
 import { sameTransform, sensorToCameraMatrix } from './projection.js'
+import { ENRICHED_COLOR_MODES } from './lidarColors.js'
+import createLidarOverlay, { overlayIdColor } from './lidarOverlay.js'
+import { cappedPixelRatio } from './pointLayer.js'
 import createReconnectingSocket from './reconnectingSocket.js'
 import {
     TOPIC_POLL_MS, applyTopicPoll, classifyTopicResponse, createTopicGateState, decideSection, shouldPollTopics,
@@ -25,8 +28,6 @@ import { loadMirror, mirrorCssTransform, mirrorScale, saveMirror } from './viewM
 
 const PI = Math.PI
 const UNAVAILABLE_TIMEOUT_MS = 15000
-const LIDAR_DOT_RADIUS = 3
-// Radar returns tens of targets, so they are drawn well above LiDAR dot size.
 const RADAR_DOT_RADIUS = 6
 const RADAR_SETTINGS_KEY = 'camera.radarOverlay'
 const MIRROR_KEY = 'camera.mirror'
@@ -92,9 +93,8 @@ let cachedRadarColumns = null
 let cachedRadarFrame = null
 let cachedRadarFrameKey = null
 
-// PointCloud2 parse cache — avoid re-parsing the same buffer every frame
-let cachedLidarRawRef = null
-let cachedLidarParsed = null
+// Labels of the model classes, which decide the background classes
+let modelClassesKey = ''
 
 // ---------------------------------------------------------------------------
 // DOM references
@@ -102,8 +102,6 @@ let cachedLidarParsed = null
 const cameraStage = document.getElementById('camera-stage')
 const playerCanvas = document.getElementById('player')
 const boxCanvas = document.getElementById('boxes')
-const lidarCanvas = document.getElementById('lidar-overlay')
-const lidarCtx = lidarCanvas.getContext('2d')
 const radarCanvas = document.getElementById('radar-overlay')
 const radarCtx = radarCanvas.getContext('2d')
 const cameraUnavailable = document.getElementById('camera-unavailable')
@@ -150,6 +148,7 @@ const scene = new THREE.Scene()
 scene.background = new THREE.Color(0x000000)
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, canvas: playerCanvas })
+renderer.setPixelRatio(cappedPixelRatio(window.devicePixelRatio))
 renderer.setSize(width, height)
 renderer.domElement.style.cssText = ''
 
@@ -157,11 +156,16 @@ const camera = new THREE.PerspectiveCamera(46.4, width / height, 0.1, 1000)
 camera.rotation.z = PI
 camera.rotation.x = PI
 
+const lidarOverlay = createLidarOverlay({ width, height })
+
+window.addEventListener('resize', () => {
+    const ratio = cappedPixelRatio(window.devicePixelRatio)
+    if (ratio !== renderer.getPixelRatio()) renderer.setPixelRatio(ratio)
+})
+
 // Overlay canvas sizing
 boxCanvas.width = width
 boxCanvas.height = height
-lidarCanvas.width = width
-lidarCanvas.height = height
 radarCanvas.width = width
 radarCanvas.height = height
 
@@ -435,7 +439,7 @@ function renderSegmentation() {
             const box = boxes && boxes[i] ? boxes[i] : null
             let cr, cg, cb
             if (box && box.track && box.track.id) {
-                const c = clusterColor(trackIdToHash(box.track.id))
+                const c = overlayIdColor(trackIdToHash(box.track.id))
                 cr = c.r; cg = c.g; cb = c.b
             } else {
                 cr = 0; cg = 1; cb = 0.4  // default green
@@ -549,10 +553,10 @@ function renderBoxes() {
         const w = box.width * width
         const h = box.height * height
 
-        // Determine color from track ID (matching fusion clusterColor) or default green
+        // Determine color from track ID or default green
         let color
         if (box.track && box.track.id) {
-            const c = clusterColor(trackIdToHash(box.track.id))
+            const c = overlayIdColor(trackIdToHash(box.track.id))
             color = colorToCSS(c)
         } else {
             color = '#00ff66'
@@ -595,7 +599,7 @@ function renderBoxes() {
 /**
  * Convert a UUID/track-ID string to a uint32 hash.
  * Extracts the first 8 hex nibbles (skipping dashes/dots) so the result
- * matches the fusion service's track_id field, allowing clusterColor() to
+ * matches the fusion service's track_id field, allowing overlayIdColor() to
  * produce the same colour for a given track in both LiDAR and mask overlays.
  */
 function trackIdToHash(id) {
@@ -653,13 +657,6 @@ function setTransform(which, transform) {
 // LiDAR Overlay — Dynamic Colour Mode Detection
 // ---------------------------------------------------------------------------
 
-const ENRICHED_COLOR_MODES = [
-    { value: 'cluster',      label: 'Cluster',      field: 'cluster_id' },
-    { value: 'vision_class', label: 'Vision Class',  field: 'vision_class' },
-    { value: 'track_id',     label: 'Track ID',      field: 'track_id' },
-    { value: 'instance_id',  label: 'Instance ID',   field: 'instance_id' },
-]
-
 /** True when the LiDAR colour mode is drawn from enriched points. */
 function colorModeNeedsEnriched() {
     return ENRICHED_COLOR_MODES.some((mode) => mode.value === lidarColorMode)
@@ -682,163 +679,29 @@ function updateAvailableLidarColorModes(fieldMap) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// LiDAR Overlay — Color Functions
-// ---------------------------------------------------------------------------
-
-function turboColormap(t) {
-    t = Math.max(0, Math.min(1, t))
-    const r = 0.13572138 + t * (4.61539260 + t * (-42.66032258 + t * (132.13108234 + t * (-152.94239396 + t * 59.28637943))))
-    const g = 0.09140261 + t * (2.19418839 + t * (4.84296658 + t * (-14.18503333 + t * (4.27729857 + t * 2.82956604))))
-    const b = 0.10667330 + t * (12.64194608 + t * (-60.58204836 + t * (110.36276771 + t * (-89.90310912 + t * 27.34824973))))
-    return {
-        r: Math.max(0, Math.min(1, r)),
-        g: Math.max(0, Math.min(1, g)),
-        b: Math.max(0, Math.min(1, b)),
-    }
-}
-
-function clusterColor(id) {
-    if (id <= 0) return { r: 0.5, g: 0.5, b: 0.55 }
-
-    const hue = (id * 137.508) % 360
-    const sat = 0.85
-    const light = 0.55
-
-    const c = (1 - Math.abs(2 * light - 1)) * sat
-    const x = c * (1 - Math.abs(((hue / 60) % 2) - 1))
-    const m = light - c / 2
-    let r, g, b
-    if (hue < 60) { r = c; g = x; b = 0 }
-    else if (hue < 120) { r = x; g = c; b = 0 }
-    else if (hue < 180) { r = 0; g = c; b = x }
-    else if (hue < 240) { r = 0; g = x; b = c }
-    else if (hue < 300) { r = x; g = 0; b = c }
-    else { r = c; g = 0; b = x }
-    return { r: r + m, g: g + m, b: b + m }
-}
-
 function colorToCSS(c) {
     return `rgb(${Math.round(c.r * 255)},${Math.round(c.g * 255)},${Math.round(c.b * 255)})`
 }
 
 // ---------------------------------------------------------------------------
-// LiDAR Overlay — Projection & Rendering
+// LiDAR Overlay — Rendering
 // ---------------------------------------------------------------------------
 
-/**
- * Project LiDAR points onto the camera image and draw on canvas.
- * Called from the animation loop when lidarEnabled && lidarPoints.
- */
-
+/** Draw the LiDAR sample selected for the displayed frame over the video. */
 function renderLidarOverlay() {
-    lidarCtx.clearRect(0, 0, width, height)
-    if (!lidarPoints || !lidarToCameraMatrix || !cameraIntrinsics) {
-        return
-    }
-
-    const { fx, fy, cx, cy } = cameraIntrinsics
-    const m = lidarToCameraMatrix
-
-    // Use enriched data when available and mode needs it, otherwise raw points
     const useEnriched = colorModeNeedsEnriched() && lidarEnrichedPoints
-    const rawData = useEnriched ? lidarEnrichedPoints : lidarPoints
-
-    let parsed
-    if (rawData === cachedLidarRawRef) {
-        parsed = cachedLidarParsed
-    } else {
-        try {
-            parsed = parsePointCloud2(rawData)
-        } catch (e) {
-            console.warn('LiDAR parse error:', e)
-            return
-        }
-        cachedLidarRawRef = rawData
-        cachedLidarParsed = parsed
-    }
-
-    const { totalPoints, fieldMap } = parsed
-    const hasX = fieldMap.x, hasY = fieldMap.y, hasZ = fieldMap.z
-    if (!hasX || !hasY || !hasZ) return
-
-    const hasClusterId = fieldMap.cluster_id
-    const hasVisionClass = fieldMap.vision_class
-    const hasTrackId = fieldMap.track_id
-    const hasInstanceId = fieldMap.instance_id
-
-    // Determine max distance for distance coloring
-    const maxDist = 30.0 // metres
-
-    for (let i = 0; i < totalPoints; i++) {
-        // Read LiDAR-frame coordinates
-        const lx = readField(parsed, i, hasX)
-        const ly = readField(parsed, i, hasY)
-        const lz = readField(parsed, i, hasZ)
-
-        // Skip invalid points
-        if (!isFinite(lx) || !isFinite(ly) || !isFinite(lz)) continue
-
-        // Filter noise/ground by cluster_id when using enriched data
-        if (hasClusterId && lidarColorMode === 'cluster') {
-            const cid = readField(parsed, i, hasClusterId)
-            if (cid === 0 && !lidarShowNoise) continue
-            if (cid === 1 && !lidarShowGround) continue
-        }
-
-        // Transform: p_cam = M * p_lidar (column-major multiply)
-        const camX = m[0] * lx + m[4] * ly + m[8] * lz + m[12]
-        const camY = m[1] * lx + m[5] * ly + m[9] * lz + m[13]
-        const camZ = m[2] * lx + m[6] * ly + m[10] * lz + m[14]
-
-        // In camera optical frame: Z is forward, X is right, Y is down
-        // Points behind the camera
-        if (camZ <= 0) continue
-
-        // Pinhole projection — tf_static accounts for camera orientation
-        const u = fx * (camX / camZ) + cx
-        const v = fy * (camY / camZ) + cy
-
-        // Clip to image bounds (with small margin)
-        if (u < -LIDAR_DOT_RADIUS || u > width + LIDAR_DOT_RADIUS) continue
-        if (v < -LIDAR_DOT_RADIUS || v > height + LIDAR_DOT_RADIUS) continue
-
-        // Determine color (always falls back to distance if needed field is missing)
-        let color
-        if (lidarColorMode === 'fixed') {
-            color = { r: 0.0, g: 1.0, b: 0.4 }
-        } else if (lidarColorMode === 'cluster' && hasClusterId) {
-            color = clusterColor(readField(parsed, i, hasClusterId))
-        } else if (lidarColorMode === 'vision_class' && hasVisionClass) {
-            const cls = readField(parsed, i, hasVisionClass)
-            if (ModelInfo.isBackground(cls) && !drawBackground) continue
-            color = cls < mask_colors.length
-                ? { r: mask_colors[cls].r, g: mask_colors[cls].g, b: mask_colors[cls].b }
-                : { r: 0.5, g: 0.5, b: 0.5 }
-        } else if (lidarColorMode === 'track_id' && hasTrackId) {
-            const tid = readField(parsed, i, hasTrackId)
-            if (tid === 0) continue
-            color = clusterColor(tid)
-        } else if (lidarColorMode === 'instance_id' && hasInstanceId) {
-            const iid = readField(parsed, i, hasInstanceId)
-            if (iid === 0) continue
-            color = clusterColor(iid)
-        } else {
-            // distance mode or fallback when cluster/vision_class field unavailable
-            const dist = Math.sqrt(lx * lx + ly * ly + lz * lz)
-            color = turboColormap(Math.min(dist / maxDist, 1.0))
-        }
-
-        // Draw dot
-        lidarCtx.fillStyle = colorToCSS(color)
-        lidarCtx.fillRect(
-            Math.round(u) - LIDAR_DOT_RADIUS,
-            Math.round(v) - LIDAR_DOT_RADIUS,
-            LIDAR_DOT_RADIUS * 2 + 1,
-            LIDAR_DOT_RADIUS * 2 + 1
-        )
-    }
-
+    lidarOverlay.update({
+        cloud: lidarPoints && (useEnriched ? lidarEnrichedPoints : lidarPoints),
+        matrix: lidarToCameraMatrix,
+        intrinsics: cameraIntrinsics,
+        mode: lidarColorMode,
+        showNoise: lidarShowNoise,
+        showGround: lidarShowGround,
+        drawBackground,
+        isBackground: (cls) => ModelInfo.isBackground(cls),
+        classesKey: modelClassesKey,
+    })
+    lidarOverlay.render(renderer)
 }
 
 // ---------------------------------------------------------------------------
@@ -1013,10 +876,7 @@ function stopLidar() {
     resetEnrichedColorModes()
     setTransform('lidar', null)
     maybeCloseCalibrationSockets()
-    cachedLidarRawRef = null
-    cachedLidarParsed = null
-    // Clear overlay canvas
-    lidarCtx.clearRect(0, 0, width, height)
+    lidarOverlay.clear()
 }
 
 // ---------------------------------------------------------------------------
@@ -1466,10 +1326,10 @@ renderer.setAnimationLoop(() => {
     if (segEnabled) renderSegmentation()
 
     renderer.render(scene, camera)
+    if (lidarEnabled) renderLidarOverlay()
 
     // Render 2D canvas overlays after GL render
     if (boxEnabled) renderBoxes()
-    if (lidarEnabled) renderLidarOverlay()
     if (radarEnabled) renderRadarOverlay()
 
     const syncStats = video.reportSync({ model, lidar: lidarDrawn, radar })
@@ -1499,6 +1359,7 @@ cameraUnavailable.style.display = 'flex'
 // ModelInfo — show/hide "Draw Background" toggle when background is detected
 // ---------------------------------------------------------------------------
 ModelInfo.onChange(() => {
+    modelClassesKey = ModelInfo.labels.join('\n')
     segDrawBgLabel.style.display = ModelInfo.hasBackground ? '' : 'none'
     updateLidarBgVisibility()
 })

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { turboColormap, divergingColor, distanceColor, neutralGrey } from '../../src/js/colorMaps.js'
+import { turboColormap, divergingColor, distanceColor, neutralGrey, srgbToLinear } from '../../src/js/colorMaps.js'
 
 const close = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`)
 
@@ -38,4 +38,11 @@ test('diverging scale is neutral grey at zero, blue when negative, red when posi
 
 test('distance colour is turbo in dark mode', () => {
     assert.deepEqual(distanceColor(0.4, true), turboColormap(0.4))
+})
+
+test('sRGB values convert to linear light', () => {
+    assert.equal(srgbToLinear(0), 0)
+    close(srgbToLinear(1), 1)
+    close(srgbToLinear(0.04), 0.04 / 12.92)
+    close(srgbToLinear(0.5), 0.21404114, 1e-7)
 })

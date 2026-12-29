@@ -106,6 +106,31 @@ export function extractFieldArray(parsed, fieldName) {
     return values
 }
 
+/** `array` when it holds at least `length` values, else a new one of its type that does. */
+export function atLeast(array, length) {
+    return array.length >= length ? array : new array.constructor(length)
+}
+
+/**
+ * Extract x, y and z of every point.
+ *
+ * `out` is filled and returned when it is long enough; otherwise a new array
+ * is. Returns null if x or y is missing. A missing z is 0.
+ */
+export function extractPositions(parsed, out) {
+    const { x, y, z } = parsed.fieldMap
+    if (!x || !y) return null
+
+    const { totalPoints } = parsed
+    const positions = atLeast(out ?? new Float32Array(0), totalPoints * 3)
+    for (let i = 0; i < totalPoints; i++) {
+        positions[i * 3] = readField(parsed, i, x)
+        positions[i * 3 + 1] = readField(parsed, i, y)
+        positions[i * 3 + 2] = z ? readField(parsed, i, z) : 0
+    }
+    return positions
+}
+
 /**
  * Convert parsed PointCloud2 data to an array of plain objects.
  *

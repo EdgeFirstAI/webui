@@ -103,6 +103,25 @@ export function projectToImage(m, k, x, y, z) {
 }
 
 /**
+ * WebGL projection matrix of a pinhole camera, for points in its optical
+ * frame. The image fills the viewport, and clip w is the depth.
+ * @param {{fx:number,fy:number,cx:number,cy:number}} k camera intrinsics
+ * @param {number} width image width, pixels
+ * @param {number} height image height, pixels
+ * @param {number} near nearest depth drawn, metres
+ * @param {number} far farthest depth drawn, metres
+ * @returns {Float64Array}
+ */
+export function pinholeProjectionMatrix(k, width, height, near, far) {
+    return new Float64Array([
+        2 * k.fx / width, 0, 0, 0,
+        0, -2 * k.fy / height, 0, 0,
+        2 * k.cx / width - 1, 1 - 2 * k.cy / height, (far + near) / (far - near), 1,
+        0, 0, -2 * far * near / (far - near), 0,
+    ])
+}
+
+/**
  * True when two /tf_static transforms have the same translation and
  * rotation values (two nulls are the same).
  * @param {{translation:object, rotation:object}|null} a

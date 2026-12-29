@@ -62,7 +62,6 @@ The WebSRV acts as a **Zenoh-to-WebSocket bridge**: browsers connect via WebSock
 | Video Codec | WebCodecs API | Hardware-accelerated H.264 |
 | Styling | Tailwind CSS 3.4.17 (Play CDN build), daisyUI 3.9.4 | Responsive design |
 | Maps | Leaflet 1.9.4, tinyworldmap (offline tiles) | GPS visualization |
-| Compression | Zstandard (WASM) | Mask decompression |
 | Messages | @foxglove/cdr 3.5.1 | CDR deserialization |
 
 ### Backend (WebSRV)
@@ -180,7 +179,7 @@ The camera, segmentation and combined pages draw each overlay for the camera fra
 | `TileAssembler.js` | Groups decoded 4K tiles by exact `header.stamp` and emits complete groups, or partial groups after 100 ms, at most one per `minIntervalMs`. |
 | `SyncedVideo.js` | `createSyncedVideo()` wires `SmartVideoManager`, `FrameSync` and `PlayoutClock`; `tick()` draws the due frame and returns its stamp. |
 
-The stamp, buffer, clock, frame and tile modules, and the overlay modules `projection.js`, `radarOverlay.js`, `colorMaps.js`, `reconnectingSocket.js`, `topicGate.js`, `serviceGate.js` and `viewMirror.js` (see Camera Page Sensor Overlays), import nothing that touches the DOM, WebGL or Three.js, so they are unit tested with `node --test`.
+The stamp, buffer, clock, frame and tile modules, and the overlay modules `projection.js`, `radarOverlay.js`, `colorMaps.js`, `reconnectingSocket.js`, `topicGate.js`, `serviceGate.js`, `viewMirror.js` and `lidarColors.js` (see Camera Page Sensor Overlays and LiDAR Points), import nothing that touches the DOM, WebGL or Three.js, so they are unit tested with `node --test`.
 
 ### Overlay Selection Policy
 
@@ -346,15 +345,15 @@ flowchart TB
     subgraph Rendering["Camera Page Render Layers (bottom to top)"]
         L1[1. Video Texture - WebGL ProjectedMaterial]
         L2[2. Segmentation Overlay - WebGL Shader]
-        L3[3. Bounding Boxes - Canvas 2D]
-        L4[4. LiDAR Points - Canvas 2D]
+        L3[3. LiDAR Points - WebGL Points]
+        L4[4. Bounding Boxes - Canvas 2D]
         L5[5. Radar Points - Canvas 2D]
     end
 
     H264 --> L1
     MASK --> L2
-    BOXES --> L3
-    LIDAR --> L4
+    BOXES --> L4
+    LIDAR --> L3
     RADAR --> L5
 ```
 
@@ -362,7 +361,7 @@ Each layer streams independently with proper z-ordering for composited visualiza
 
 ### Camera Page Sensor Overlays
 
-The LiDAR and radar overlays project sensor points onto the 1920×1080 image with the pinhole model and draw them on their own 2D canvases (`#lidar-overlay`, then `#radar-overlay` on top). Each overlay clears only its own canvas every frame and when it is turned off, so either can be on alone.
+The LiDAR and radar overlays place sensor points on the 1920×1080 image with the pinhole model. LiDAR points are a second WebGL pass in the video's renderer, under the bounding boxes. Radar points are drawn on their own 2D canvas (`#radar-overlay`) on top, which is cleared every frame and when the overlay is turned off. Either overlay can be on alone.
 
 - **Extrinsics:** both overlays read `/tf_static`, which repeats every transform about once a second. The matrix from sensor to camera optical frame is `inv(T_base_camera_optical) * T_base_sensor`, where the sensor transform is the child frame containing `lidar` or `radar` (radarpub publishes `base_link` → `radar` from `RADAR_TF_VEC`/`RADAR_TF_QUAT`) and the camera transform prefers `camera_optical` over `base_link_optical`. The math lives in `projection.js`.
 - **Intrinsics:** `fx`, `fy`, `cx` and `cy` come from the `K` matrix of the first calibrated `/camera/info` message.
@@ -371,7 +370,15 @@ The LiDAR and radar overlays project sensor points onto the 1920×1080 image wit
 - **Shared calibration sockets:** the `/tf_static` and `/camera/info` sockets stay open while either overlay is on and close, forgetting the camera calibration, when both are off.
 - **Reconnects:** every overlay socket (`/tf_static`, `/camera/info`, LiDAR, enriched LiDAR and radar) is a `reconnectingSocket.js` handle that reconnects with backoff from 1 s doubling to 8 s. Turning an overlay off calls `stop()`, which also cancels a pending reconnect, so toggling during a backoff never leaves a second socket behind.
 - **Missing calibration:** when the radar transform, camera transform or intrinsics have not arrived 5 s after the radar overlay is turned on, the page logs one warning naming what is missing and draws no radar points. Radar is still buffered and observed for the playout delay.
-- **Clipping:** points behind the camera, with non-finite coordinates, or whose dot lies wholly outside the image are skipped.
+- **Clipping:** radar points behind the camera, with non-finite coordinates, or whose dot lies wholly outside the image are skipped.
+
+LiDAR overlay (`lidarOverlay.js`):
+
+- The points stay in the sensor frame in the buffers. The sensor→camera matrix is the points' transform, and a camera at the optical origin uses `pinholeProjectionMatrix()` from `projection.js`, which gives the same pixels as `projectToImage()`.
+- The buffers are written only when the selected scan or a colour setting changes; a change of calibration changes only the matrices.
+- Points nearer than 0.01 m or farther than 1000 m along the optical axis, behind the camera or with non-finite coordinates are not drawn. Nearer points cover farther ones.
+- Points are not corrected for the robot's motion between the scan and the frame.
+- The renderer's drawing buffer is 1920×1080 times the screen's pixel ratio, at most 2.
 
 Radar overlay (`radarOverlay.js` for the logic, `camera.js` for the wiring):
 
@@ -382,7 +389,22 @@ Radar overlay (`radarOverlay.js` for the logic, `camera.js` for the wiring):
 | Speed | `speed` field present | Diverging: negative (approaching) towards blue, zero grey, positive (receding) towards red, normalised by the fastest point in the sample with a 1 m/s floor, as on the radar grid page. |
 | Power, RCS | `power` or `rcs` field present | Turbo stretched over the sample's minimum to maximum, as on the radar grid page. |
 
-A mode whose field is missing from a sample falls back to Range. Points are filled circles with a 6 px radius and a dark outline, drawn farthest first; the LiDAR dots are 7 px squares. The page parses each radar sample once and rebuilds the projected points only when the selected sample, the calibration or the colour settings change. A sensor→camera matrix is recomputed only when the values of its own transform or the camera's change, so the once-a-second `/tf_static` repeats do not invalidate the cache. The colour mode and fixed colour persist in `localStorage` under `camera.radarOverlay`; like every `/camera` overlay, the radar overlay starts off on each page load.
+A mode whose field is missing from a sample falls back to Range. Points are filled circles with a 6 px radius and a dark outline, drawn farthest first; LiDAR points are smaller, from 4 px up. The page parses each radar sample once and rebuilds the projected points only when the selected sample, the calibration or the colour settings change. A sensor→camera matrix is recomputed only when the values of its own transform or the camera's change, so the once-a-second `/tf_static` repeats do not invalidate the cache. The colour mode and fixed colour persist in `localStorage` under `camera.radarOverlay`; like every `/camera` overlay, the radar overlay starts off on each page load.
+
+## LiDAR Points
+
+The LiDAR page and the Camera page's LiDAR overlay draw with the same two modules.
+
+- `pointLayer.js`: `createPointLayer({ capacity })` owns one Three.js `Points` object with position, colour and visibility buffers. `update()` copies a scan into them in place. A scan larger than the capacity replaces the buffers once with ones at least twice as large. Points are round, with a diameter set by `setSize()` in metres that scales with distance and never falls below a minimum number of pixels times the pixel ratio (the screen's, at most 2).
+- `lidarColors.js`: the colour modes. It fills the colour and the visibility of each point from the positions, the mode's field and the page's palette. Distance colours span a fixed 0 to 30 m, so a colour means the same distance in every scan. The Noise and Ground filters, and the points the Camera page leaves out (background, no track, no instance), clear the point's visibility.
+
+| | LiDAR page | Camera page |
+|---|---|---|
+| Diameter | 0.04 m | 0.025 m |
+| Smallest diameter | 2 px dark theme, 3 px light theme | 4 px of the 1920×1080 image |
+| Palette | Follows the theme | One palette |
+
+PointCloud2 fields are found by name and points are stepped by `point_step`, so clouds with extra or missing fields are read.
 
 ## Service Status
 

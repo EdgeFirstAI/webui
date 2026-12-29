@@ -3,11 +3,12 @@
 
 import * as THREE from './three.js'
 import { OrbitControls } from './OrbitControls.js'
-import { PCDLoader } from './PCDLoader.js'
 import ModelInfo from './modelInfo.js'
 import { mask_colors } from './utils.js'
 import { distanceColor, clusterColor, getFixedColor, neutralGrey, resolveIsDark, getBgColorFromCSS } from './pointColors.js'
-import { parsePointCloud2, extractFieldArray } from './pointcloud2.js'
+import { ENRICHED_COLOR_MODES, colorPoints, fieldForMode } from './lidarColors.js'
+import { cappedPixelRatio, createPointLayer } from './pointLayer.js'
+import { atLeast, extractFieldArray, extractPositions, parsePointCloud2 } from './pointcloud2.js'
 import { loadMirror, mirrorScale, saveMirror } from './viewMirror.js'
 
 // ---------------------------------------------------------------------------
@@ -21,13 +22,19 @@ const UNAVAILABLE_TIMEOUT_MS = 1000
 const FUSION_WARNING_DURATION_MS = 5000
 const RECONNECT_DELAY_MS = 3000
 const MIRROR_KEY = 'lidar.mirror'
+const INITIAL_CAPACITY = 65536
+const POINT_METRES = 0.04
+const MIN_PIXELS = { dark: 2, light: 3 }
 
 // ---------------------------------------------------------------------------
 // State
 // ---------------------------------------------------------------------------
 let currentColorMode = 'distance'
-let lastParsedPoints = new Int32Array(0)  // flat array of per-point class/id values
-let pointsGroup = null
+let scanCount = 0
+let scanPositions = new Float32Array(0)  // x, y, z of each point in the sensor frame
+let scanIds = new Int32Array(0)          // class/id of each point for the colour mode
+let scanColors = new Float32Array(0)
+let scanVisible = new Uint8Array(0)
 let socket = null
 let socketUrlRaw = RAW_TOPIC
 let socketUrlCluster = CLUSTER_TOPIC
@@ -37,7 +44,6 @@ let cachedIsDark = true   // cached theme state — updated on themechange
 let showNoise = true
 let showGround = true
 let drawBackground = false
-let lastPositions = null  // Float32Array of original XYZ positions
 
 // ---------------------------------------------------------------------------
 // DOM references
@@ -85,13 +91,27 @@ function applyMirror(mode) {
     mirrorGroup.scale.set(x, y, 1)
 }
 
-const pcdLoader = new PCDLoader()
+const pointLayer = createPointLayer({ capacity: INITIAL_CAPACITY })
+// Sensor x forward, y left, z up to world -z, -x, y
+pointLayer.object.matrixAutoUpdate = false
+pointLayer.object.matrix.set(
+    0, -1, 0, 0,
+    0, 0, 1, 0,
+    -1, 0, 0, 0,
+    0, 0, 0, 1,
+)
+mirrorGroup.add(pointLayer.object)
+
+function applyPointSize() {
+    pointLayer.setSize({ metres: POINT_METRES, minPixels: cachedIsDark ? MIN_PIXELS.dark : MIN_PIXELS.light })
+}
 
 function handleResize() {
     const w = viewport.clientWidth
     const h = viewport.clientHeight
     camera.aspect = w / h
     camera.updateProjectionMatrix()
+    renderer.setPixelRatio(cappedPixelRatio(window.devicePixelRatio))
     renderer.setSize(w, h)
 }
 window.addEventListener('resize', handleResize)
@@ -107,14 +127,6 @@ animate()
 // ---------------------------------------------------------------------------
 // Dynamic Colour Mode Detection
 // ---------------------------------------------------------------------------
-
-// Enriched field names → dropdown option value and label
-const ENRICHED_COLOR_MODES = [
-    { value: 'cluster',      label: 'Cluster',      field: 'cluster_id' },
-    { value: 'vision_class', label: 'Vision Class',  field: 'vision_class' },
-    { value: 'track_id',     label: 'Track ID',      field: 'track_id' },
-    { value: 'instance_id',  label: 'Instance ID',   field: 'instance_id' },
-]
 
 /**
  * Update the colour-mode dropdown to show only modes whose fields exist in
@@ -148,171 +160,47 @@ function resetEnrichedColorModes() {
 // Part B: Colour Mode Logic
 // ---------------------------------------------------------------------------
 
-
-
-
-
-
 // Initialise the cache now that DOM is ready
 cachedIsDark = resolveIsDark()
+applyPointSize()
 
-
-/**
- * Apply the current colour mode to every Points child inside a Three.js group.
- */
-function applyColorMode(group) {
-    group.traverse((child) => {
-        if (!(child instanceof THREE.Points)) return
-
-        const posAttr = child.geometry.attributes.position
-        if (!posAttr) return
-
-        const count = posAttr.count
-        const colors = new Float32Array(count * 3)
-
-        if (currentColorMode === 'fixed') {
-            const c = getFixedColor(cachedIsDark)
-            for (let i = 0; i < count; i++) {
-                colors[i * 3] = c.r
-                colors[i * 3 + 1] = c.g
-                colors[i * 3 + 2] = c.b
-            }
-        } else if (currentColorMode === 'distance') {
-            // Find max distance for normalisation
-            let maxDist = 0
-            for (let i = 0; i < count; i++) {
-                const x = posAttr.getX(i)
-                const y = posAttr.getY(i)
-                const z = posAttr.getZ(i)
-                const d = Math.sqrt(x * x + y * y + z * z)
-                if (d > maxDist) maxDist = d
-            }
-            maxDist = Math.max(maxDist, 1e-3)
-
-            for (let i = 0; i < count; i++) {
-                const x = posAttr.getX(i)
-                const y = posAttr.getY(i)
-                const z = posAttr.getZ(i)
-                const t = Math.min(Math.sqrt(x * x + y * y + z * z) / maxDist, 1.0)
-                const c = distanceColor(t, cachedIsDark)
-                colors[i * 3] = c.r
-                colors[i * 3 + 1] = c.g
-                colors[i * 3 + 2] = c.b
-            }
-        } else if (currentColorMode === 'cluster') {
-            const hasData = lastParsedPoints.length > 0
-
-            if (!hasData) {
-                showFusionWarning()
-            }
-
-            for (let i = 0; i < count; i++) {
-                const id = (hasData && i < lastParsedPoints.length)
-                    ? lastParsedPoints[i] : 0
-                const c = clusterColor(id, cachedIsDark)
-                colors[i * 3] = c.r
-                colors[i * 3 + 1] = c.g
-                colors[i * 3 + 2] = c.b
-            }
-        } else if (currentColorMode === 'vision_class') {
-            const hasData = lastParsedPoints.length > 0
-            if (!hasData) showFusionWarning()
-
-            const gr = neutralGrey(cachedIsDark)
-            const generic = getFixedColor(cachedIsDark)
-            for (let i = 0; i < count; i++) {
-                const cls = (hasData && i < lastParsedPoints.length)
-                    ? lastParsedPoints[i] : 0
-
-                if (ModelInfo.isBackground(cls) && !drawBackground) {
-                    colors[i * 3] = gr
-                    colors[i * 3 + 1] = gr
-                    colors[i * 3 + 2] = gr
-                } else if (cls < mask_colors.length) {
-                    const mc = mask_colors[cls]
-                    colors[i * 3] = mc.r
-                    colors[i * 3 + 1] = mc.g
-                    colors[i * 3 + 2] = mc.b
-                } else {
-                    colors[i * 3] = generic.r
-                    colors[i * 3 + 1] = generic.g
-                    colors[i * 3 + 2] = generic.b
-                }
-            }
-        } else if (currentColorMode === 'track_id') {
-            const hasData = lastParsedPoints.length > 0
-            if (!hasData) showFusionWarning()
-
-            const gr = neutralGrey(cachedIsDark)
-            for (let i = 0; i < count; i++) {
-                const tid = (hasData && i < lastParsedPoints.length)
-                    ? lastParsedPoints[i] : 0
-                if (tid === 0) {
-                    colors[i * 3] = gr
-                    colors[i * 3 + 1] = gr
-                    colors[i * 3 + 2] = gr
-                } else {
-                    const c = clusterColor(tid, cachedIsDark)
-                    colors[i * 3] = c.r
-                    colors[i * 3 + 1] = c.g
-                    colors[i * 3 + 2] = c.b
-                }
-            }
-        } else if (currentColorMode === 'instance_id') {
-            const hasData = lastParsedPoints.length > 0
-            if (!hasData) showFusionWarning()
-
-            const gr = neutralGrey(cachedIsDark)
-            for (let i = 0; i < count; i++) {
-                const iid = (hasData && i < lastParsedPoints.length)
-                    ? lastParsedPoints[i] : 0
-                if (iid === 0) {
-                    colors[i * 3] = gr
-                    colors[i * 3 + 1] = gr
-                    colors[i * 3 + 2] = gr
-                } else {
-                    const c = clusterColor(iid, cachedIsDark)
-                    colors[i * 3] = c.r
-                    colors[i * 3 + 1] = c.g
-                    colors[i * 3 + 2] = c.b
-                }
-            }
-        }
-
-        child.geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
-        child.material.vertexColors = true
-        child.material.needsUpdate = true
-    })
+function currentPalette() {
+    const isDark = cachedIsDark
+    const grey = neutralGrey(isDark)
+    const neutral = { r: grey, g: grey, b: grey }
+    const fixed = getFixedColor(isDark)
+    return {
+        fixed,
+        distance: (t) => distanceColor(t, isDark),
+        id: (id) => clusterColor(id, isDark),
+        unassigned: neutral,
+        visionClass: (cls) => mask_colors[cls] ?? fixed,
+        isBackground: (cls) => !drawBackground && ModelInfo.isBackground(cls),
+        background: neutral,
+    }
 }
 
 /**
- * Hide noise/ground points by setting their positions to NaN (GPU discards them).
- * Restores original positions first so toggling back on works correctly.
+ * Colour the current scan for the colour mode, theme and filters, and hand it
+ * to the point layer.
  */
-function filterClusterPoints(group) {
-    if (currentColorMode !== 'cluster') return
-    if (!lastPositions) return
+function drawScan() {
+    if (fieldForMode(currentColorMode) && scanIds.length === 0) showFusionWarning()
 
-    group.traverse((child) => {
-        if (!(child instanceof THREE.Points)) return
-        const posAttr = child.geometry.attributes.position
-        if (!posAttr) return
-
-        // Restore original positions first (undo previous NaN filtering)
-        posAttr.array.set(lastPositions)
-
-        const count = posAttr.count
-        const hasData = lastParsedPoints.length > 0
-
-        for (let i = 0; i < count; i++) {
-            const id = (hasData && i < lastParsedPoints.length)
-                ? lastParsedPoints[i] : 0
-            if ((id === 0 && !showNoise) || (id === 1 && !showGround)) {
-                posAttr.setXYZ(i, NaN, NaN, NaN)
-            }
-        }
-        posAttr.needsUpdate = true
+    scanColors = atLeast(scanColors, scanCount * 3)
+    scanVisible = atLeast(scanVisible, scanCount)
+    colorPoints({
+        mode: currentColorMode,
+        positions: scanPositions,
+        ids: scanIds,
+        count: scanCount,
+        palette: currentPalette(),
+        showNoise,
+        showGround,
+        colors: scanColors,
+        visible: scanVisible,
     })
+    pointLayer.update({ positions: scanPositions, colors: scanColors, visible: scanVisible, count: scanCount })
 }
 
 /**
@@ -337,9 +225,7 @@ colorModeSelect.addEventListener('change', () => {
     // When switching to a mode that needs a different topic, wait for the first
     // frame from that topic rather than recolouring stale data.
     const needsNewTopic = ['vision_class', 'cluster', 'track_id', 'instance_id'].includes(currentColorMode)
-    if (!needsNewTopic && pointsGroup) {
-        applyColorMode(pointsGroup)
-    }
+    if (!needsNewTopic && scanCount > 0) drawScan()
 })
 
 function updateClusterFiltersVisibility() {
@@ -348,23 +234,17 @@ function updateClusterFiltersVisibility() {
 
 showNoiseCheckbox.addEventListener('change', () => {
     showNoise = showNoiseCheckbox.checked
-    if (pointsGroup) {
-        applyColorMode(pointsGroup)
-        filterClusterPoints(pointsGroup)
-    }
+    if (scanCount > 0) drawScan()
 })
 
 showGroundCheckbox.addEventListener('change', () => {
     showGround = showGroundCheckbox.checked
-    if (pointsGroup) {
-        applyColorMode(pointsGroup)
-        filterClusterPoints(pointsGroup)
-    }
+    if (scanCount > 0) drawScan()
 })
 
 showBgCheckbox.addEventListener('change', () => {
     drawBackground = showBgCheckbox.checked
-    if (pointsGroup) applyColorMode(pointsGroup)
+    if (scanCount > 0) drawScan()
 })
 
 function updateBgFilterVisibility() {
@@ -465,78 +345,21 @@ function switchTopic() {
 }
 
 /**
- * Parse incoming binary data into a Three.js point cloud and add to scene.
+ * Read a PointCloud2 message and draw it in place of the previous scan.
  */
 function updatePointCloud(arrayBuffer) {
     try {
-        const group = pcdLoader.parse(arrayBuffer)
-
-        // Reuse the parsed result from PCDLoader (avoids double-parsing)
-        const parsed = pcdLoader.lastParsed
-
-        // Update available colour modes based on detected fields
+        const parsed = parsePointCloud2(arrayBuffer)
         updateAvailableColorModes(parsed.fieldMap)
 
-        // Extract per-point field for modes that need it
-        const fieldForMode = {
-            vision_class: 'vision_class',
-            cluster: 'cluster_id',
-            track_id: 'track_id',
-            instance_id: 'instance_id',
-        }
-        const targetField = fieldForMode[currentColorMode]
-        if (targetField) {
-            lastParsedPoints = extractFieldArray(parsed, targetField)
-        }
+        const field = fieldForMode(currentColorMode)
+        if (field) scanIds = extractFieldArray(parsed, field)
 
-        // Orient the cloud
-        group.rotation.set(0, Math.PI / 2, 0)
+        const positions = extractPositions(parsed, scanPositions)
+        scanCount = positions ? parsed.totalPoints : 0
+        if (positions) scanPositions = positions
 
-        // Save original positions before applyColorMode (which may NaN-hide
-        // points) — must happen first so the array sizes always match the
-        // current frame, even when the topic changes and point count differs.
-        group.traverse((child) => {
-            if (child instanceof THREE.Points) {
-                const posAttr = child.geometry.attributes.position
-                if (posAttr) lastPositions = new Float32Array(posAttr.array)
-                // Pre-compute bounding sphere from clean positions so that
-                // NaN-hidden points don't trigger a recomputation later —
-                // THREE.js skips computeBoundingSphere when it's already set.
-                child.geometry.computeBoundingSphere()
-            }
-        })
-
-        // Apply colour
-        applyColorMode(group)
-        filterClusterPoints(group)
-
-        // Set point material properties — larger in light mode for visibility
-        const ptSize = cachedIsDark ? 3 : 4
-        group.traverse((child) => {
-            if (child instanceof THREE.Points) {
-                child.material.size = ptSize
-                child.material.sizeAttenuation = false
-                child.material.transparent = false
-                child.material.blending = THREE.NormalBlending
-                child.material.needsUpdate = true
-                // NaN-hidden points break computeBoundingSphere — skip frustum
-                // culling since the point cloud is always in view.
-                child.frustumCulled = false
-            }
-        })
-
-        // Replace old point cloud in the scene
-        if (pointsGroup) {
-            pointsGroup.traverse((child) => {
-                if (child instanceof THREE.Points) {
-                    child.geometry.dispose()
-                    child.material.dispose()
-                }
-            })
-            mirrorGroup.remove(pointsGroup)
-        }
-        pointsGroup = group
-        mirrorGroup.add(pointsGroup)
+        drawScan()
     } catch (error) {
         console.error('Error updating point cloud:', error)
     }
@@ -549,17 +372,8 @@ document.addEventListener('themechange', (e) => {
     cachedIsDark = resolveIsDark()
     scene.background = getBgColorFromCSS(cachedIsDark)
 
-    // Recolour & resize points — colours and size vary with theme
-    if (pointsGroup) {
-        applyColorMode(pointsGroup)
-        const ptSize = cachedIsDark ? 3 : 4
-        pointsGroup.traverse((child) => {
-            if (child instanceof THREE.Points) {
-                child.material.size = ptSize
-                child.material.needsUpdate = true
-            }
-        })
-    }
+    applyPointSize()
+    if (scanCount > 0) drawScan()
 })
 
 // ---------------------------------------------------------------------------
@@ -567,7 +381,7 @@ document.addEventListener('themechange', (e) => {
 // ---------------------------------------------------------------------------
 ModelInfo.onChange(() => {
     updateBgFilterVisibility()
-    if (pointsGroup) applyColorMode(pointsGroup)
+    if (scanCount > 0 && currentColorMode === 'vision_class') drawScan()
 })
 ModelInfo.connect('/api/rt/model/info/')
 

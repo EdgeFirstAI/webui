@@ -18,6 +18,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A request the Navigation page sends to the unit, such as a goal, a mode or a stop, fails when it is not answered within ten seconds, so that one that stalls is reported and does not hold up the next (EDGEAI-3241).
 - A Navigation Settings page and tile under Settings (EDGEAI-3231). The page sets how the module is mounted (height above the floor, headroom), the size of the robot (radius, preferred distance from obstacles, free radius round it), the reach and memory of the map, and the planner's goal range, field of view and path options. It checks each value against what the costmap and planner services accept before saving, saves only the values that changed, and says which service a save restarts. The tile is shown when the costmap service is enabled.
 
+### Changed
+
+- The LiDAR page and the camera page's LiDAR overlay draw round points that are larger when nearer and sharp on high-density screens, up to a pixel ratio of 2.
+- Distance colours on the LiDAR page span a fixed 0 to 30 m, as on the camera page, instead of the distance of each scan's farthest point.
+- The camera page draws LiDAR points with WebGL over the video, under the bounding boxes instead of over them. Its video canvas is drawn at the screen's pixel ratio, up to 2. The `camera-lidar-overlay` canvas is removed.
+- The LiDAR page keeps its point buffers from scan to scan instead of creating new ones for each.
+
+### Fixed
+
+- Track ID mode on the LiDAR page colours tracks with IDs of 2147483648 and above instead of drawing them grey.
+- Points hidden by the Noise and Ground filters on the LiDAR page return at once on a change to Distance or Fixed mode.
+
 ## [4.8.1] - 2026-10-21
 
 ### Changed
