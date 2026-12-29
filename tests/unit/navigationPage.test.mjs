@@ -4,7 +4,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createLayout3d } from '../../src/js/layout3d.js'
+import { NO_CLASS } from '../../src/js/navCodec.js'
 import { createNavState, STATE_KEYS } from '../../src/js/navState.js'
+import { parsePointCloud2 } from '../../src/js/pointcloud2.js'
 import { REASON_CODE } from '../../src/js/vocabulary.js'
 import { openPage } from './fixtures/page.mjs'
 
@@ -67,6 +69,27 @@ function choose(page, layout) {
 function hide(page, hidden) {
     page.document.hidden = hidden
     page.document.dispatch('visibilitychange')
+}
+
+/** Makes the worker's answers come a few frames late from now on. */
+function delayAnswers(page) {
+    const [worker] = page.workers
+    const { onmessage } = worker
+    const later = (frames, act) => (frames === 0 ? act() : setImmediate(() => later(frames - 1, act)))
+    worker.onmessage = (event) => later(3, () => onmessage(event))
+}
+
+/** Takes the labels off the scans from now on. */
+function removeLabels(page) {
+    const [worker] = page.workers
+    const { handle } = worker
+    worker.handle = (message) => {
+        if (message.type === 'message') {
+            const { dataView, totalPoints, pointStep, fieldMap } = parsePointCloud2(message.buffer)
+            for (let i = 0; i < totalPoints; i++) dataView.setUint16(i * pointStep + fieldMap.vision_class.offset, NO_CLASS, true)
+        }
+        handle(message)
+    }
 }
 
 const swap = (page) => page.get('navigation-button-swap').dispatch('click')
@@ -200,10 +223,62 @@ test('leaving the layout or hiding the page closes the scan stream, and coming b
     assert.equal(page.workers.length, 1)
 })
 
-for (const [name, leave, back] of [
+const ABSENCES = [
     ['another layout shows', (page) => choose(page, 'split'), (page) => choose(page, '3d')],
     ['the page is hidden', (page) => hide(page, true), (page) => hide(page, false)],
-]) {
+]
+
+for (const [name, leave, back] of ABSENCES) {
+    test(`people who go while ${name} are not there on the return`, async () => {
+        const page = await open3d({ query: '&scene=pair' })
+        await page.run(1500)
+        const { layout3d } = page.debug
+        assert.equal(layout3d.overImage.count, 2)
+        leave(page)
+        removeLabels(page)
+        await page.run(3000, { drawing: !page.document.hidden })
+        back(page)
+        for (let ms = 0; ms < 1500; ms += 100) {
+            await page.run(100)
+            assert.equal(layout3d.overImage?.count ?? 0, 0, `${ms}`)
+        }
+        assert.equal(layout3d.scanShown, true)
+    })
+
+    test(`people who stay while ${name} are there on the return, however short`, async () => {
+        const page = await open3d({ query: '&scene=pair' })
+        await page.run(1500)
+        delayAnswers(page)
+        leave(page)
+        await page.run(32, { drawing: !page.document.hidden })
+        back(page)
+        await page.run(1000)
+        assert.equal(root(page).dataset.layout, '3d')
+        assert.equal(page.debug.layout3d.overImage.count, 2)
+    })
+}
+
+test('a change of frame and back between two drawn frames keeps the 3D view', async () => {
+    const page = await open3d({ query: '&scene=pair' })
+    await page.run(1500)
+    delayAnswers(page)
+    const { quality } = page.debug.layout3d
+    const { frame } = quality
+    let frameId = null
+    report(page, ({ grid }) => (frameId && grid ? { grid: { ...grid, header: { ...grid.header, frameId } } } : {}))
+    quality.frame = () => false
+    await page.run(16)
+    frameId = 'map'
+    await page.run(16)
+    frameId = null
+    await page.run(16)
+    quality.frame = frame
+    await page.run(1000)
+    assert.equal(root(page).dataset.layout, '3d')
+    assert.equal(page.debug.layout3d.overImage.count, 2)
+})
+
+for (const [name, leave, back] of ABSENCES) {
     test(`the trail goes on while ${name}`, async () => {
         const page = await open3d({ query: '&scene=robot' })
         await page.run(3000)

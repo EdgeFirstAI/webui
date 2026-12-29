@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { createPeopleTrack } from '../../src/js/peopleTrack.js'
 import { createScanWorker } from '../../src/js/scanWorker.js'
 import { encodePointCloud2 } from '../../src/js/navCodec.js'
 import { LAYOUTS } from './fixtures/pointCloud.mjs'
@@ -312,6 +313,67 @@ test('people gone from the shown scan after a change are taken back though the n
     worker({ type: 'settings', personClass: 5 })
     view(110)
     assert.deepEqual(of('people').at(-1), { type: 'people', stampMs: MS + 100, people: [], surfaces: [] })
+})
+
+/** What the page has for each scan it was sent: the stamp, the people as `[radius, held]`, surfaces and labelled points. */
+function shownBy(sent) {
+    const track = createPeopleTrack()
+    const shown = []
+    for (const message of sent) {
+        if (message.type === 'people') track.push(message)
+        if (message.type !== 'scan') continue
+        const { people, surfaces } = track.of(message.stampMs)
+        shown.push([message.stampMs - MS, people.map(({ radius, held }) => [radius, held]), surfaces.length, message.labels.some((label) => label > 0)])
+    }
+    return shown
+}
+
+const HELD = [[[0.5, true]], 1, true]
+const NONE = [[], 0, false]
+
+for (const [name, changed] of [
+    ['the labels as published', { labelsAsPublished: true }],
+    ['no radius', { radius: null }],
+    ['another radius', { radius: 0.8 }],
+]) {
+    for (const [order, before] of [['after the next scan is prepared', [0, 100, 200, 210]], ['before the next scan is prepared', [0, 100, 200]]]) {
+        test(`a change to ${name} while a person is held, ${order}, leaves no person or ring`, () => {
+            const { worker, scan, view, poses, sent } = makePeople()
+            const early = before.includes(210) ? [0, 100, 200, 300, 400, 500] : [0, 100, 200]
+            const late = [300, 400, 500].filter((ms) => !early.includes(ms))
+            const arrive = (ms) => scan(ms, ms < 200 ? standing(0) : unlabelled(0))
+            early.forEach(arrive)
+            for (const ms of before) view(ms, { poses })
+            assert.deepEqual(shownBy(sent).at(-1), [200, ...HELD])
+            worker({ type: 'settings', ...changed })
+            view(220)
+            late.forEach(arrive)
+            for (const ms of [300, 400, 500]) view(ms)
+            assert.deepEqual(shownBy(sent).slice(3), [200, 300, 400, 500].map((ms) => [ms, ...NONE]))
+        })
+    }
+}
+
+test('the labels as published and back while a person is missed keeps nobody until they are labelled again', () => {
+    const { worker, scan, view, poses, sent } = makePeople()
+    for (const ms of [0, 100, 200, 300, 400]) scan(ms, ms < 200 || ms === 400 ? standing(0) : unlabelled(0))
+    for (const ms of [0, 100, 200]) view(ms, { poses })
+    worker({ type: 'settings', labelsAsPublished: true })
+    view(220)
+    worker({ type: 'settings', labelsAsPublished: false })
+    for (const ms of [230, 300, 400]) view(ms)
+    assert.deepEqual(shownBy(sent).slice(3), [[200, ...NONE], [200, ...NONE], [300, ...NONE], [400, [[0.5, false]], 1, true]])
+})
+
+test('after a close the first scan without people takes back those sent before it', () => {
+    const { worker, scan, view, poses, sent, of } = makePeople()
+    scan(0, standing(0))
+    view(0, { poses })
+    worker({ type: 'close' })
+    for (const ms of [100, 200]) scan(ms, NOBODY)
+    for (const ms of [100, 200]) view(ms)
+    assert.deepEqual(shownBy(sent).slice(1), [[100, ...NONE], [200, ...NONE]])
+    assert.deepEqual(of('people').map((m) => m.people.length), [1, 0])
 })
 
 test('a cloud without labels has nobody', () => {

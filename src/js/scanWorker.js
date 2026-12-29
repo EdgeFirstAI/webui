@@ -86,8 +86,8 @@ function placed({ positions, count }, pose) {
  *   one once its pose is known; and `state` {connected, packed, topicHasReflect} on each change of the connection.
  *   people are `{id, x, y, radius, held}`: the centre in the grid's frame, and whether the person is kept without
  *   labels. radius is null when the labels are as published: when asked for, without a radius or without a floor
- *   height. surfaces are `{id, positions, indices}` from personSurface. Scans without people are sent no `people`
- *   but the first.
+ *   height. surfaces are `{id, positions, indices}` from personSurface. A scan without people is sent no `people`
+ *   when the newest sent at or before its stamp had none.
  *   The scan to show is the newest at or before the display time that has a pose no more than CARRY_MS from a
  *   sample; in a frame that moves with the robot any pose will do.
  */
@@ -103,8 +103,8 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
     let floorZ = null
     let shown = null
     let found = { stampMs: -Infinity, people: [] }
-    let peopleSent = false
-    let lastPeopleMs = -Infinity
+    /** How many people the page was sent for each scan. */
+    const peopleSent = new StampBuffer({ capacity: SCANS_KEPT })
 
     function setState(change) {
         const next = { ...state, ...change }
@@ -129,7 +129,6 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
     }
 
     function forget() {
-        if (shown !== null && lastPeopleMs >= shown) peopleSent = true
         shown = null
         found = { stampMs: -Infinity, people: [] }
         for (const { value } of scans.entries) value.placed = null
@@ -140,8 +139,6 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
         socket = null
         scans.clear()
         forget()
-        peopleSent = false
-        lastPeopleMs = -Infinity
     }
 
     function poseOf(stampMs) {
@@ -161,9 +158,8 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
     }
 
     function sendPeople(stampMs, points, pose, { cleaned, people }) {
-        if (people.length === 0 && !peopleSent) return
-        peopleSent = people.length > 0
-        if (peopleSent) lastPeopleMs = stampMs
+        if (people.length === 0 && !peopleSent.atOrBefore(stampMs, Infinity)?.value) return
+        peopleSent.push(stampMs, people.length)
         const surfaces = []
         for (const { id, indices } of cleaned ? people : []) {
             const surface = personSurface(points.positions, indices, pose)

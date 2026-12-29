@@ -162,7 +162,7 @@ function createRenderer(canvas) {
  *   drawn.
  *   `setModel(model)` takes a robot model from readRobotModel.
  *   `scanShown` is whether the last draw had a scan.
- *   `reset()` forgets the scan, the trail and the routes.
+ *   `forgetScan()` removes the scan and its people. `reset()` forgets the scan, the trail and the routes.
  */
 export function createNav3d(canvas, { quality, still = () => false, onWorking = () => {} }) {
     const renderer = createRenderer(canvas)
@@ -376,6 +376,7 @@ export function createNav3d(canvas, { quality, still = () => false, onWorking = 
         },
         draw,
         setModel: (model) => robot.setModel(model),
+        forgetScan,
         reset,
     }
 }

@@ -109,9 +109,10 @@ export function createLayout3d({
         trailMs = -Infinity
     }
 
-    function forgetPeople() {
+    function forgetScan() {
         people.clear()
         overImage.clear()
+        nav3d.forgetScan()
         shownPeople = []
     }
 
@@ -142,7 +143,7 @@ export function createLayout3d({
 
     function updateTrail(viewModel, module, displayMs) {
         const frameId = viewModel.grid?.header.frameId ?? null
-        if (frameId !== floor.frameId) forgetPeople()
+        if (frameId !== floor.frameId) forgetScan()
         if (frameId !== floor.frameId || trailMs - displayMs > DISCONTINUITY_MS) {
             poses = { revision: 0, waiting: [] }
             trailMs = -Infinity
@@ -196,6 +197,7 @@ export function createLayout3d({
     function hide() {
         if (!scanFeed.shown) return
         scanFeed.hide()
+        forgetScan()
         video?.forget(scanFeed.topic)
         clock.reset()
         quality.pause()
@@ -264,7 +266,7 @@ export function createLayout3d({
             follow(next)
             clock.reset()
             nav3d.reset()
-            forgetPeople()
+            forgetScan()
             if (!scanFeed.shown) return
             scanFeed.hide()
             scanFeed.show()
