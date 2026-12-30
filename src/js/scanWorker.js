@@ -100,8 +100,9 @@ const isBefore = (stampMs, otherMs) => stampMs < otherMs && otherMs - stampMs <=
  * The worker's handling of messages, without the worker.
  * @param {function(object, ArrayBuffer[]=): void} post Sends a message to the page, with the buffers to transfer.
  * @param {{openSocket?: function(object): {socket: (WebSocket|null), stop: function(): void}, openTiming?: function(object): object,
- *   cache?: object}} [options] Opens a connection from the options of createReconnectingSocket; times it from those of
- *   createScanTiming; and a createRoomCache.
+ *   decode?: function(ArrayBuffer): Promise<object>, cache?: object}} [options] Opens a connection from the options of
+ *   createReconnectingSocket; times it from those of createScanTiming; decodes packed scans as decodePackedAsync; and
+ *   a createRoomCache.
  * @returns {function(object): void} Takes a message from the page, a plain object with a `type`; an unknown type is
  *   ignored. Times are header stamps in ms, lengths metres.
  *   `open` {url, device, timing} connects to a point cloud topic of a device in place of any connection before it. With
@@ -141,7 +142,7 @@ const isBefore = (stampMs, otherMs) => stampMs < otherMs && otherMs - stampMs <=
  *   sample; in a frame that moves with the robot any pose will do.
  */
 export function createScanWorker(post, {
-    openSocket = createReconnectingSocket, openTiming = createScanTiming, cache = createRoomCache(),
+    openSocket = createReconnectingSocket, openTiming = createScanTiming, decode = decodePackedAsync, cache = createRoomCache(),
 } = {}) {
     const scans = new StampBuffer({ capacity: SCANS_KEPT })
     const poses = createPoseTrack()
@@ -241,7 +242,7 @@ export function createScanWorker(post, {
         setState({ packed: true })
         inOrder(async (isCurrent) => {
             try {
-                const cloud = await decodePackedAsync(buffer)
+                const cloud = await decode(buffer)
                 if (!isCurrent()) return
                 keep(stampMs, cloud.count, packedReader(cloud))
                 times?.decoded(timed)

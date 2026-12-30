@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { encodePointCloud2 } from '../../src/js/navCodec.js'
+import { decodePackedAsync } from '../../src/js/packedCloud.js'
 import createReconnectingSocket from '../../src/js/reconnectingSocket.js'
 import { createScanTiming } from '../../src/js/scanTiming.js'
 import { createScanWorker } from '../../src/js/scanWorker.js'
@@ -20,7 +21,22 @@ const POINTS = [{ x: 1, y: 2, z: 3, reflect: 9 }]
 const stampOf = (ms) => ({ sec: EPOCH_S + Math.floor(ms / 1000), nanosec: (ms % 1000) * 1e6 })
 const packed = (ms, { points = POINTS, fields = FIELDS, compressed = true } = {}) => encodePacked({ ...stampOf(ms), points, fields }, { compressed })
 const load = (name) => arrayBufferOf(readFileSync(new URL(`./fixtures/packed/${name}`, import.meta.url)))
-const settled = () => new Promise((resolve) => setTimeout(resolve, 20))
+const decoding = new Set()
+
+function decode(buffer) {
+    const running = decodePackedAsync(buffer)
+    decoding.add(running)
+    running.catch(() => {}).finally(() => decoding.delete(running))
+    return running
+}
+
+/** Resolves once no scan is being decoded or waits to be. */
+async function settled() {
+    do {
+        await Promise.allSettled(decoding)
+        await new Promise((resolve) => setImmediate(resolve))
+    } while (decoding.size > 0)
+}
 
 function plain(ms, points = POINTS, layout = 'fusionReflect') {
     const fields = LAYOUTS[layout].map(([name, datatype]) => ({ name, datatype, count: 1 }))
@@ -31,6 +47,7 @@ function plain(ms, points = POINTS, layout = 'fusionReflect') {
 function make() {
     const opened = []
     const waiting = []
+    const delays = []
     const sent = []
     const timers = []
     class FakeWebSocket {
@@ -50,10 +67,11 @@ function make() {
         openSocket: (options) => createReconnectingSocket({
             ...options,
             WebSocketImpl: FakeWebSocket,
-            setTimer: (fn) => waiting.push(fn),
+            setTimer: (fn, ms) => { waiting.push(fn); delays.push(ms) },
             clearTimer() {},
             logger: { log() {}, warn() {} },
         }),
+        decode,
         openTiming: (options) => createScanTiming({ ...options, now: () => 5, setTimer: (fn) => timers.push(fn), clearTimer() {} }),
     })
     const open = (extra = {}) => {
@@ -65,7 +83,7 @@ function make() {
         type: 'view', displayMs: MS + ms, frame: 'odom', floorZ: 0, mapStamp: null, poses: [{ stampMs: MS + ms, p: [0, 0, 0], q: [0, 0, 0, 1] }], ...extra,
     })
     const of = (type) => sent.filter((m) => m.type === type)
-    return { worker, opened, sent, timers, open, view, of, reconnect: () => { waiting.pop()(); opened.at(-1).onopen(); return opened.at(-1) } }
+    return { worker, opened, delays, sent, timers, open, view, of, reconnect: () => { waiting.pop()(); opened.at(-1).onopen(); return opened.at(-1) } }
 }
 
 /** The warnings on the console while `run` runs. */
@@ -175,6 +193,27 @@ test('rejected scans whose stamp can be read are confirmed, and the scans after 
     assert.ok(said.length >= 1)
 })
 
+for (const [what, damaged] of [
+    ['body', (ms) => packed(ms).slice(0, -3)],
+    ['header', (ms) => arrayBufferOf(packedHeader({ version: 9, ...stampOf(ms) }))],
+]) {
+    test(`a server that waits at two unconfirmed scans goes on after several with a damaged ${what}`, async (t) => {
+        const { open, view, of } = make()
+        const ws = open()
+        const queue = [100, 200, 300, 400].map(damaged).concat(packed(500))
+        await warnings(t, async () => {
+            let written = 0
+            for (let turn = 0; turn < 5; turn++) {
+                while (written < queue.length && written - ws.acks.length < 2) ws.onmessage({ data: queue[written++] })
+                await settled()
+            }
+        })
+        assert.deepEqual(ws.acks, [100, 200, 300, 400, 500].map(stampOf))
+        view(500)
+        assert.deepEqual(of('scan').map((s) => s.stampMs), [MS + 500])
+    })
+}
+
 test('every damaged file is rejected and does not stop the worker', async (t) => {
     const { open, of, view } = make()
     const ws = open()
@@ -205,6 +244,22 @@ test('a packed scan whose stamp cannot be read closes the connection, which open
     view(200)
     assert.equal(of('scan').length, 1)
     assert.deepEqual(next.acks, [stampOf(200)])
+})
+
+test('a server that sends only scans whose stamp cannot be read is connected to once a second', async (t) => {
+    const { opened, delays, open, reconnect } = make()
+    let ws = open()
+    await warnings(t, () => {
+        for (let turn = 1; turn <= 5; turn++) {
+            ws.onmessage({ data: packed(100).slice(0, 9) })
+            assert.equal(opened.length, turn)
+            ws.onclose({})
+            assert.equal(opened.length, turn)
+            ws = reconnect()
+        }
+    })
+    assert.deepEqual(delays, [1000, 1000, 1000, 1000, 1000])
+    assert.deepEqual(opened.flatMap((socket) => socket.texts), [])
 })
 
 test('a scan still being decoded when its connection is lost is shown and confirmed nowhere', async (t) => {
