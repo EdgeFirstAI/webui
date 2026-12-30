@@ -23,17 +23,17 @@ function parse(text) {
  * Times the scans of a connection opened with withTiming, and sends a ping on it every second.
  * @param {object} options
  * @param {function(object): void} options.post Takes `timing` {scans, pongs}, about once a second when there are any.
- *   scans are `{sec, nanosec, bytes, arrivedMs, decodedMs, receivedNs, writtenNs}`, each given once: decodedMs is null
- *   for a scan that failed, receivedNs and writtenNs when the device did not send them. pongs are
+ *   scans are `{sec, nanosec, bytes, packed, arrivedMs, decodedMs, receivedNs, writtenNs}`, each given once:
+ *   decodedMs is null for a scan that failed, receivedNs and writtenNs when the device did not send them. pongs are
  *   `{t0, t1, deviceNs}`: when a ping was sent and answered, and the device's time between.
  * @param {function(): (WebSocket|null)} options.connection The connection, null while there is none.
  * @param {function(): number} [options.now] The page's clock, ms since the Unix epoch.
  * @param {function(function(): void, number): *} [options.setTimer] Calls a function again and again.
  * @param {function(*): void} [options.clearTimer]
- * @returns {{arrived: function({sec: number, nanosec: number}, number): object, decoded: function(object): void,
+ * @returns {{arrived: function({sec: number, nanosec: number}, number, boolean): object, decoded: function(object): void,
  *   failed: function(object): void, text: function(string): void, stop: function(): void}}
- *   arrived takes a scan's stamp and size in bytes and gives the scan for decoded or failed. text takes a text message
- *   of the connection; one that is not understood is ignored. stop reports what is left and ends the timing.
+ *   arrived takes a scan's stamp, size in bytes and whether it was packed, and gives the scan for decoded or failed. text takes a
+ *   text message of the connection; one that is not understood is ignored. stop reports what is left and ends the timing.
  */
 export function createScanTiming({
     post,
@@ -60,8 +60,8 @@ export function createScanTiming({
     }, REPORT_EVERY_MS)
 
     return {
-        arrived({ sec, nanosec }, bytes) {
-            const times = { sec, nanosec, bytes, arrivedMs: now(), decodedMs: null, receivedNs: null, writtenNs: null }
+        arrived({ sec, nanosec }, bytes, packed) {
+            const times = { sec, nanosec, bytes, packed, arrivedMs: now(), decodedMs: null, receivedNs: null, writtenNs: null }
             const scan = { times, settled: false, late: false }
             waiting.push(scan)
             return scan

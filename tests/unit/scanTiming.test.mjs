@@ -32,7 +32,7 @@ test('timing is asked for on an address with and without parameters', () => {
 test('a scan is reported once with its times on the page and on the device', () => {
     const { clock, timers, posted, timing, written, turn } = make()
     assert.equal(timers[0].ms, 1000)
-    const scan = timing.arrived({ sec: 7, nanosec: 3 }, 500)
+    const scan = timing.arrived({ sec: 7, nanosec: 3 }, 500, true)
     clock.ms = 1004
     timing.decoded(scan)
     written(7, 3)
@@ -40,7 +40,7 @@ test('a scan is reported once with its times on the page and on the device', () 
     turn()
     assert.deepEqual(posted, [{
         type: 'timing',
-        scans: [{ sec: 7, nanosec: 3, bytes: 500, arrivedMs: 1000, decodedMs: 1004, receivedNs: 7e9 + 5, writtenNs: 7e9 + 9 }],
+        scans: [{ sec: 7, nanosec: 3, bytes: 500, packed: true, arrivedMs: 1000, decodedMs: 1004, receivedNs: 7e9 + 5, writtenNs: 7e9 + 9 }],
         pongs: [],
     }])
 })

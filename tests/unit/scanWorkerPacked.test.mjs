@@ -325,11 +325,12 @@ test('with timing the address asks for it and each scan is reported with its siz
     })
     timers[0]()
     const [{ scans }] = of('timing')
-    assert.deepEqual(scans.map((s) => [s.nanosec, s.bytes, s.arrivedMs, s.decodedMs, s.receivedNs, s.writtenNs]), [
-        [1e8, messages[0].byteLength, 5, 5, 1, 2], [2e8, messages[1].byteLength, 5, 5, 1, 2], [3e8, messages[2].byteLength, 5, null, 1, 2],
-        [4e8, unknown.byteLength, 5, null, 1, 2],
+    assert.deepEqual(scans.map((s) => [s.nanosec, s.bytes, s.packed, s.arrivedMs, s.decodedMs, s.receivedNs, s.writtenNs]), [
+        [1e8, messages[0].byteLength, true, 5, 5, 1, 2], [2e8, messages[1].byteLength, false, 5, 5, 1, 2], [3e8, messages[2].byteLength, true, 5, null, 1, 2],
+        [4e8, unknown.byteLength, true, 5, null, 1, 2],
     ])
     assert.deepEqual(ws.texts.at(-1), { ping: 5 })
+    assert.equal(of('state').at(-1).packed, true)
 })
 
 test('closing or opening again reports what is left and ends the timing of the connection before', () => {

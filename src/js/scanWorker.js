@@ -217,7 +217,7 @@ export function createScanWorker(post, {
         const times = timing
         try {
             const { stampMs, frameId } = readHeader(buffer)
-            const timed = times?.arrived(readStamp(buffer), buffer.byteLength)
+            const timed = times?.arrived(readStamp(buffer), buffer.byteLength, false)
             post({ type: 'arrived', stampMs, frameId })
             inOrder(() => {
                 try {
@@ -237,7 +237,7 @@ export function createScanWorker(post, {
     function receivePacked(buffer, { stamp, frameId }, ws) {
         const times = timing
         const stampMs = stampToMs(stamp.sec, stamp.nanosec)
-        const timed = times?.arrived(stamp, buffer.byteLength)
+        const timed = times?.arrived(stamp, buffer.byteLength, true)
         post({ type: 'arrived', stampMs, frameId })
         setState({ packed: true })
         inOrder(async (isCurrent) => {
@@ -261,7 +261,7 @@ export function createScanWorker(post, {
             ws?.close()
             return
         }
-        timing?.failed(timing.arrived(error.stamp, buffer.byteLength))
+        timing?.failed(timing.arrived(error.stamp, buffer.byteLength, true))
         inOrder(() => confirm(error.stamp, ws))
     }
 
