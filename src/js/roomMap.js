@@ -173,9 +173,9 @@ function createChanges(size) {
  * @param {{k: {fx: number, fy: number, cx: number, cy: number}, pose: {p: number[], q: number[]}}} picture.calibration
  *   The camera matrix for this size, and the pose of the camera's optical frame in the frame of the places.
  * @param {{count: number, positions: Float32Array, people: Uint8Array}} scan x, y and z of each point, metres, and
- *   1 for a point of a person.
+ *   1 for a point left out for people.
  * @returns {function(number, number, number): number} Offset in `pixels` of the pixel a place is seen in; -1 for one
- *   outside the image, behind the camera, or farther than a person whose points are in the same COVER_PX square of the
+ *   outside the image, behind the camera, or farther than such a point in the same COVER_PX square of the
  *   image or one beside it.
  */
 export function createCameraView({ width, height, calibration: { k, pose } }, { count, positions, people }) {
@@ -225,7 +225,7 @@ export function createCameraView({ width, height, calibration: { k, pose } }, { 
  *   count: number, empty: boolean}}
  *   add({count, positions, ranges, reflect, people, floorZ}, picture) takes a scan: x, y and z of each point in a frame
  *   fixed to the floor with z up, and its distance from the sensor, metres; its reflectivity 0 to 255, or null for a
- *   cloud without; 1 for the points of people, which are left out; and the height of the floor. Points up to NEAREST_M
+ *   cloud without; 1 in `people` for the points left out for people; and the height of the floor. Points up to NEAREST_M
  *   from the sensor and more than HIGHEST_M above the floor are left out. `picture` is as createCameraView takes it. The
  *   first time the camera sees a cell the cell takes the pixel's colour, and moves COLOR_SHARE of the way at each later
  *   scan.

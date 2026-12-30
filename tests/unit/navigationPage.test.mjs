@@ -113,6 +113,19 @@ test('the 3D view is made when its layout is chosen, and not before', async () =
     assert.equal(page.shown(page.get('navigation-canvas-3d')), true)
 })
 
+for (const scene of ['room', 'odometry-jump']) {
+    test(`without the 3D layout the ${scene} scene starts no worker, shown or hidden`, async () => {
+        const page = await openPage({ query: `&scene=${scene}` })
+        await page.run(4000)
+        hide(page, true)
+        await page.run(4000, { drawing: false })
+        hide(page, false)
+        await page.run(500)
+        assert.equal(page.debug.layout3d, null)
+        assert.equal(page.workers.length, 0)
+    })
+}
+
 const NOTES = [
     ['navigation-banner-obstructed-3d', () => ({ sensorObstructed: true }), /Sensor obstructed/],
     ['navigation-banner-state-3d', () => ({ plannerState: 'stale' }), /./],
@@ -465,9 +478,17 @@ for (const [name, leave, back] of ABSENCES) {
         const cleared = answers(page, 'roomCleared')
         const before = roomCount(page)
         assert.ok(before > 1000)
+        const { posted } = page.workers[0]
+        const sent = posted.length
         leave(page)
         await page.run(4000, { drawing: !page.document.hidden })
         assert.equal(roomCount(page), before)
+        const [first, ...others] = posted.slice(sent)
+        assert.equal(first.type, 'close')
+        assert.deepEqual([...new Set(others.map(({ type }) => type))], ['view'])
+        const xs = others.flatMap(({ poses }) => poses.map(({ p }) => p[0]))
+        assert.ok(xs.at(-1) - xs[0] > 3, `${xs[0]} to ${xs.at(-1)}`)
+        assert.ok(xs.every((x, i) => i === 0 || Math.abs(x - xs[i - 1]) < 1))
         back(page)
         await page.run(1000)
         assert.deepEqual(cleared, [])

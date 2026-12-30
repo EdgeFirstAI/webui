@@ -486,6 +486,38 @@ test('people are left out of the room by their cleaned labels, and what their la
     assert.equal(total(), 5)
 })
 
+/** The hits of a column of points 0.1 m apart beside the person at x = 3, y = 1, from the floor up. */
+const beside = (metres, from, to) => Array.from({ length: Math.round((to - from) / 0.1) + 1 }, (_, i) => (
+    { x: 3, y: 1 + metres, z: from + i * 0.1 - FLOOR_BELOW_SENSOR, vision_class: 255 }
+))
+
+for (const [name, settings] of [['cleaned', {}], ['as published', { labelsAsPublished: true }]]) {
+    test(`what stands within 0.15 m more than the radius of a person is left out of the room, labels ${name}`, () => {
+        for (const [points, count] of [
+            [beside(0.6, 0.3, 1.8), 0],
+            [beside(-0.6, 0.3, 1.8), 0],
+            [beside(0.6, 0.06, 0.06), 0],
+            [beside(0.6, 0.04, 0.04), 1],
+            [beside(0.6, 2.15, 2.15), 0],
+            [beside(0.6, 2.25, 2.25), 1],
+            [beside(0.7, 0.3, 1.8), 16],
+        ]) {
+            const { drive, total } = makeRoom(settings)
+            drive(4, [...standing(1), ...points])
+            assert.equal(total(), count, JSON.stringify(points[0]))
+        }
+    })
+}
+
+test('what stood beside a person is added to the room once they have gone', () => {
+    const { drive, total } = makeRoom()
+    const shelf = beside(0.6, 0.3, 1.8)
+    drive(4, [...standing(1), ...shelf])
+    assert.equal(total(), 0)
+    drive(3, shelf)
+    assert.equal(total(), 16)
+})
+
 test('the room leaves out the same people when the labels are shown as published', () => {
     const { drive, total } = makeRoom({ labelsAsPublished: true })
     drive(5, [...standing(1), ...SPILLED])

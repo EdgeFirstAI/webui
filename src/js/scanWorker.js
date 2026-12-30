@@ -16,6 +16,11 @@ import { DISCONTINUITY_MS, readHeader } from './stamp.js'
 
 const SCANS_KEPT = 32
 const MOST_PEOPLE = 255
+/** How far past the radius of a person the room is left empty, metres. */
+const BESIDE_PERSON_M = 0.15
+/** The heights above the floor between which it is, metres. */
+const PERSON_FROM_M = 0.05
+const PERSON_TO_M = 2.2
 const PICTURES_KEPT = 16
 
 /** The points of a cloud that have a position, in the cloud's own frame, and their labels. */
@@ -89,7 +94,8 @@ function placed({ positions, count }, pose) {
  *   labels. radius is null when the labels are as published: when asked for, without a radius, without a floor height
  *   or when finding the people fails. surfaces are `{id, positions, indices}` from personSurface. A scan without
  *   people is sent no `people` when the newest sent at or before its stamp had none.
- *   Each scan the display time has passed is added to the room, without the points of people as findPeople gives them,
+ *   Each scan the display time has passed is added to the room, without the points of people as findPeople gives them
+ *   and those from PERSON_FROM_M to PERSON_TO_M above the floor within the radius and BESIDE_PERSON_M of their centre,
  *   or any point with a class while `personClass` is null, while the frame is fixed to the floor and the floor's height
  *   is known. After the scan the page is sent `room` {first,
  *   count, positions, colors, total} for each run of takeRuns, total being the points of the room; and `roomCleared`
@@ -204,10 +210,21 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
         }
     }
 
-    /** 1 for each point of the people, or for each point with a class while the class of people is not known. */
-    function pointsOf(people, { classes, count }) {
+    /**
+     * 1 for each point the room leaves out: those of the people and what stands around them, and each point with a class
+     * while the class of people is not known.
+     */
+    function pointsLeftOut(people, positions, { classes, count }) {
         const marks = new Uint8Array(count)
         for (const { indices } of people) for (const i of indices) marks[i] = 1
+        if (people.length > 0 && settings.radius !== null && floorZ !== null) {
+            const reach = settings.radius + BESIDE_PERSON_M
+            for (let i = 0; i < count; i++) {
+                const height = positions[i * 3 + 2] - floorZ
+                if (height < PERSON_FROM_M || height > PERSON_TO_M) continue
+                if (people.some(({ x, y }) => Math.hypot(positions[i * 3] - x, positions[i * 3 + 1] - y) <= reach)) marks[i] = 1
+            }
+        }
         if (settings.personClass === null) for (let i = 0; i < count; i++) if (classes[i] !== NO_CLASS) marks[i] = 1
         return marks
     }
@@ -228,7 +245,7 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
         if (value.placed) return value.placed
         const positions = placed(value, pose)
         const result = peopleOf({ ...value, stampMs, positions, personClass: settings.personClass }, value, pose)
-        const people = result.cleaned && pointsOf(result.cleaned, value)
+        const people = result.cleaned && pointsLeftOut(result.cleaned, positions, value)
         result.people = result.people.slice(0, MOST_PEOPLE)
         const labels = new Uint8Array(value.count)
         result.people.forEach(({ indices }, k) => {
