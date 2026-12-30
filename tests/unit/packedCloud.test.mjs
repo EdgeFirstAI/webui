@@ -271,7 +271,9 @@ test('a size that the compressed bytes cannot reach is rejected before inflating
 test('a body size over 32 bits is not taken for a small one', async () => {
     const fields = [{ name: 'reflect', datatype: UINT8, count: 2 }]
     for (const encoding of [0, 1]) {
-        const { stamp } = await rejection(arrayBufferOf(packedHeader({ ...STAMP, encoding, count: 0x80000000, fields })))
+        const message = arrayBufferOf(packedHeader({ ...STAMP, encoding, count: 0x80000000, fields }))
+        assert.equal(readPackedHeader(message).bodySize, 0x80000000 * 8)
+        const { stamp } = await rejection(message)
         assert.deepEqual(stamp, STAMP)
     }
 })
