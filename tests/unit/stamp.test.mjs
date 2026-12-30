@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { CdrWriter } from '../../src/js/Cdr.js'
-import { stampToMs, readHeaderStampMs, StampTracker } from '../../src/js/stamp.js'
+import { stampToMs, readHeaderStampMs, readStamp, StampTracker } from '../../src/js/stamp.js'
 
 function headered(sec, nanosec) {
     const w = new CdrWriter()
@@ -21,6 +21,10 @@ test('stampToMs is deterministic for identical stamps', () => {
 
 test('readHeaderStampMs reads header.stamp of a CDR message', () => {
     assert.equal(readHeaderStampMs(headered(1790000000, 500000000)), 1790000000500)
+})
+
+test('readStamp gives the stamp as it was published', () => {
+    assert.deepEqual(readStamp(headered(-5, 500000000)), { sec: -5, nanosec: 500000000 })
 })
 
 test('readHeaderStampMs handles stamps past 2038', () => {

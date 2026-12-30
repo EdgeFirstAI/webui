@@ -30,6 +30,15 @@ export function readHeaderStampMs(arrayBuffer) {
 }
 
 /**
+ * Read `header.stamp` from such a message as it is.
+ * @returns {{sec: number, nanosec: number}}
+ */
+export function readStamp(arrayBuffer) {
+    const reader = new CdrReader(new DataView(arrayBuffer))
+    return { sec: reader.uint32() | 0, nanosec: reader.uint32() }
+}
+
+/**
  * Read `header.stamp` in milliseconds and `header.frame_id` from such a message.
  * @returns {{stampMs: number, frameId: string}}
  */
