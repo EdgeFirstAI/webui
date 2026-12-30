@@ -281,6 +281,13 @@
                     <input type="text" id="BACKGROUND_INDEX" value="-1">
                     <div class="comment">-1 = last semantic channel; 0..N = explicit background class index.</div>
                 </div>
+                <div class="form-group">
+                    <label for="CLASS_RADIUS">Class radius</label>
+                    <input type="text" id="CLASS_RADIUS" value="" placeholder="person=0.5" data-testid="fusion-class-radius">
+                    <div class="comment">Radius in metres around each detected object within which LiDAR points take its
+                        class. One label=metres per class, 0.1 to 3.0, separated by commas: person=0.5,chair=0.6. Empty
+                        uses the default; none turns it off. A malformed value stops the service at start-up.</div>
+                </div>
             </details>
 
             <details class="config-section" open>
@@ -458,7 +465,7 @@
         const LATE_FUSION_KEYS = [
             'RUST_LOG', 'RADAR_PCD_TOPIC', 'LIDAR_PCD_TOPIC', 'RADAR_OUTPUT_TOPIC', 'LIDAR_OUTPUT_TOPIC',
             'BBOX3D_SRC', 'BBOX3D_TOPIC', 'VISION_MODEL_TOPIC', 'MODEL_INFO_TOPIC', 'INFO_TOPIC',
-            'MAX_MODEL_AGE', 'BACKGROUND_INDEX', 'MODEL'
+            'MAX_MODEL_AGE', 'BACKGROUND_INDEX', 'CLASS_RADIUS', 'MODEL'
         ];
 
         const ZENOH_KEYS = ['MODE', 'CONNECT', 'LISTEN', 'NO_MULTICAST_SCOUTING', 'TRACY'];
