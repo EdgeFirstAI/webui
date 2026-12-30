@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import StampBuffer from './StampBuffer.js'
 import { NO_CLASS } from './navCodec.js'
-import { decodePackedAsync, readPackedHeader } from './packedCloud.js'
+import { canInflate, decodePackedAsync, isPacked, readPackedHeader } from './packedCloud.js'
 import { findPeople, publishedPeople } from './peopleLabels.js'
 import { personSurface } from './personSurface.js'
 import { PICTURE_REACH_MS } from './pictureReader.js'
@@ -12,6 +12,7 @@ import createReconnectingSocket from './reconnectingSocket.js'
 import { createRoomCache } from './roomCache.js'
 import { createRoomMap, createRoomWatch } from './roomMap.js'
 import { createScanTiming, withTiming } from './scanTiming.js'
+import { plainScanUrl } from './scanTopic.js'
 import { DISCONTINUITY_MS, readHeader, readStamp, stampToMs } from './stamp.js'
 
 // Web Worker that receives whole LiDAR scans, over its own connection or as messages from the page, and answers
@@ -99,14 +100,18 @@ const isBefore = (stampMs, otherMs) => stampMs < otherMs && otherMs - stampMs <=
 /**
  * The worker's handling of messages, without the worker.
  * @param {function(object, ArrayBuffer[]=): void} post Sends a message to the page, with the buffers to transfer.
- * @param {{openSocket?: function(object): {socket: (WebSocket|null), stop: function(): void}, openTiming?: function(object): object,
- *   decode?: function(ArrayBuffer): Promise<object>, cache?: object}} [options] Opens a connection from the options of
+ * @param {{openSocket?: function(object): {socket: (WebSocket|null), reopen: function(): void, stop: function(): void},
+ *   openTiming?: function(object): object, decode?: function(ArrayBuffer): Promise<object>,
+ *   cache?: object}} [options] Opens a connection from the options of
  *   createReconnectingSocket; times it from those of createScanTiming; decodes packed scans as decodePackedAsync; and
  *   a createRoomCache.
  * @returns {function(object): void} Takes a message from the page, a plain object with a `type`; an unknown type is
  *   ignored. Times are header stamps in ms, lengths metres.
  *   `open` {url, device, timing} connects to a point cloud topic of a device in place of any connection before it. With
  *   timing true the address asks for timing, and the page is sent the `timing` of createScanTiming.
+ *   An address of scanUrl asks for packed scans. When the first scan of such a connection is plain, that scan is left out
+ *   and the address is opened at once without packed scans, until that connection is lost. Without canInflate packed
+ *   scans are not asked for.
  *   `message` {buffer, device} is one point cloud message, as from the connection: a PointCloud2, or a packed one.
  *   Each packed scan is confirmed on its connection once it is decoded or rejected. One whose stamp cannot be read
  *   closes the connection, which opens again.
@@ -486,15 +491,34 @@ export function createScanWorker(post, {
         open({ url, device: from, timing: timed = false }) {
             disconnect()
             device = from
+            const plainUrl = plainScanUrl(url)
+            const canPack = plainUrl !== null && canInflate()
+            let asksPacked = canPack
+            let formKnown = false
             const opened = openSocket({
-                url: timed ? withTiming(url) : url,
+                url: () => {
+                    formKnown = false
+                    const address = asksPacked ? url : plainUrl ?? url
+                    return timed ? withTiming(address) : address
+                },
                 label: 'LiDAR scan',
                 onmessage: ({ data }) => {
-                    if (data instanceof ArrayBuffer) receive(data, opened.socket)
-                    else if (typeof data === 'string') timing?.text(data)
+                    if (typeof data === 'string') timing?.text(data)
+                    if (!(data instanceof ArrayBuffer)) return
+                    if (asksPacked && !formKnown && !isPacked(data)) {
+                        asksPacked = false
+                        setState({ connected: false })
+                        opened.reopen()
+                        return
+                    }
+                    formKnown = true
+                    receive(data, opened.socket)
                 },
                 onopen: () => setState({ connected: true, packed: false }),
-                onclose: () => setState({ connected: false }),
+                onclose: () => {
+                    asksPacked = canPack
+                    setState({ connected: false })
+                },
             })
             socket = opened
             if (timed) timing = openTiming({ post, connection: () => opened.socket })

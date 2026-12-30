@@ -9,6 +9,13 @@ export const SCAN_TOPICS = Object.freeze(['fusion/lidar', 'lidar/points'])
 
 const SERVICES = { 'fusion/lidar': 'fusion', 'lidar/points': 'lidarpub' }
 
+const PACKED = 'format=packed'
+
+/** The address of a scan topic's stream without packed scans, null when it does not ask for them. */
+export function plainScanUrl(url) {
+    return url.includes(PACKED) ? url.replace(PACKED, 'compress=false') : null
+}
+
 /**
  * Address of a scan topic's stream, with packed scans asked for.
  * @param {string} topic One of SCAN_TOPICS.
@@ -16,7 +23,7 @@ const SERVICES = { 'fusion/lidar': 'fusion', 'lidar/points': 'lidarpub' }
  * @returns {string} Absolute WebSocket address.
  */
 export function scanUrl(topic, { protocol, host }) {
-    return `${protocol === 'https:' ? 'wss:' : 'ws:'}//${host}/api/rt/${topic}/?format=packed`
+    return `${protocol === 'https:' ? 'wss:' : 'ws:'}//${host}/api/rt/${topic}/?${PACKED}`
 }
 
 /**

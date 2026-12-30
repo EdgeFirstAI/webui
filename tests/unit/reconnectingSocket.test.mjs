@@ -179,3 +179,38 @@ test('each open and each close it did not ask for are reported', () => {
     handle.stop()
     assert.deepEqual(calls, ['open', 'close', 'open'])
 })
+
+test('an address given by a function is asked for at each connection', () => {
+    const { sockets, timers, options } = make()
+    const urls = ['/a', '/b']
+    createReconnectingSocket({ ...options, url: () => urls.shift() })
+    sockets[0].drop()
+    timers.run()
+    assert.deepEqual(sockets.map((s) => s.url), ['/a', '/b'])
+})
+
+test('reopen replaces the socket at once, without onclose or a pending reconnect', () => {
+    const calls = []
+    const { sockets, timers, received, options } = make({ onclose: () => calls.push('close') })
+    const handle = createReconnectingSocket(options)
+    sockets[0].open()
+    handle.reopen()
+    assert.equal(sockets[0].closeCalls, 1)
+    assert.equal(handle.socket, sockets[1])
+    sockets[0].message('late')
+    sockets[0].drop()
+    assert.deepEqual([received, calls, timers.pending.size], [[], [], 0])
+    sockets[1].drop()
+    assert.deepEqual(calls, ['close'])
+    handle.reopen()
+    assert.equal(timers.pending.size, 0)
+    assert.equal(sockets.length, 3)
+})
+
+test('reopen after stop opens nothing', () => {
+    const { sockets, options } = make()
+    const handle = createReconnectingSocket(options)
+    handle.stop()
+    handle.reopen()
+    assert.equal(sockets.length, 1)
+})

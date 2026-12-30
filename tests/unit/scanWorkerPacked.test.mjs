@@ -100,7 +100,7 @@ for (const compressed of [true, false]) {
         })).concat({ x: NaN, y: NaN, z: NaN }, { x: 0, y: 0, z: 0 })
         const [a, b] = [make(), make()]
         for (const { worker } of [a, b]) worker({ type: 'settings', radius: 0.5, personClass: 0 })
-        a.open().onmessage({ data: plain(100, points) })
+        a.open({ url: 'wss://a/fusion/?compress=false' }).onmessage({ data: plain(100, points) })
         b.open().onmessage({ data: packed(100, { points, compressed }) })
         await settled()
         for (const { view } of [a, b]) view(100)
@@ -145,15 +145,120 @@ test('a stamp before 1970 is confirmed as it came', async () => {
     assert.deepEqual(ws.acks, [{ sec: -5, nanosec: 4000000000 }])
 })
 
-test('plain scans on a connection that asked for packed ones are shown and not confirmed', () => {
-    const { open, view, of } = make()
-    const ws = open()
-    ws.onmessage({ data: plain(100) })
-    view(100)
-    assert.equal(of('scan').length, 1)
-    assert.deepEqual(ws.texts, [])
-    assert.deepEqual(of('state').at(-1), { type: 'state', connected: true, packed: false, topicHasReflect: true })
+const PACKED_URL = 'wss://a/fusion/?format=packed'
+const PLAIN_URL = 'wss://a/fusion/?compress=false'
+const urls = (opened) => opened.map((ws) => ws.url)
+
+test('a server that answers with a plain scan is asked once for plain ones, which are shown and not confirmed', () => {
+    const { opened, delays, open, view, of } = make()
+    const first = open()
+    first.onmessage({ data: plain(100) })
+    assert.deepEqual(urls(opened), [PACKED_URL, PLAIN_URL])
+    assert.equal(first.closed, 1)
+    assert.equal(first.onmessage, null)
+    assert.deepEqual(of('arrived'), [])
+    opened[1].onopen()
+    for (const ms of [200, 300]) {
+        opened[1].onmessage({ data: plain(ms) })
+        view(ms)
+    }
+    assert.deepEqual(of('scan').map((s) => s.stampMs), [MS + 200, MS + 300])
+    assert.deepEqual(delays, [])
+    assert.equal(opened.length, 2)
+    assert.deepEqual(opened.flatMap((ws) => ws.texts), [])
+    assert.deepEqual(of('state').map((s) => [s.connected, s.packed, s.topicHasReflect]), [
+        [false, false, false], [true, false, false], [false, false, false], [true, false, false], [true, false, true],
+    ])
 })
+
+test('packed scans are asked for again after a lost connection, with one more connection for each at most', () => {
+    const { opened, delays, open, reconnect } = make()
+    open()
+    for (let turn = 1; turn <= 4; turn++) {
+        opened.at(-1).onmessage({ data: plain(turn * 100) })
+        assert.equal(opened.length, turn * 2)
+        opened.at(-1).onopen()
+        opened.at(-1).onmessage({ data: plain(turn * 100 + 10) })
+        opened.at(-1).drop()
+        assert.equal(opened.length, turn * 2)
+        reconnect()
+    }
+    assert.deepEqual(urls(opened), [...Array(4).fill([PACKED_URL, PLAIN_URL]).flat(), PACKED_URL])
+    assert.deepEqual(delays, [1000, 1000, 1000, 1000])
+})
+
+test('a server that packs after it was updated is asked for nothing else', async () => {
+    const { opened, open, reconnect } = make()
+    open().onmessage({ data: plain(100) })
+    opened[1].onopen()
+    opened[1].drop()
+    const ws = reconnect()
+    ws.onmessage({ data: packed(200) })
+    await settled()
+    assert.deepEqual(ws.acks, [stampOf(200)])
+    assert.equal(opened.length, 3)
+})
+
+test('a plain scan after a packed one, or after a damaged one, keeps the connection', async (t) => {
+    for (const data of [packed(100), packed(100).slice(0, -3)]) {
+        const { opened, open, view, of } = make()
+        const ws = open()
+        await warnings(t, async () => {
+            ws.onmessage({ data })
+            ws.onmessage({ data: plain(200) })
+            await settled()
+        })
+        view(200)
+        assert.equal(of('scan').length, 1)
+        assert.deepEqual(ws.acks, [stampOf(100)])
+        assert.equal(opened.length, 1)
+    }
+})
+
+test('text before the first scan does not decide the form', () => {
+    const { opened, open } = make()
+    const ws = open({ timing: true })
+    ws.onmessage({ data: '{"pong":1,"device_ns":2}' })
+    assert.equal(opened.length, 1)
+    ws.onmessage({ data: plain(100) })
+    assert.deepEqual(urls(opened), [`${PACKED_URL}&timing=true`, `${PLAIN_URL}&timing=true`])
+})
+
+test('a scan of a connection that is given up is not timed, and those of the next are', () => {
+    const { opened, open, timers, of } = make()
+    open({ timing: true }).onmessage({ data: plain(100) })
+    opened[1].onopen()
+    opened[1].onmessage({ data: plain(200) })
+    timers[0]()
+    timers[0]()
+    assert.deepEqual(of('timing').flatMap((m) => m.scans.map((s) => [s.nanosec, s.packed])), [[2e8, false]])
+    assert.deepEqual(opened[1].texts, [{ ping: 5 }, { ping: 5 }])
+})
+
+test('an address without packed scans is kept', () => {
+    const { opened, open } = make()
+    open({ url: PLAIN_URL }).onmessage({ data: plain(100) })
+    assert.deepEqual(urls(opened), [PLAIN_URL])
+})
+
+for (const [what, Missing] of [
+    ['no DecompressionStream', undefined],
+    ['one that does not know the format', class { constructor() { throw new TypeError('format') } }],
+]) {
+    test(`a browser with ${what} asks for plain scans from the start and after a lost connection`, (t) => {
+        const Original = globalThis.DecompressionStream
+        t.after(() => { globalThis.DecompressionStream = Original })
+        globalThis.DecompressionStream = Missing
+        const { opened, open, view, of, reconnect } = make()
+        const ws = open()
+        ws.onmessage({ data: plain(100) })
+        view(100)
+        assert.equal(of('scan').length, 1)
+        ws.drop()
+        reconnect()
+        assert.deepEqual(urls(opened), [PLAIN_URL, PLAIN_URL])
+    })
+}
 
 test('the state says packed from the first packed scan of each connection', async () => {
     const { open, of, reconnect } = make()
@@ -162,9 +267,10 @@ test('the state says packed from the first packed scan of each connection', asyn
     await settled()
     ws.onmessage({ data: plain(200) })
     ws.drop()
-    reconnect().onmessage({ data: plain(300) })
+    reconnect().onmessage({ data: packed(300) })
+    await settled()
     assert.deepEqual(of('state').map((s) => [s.connected, s.packed, s.topicHasReflect]), [
-        [false, false, false], [true, false, false], [true, true, false], [true, true, true], [false, true, true], [true, false, true],
+        [false, false, false], [true, false, false], [true, true, false], [true, true, true], [false, true, true], [true, false, true], [true, true, true],
     ])
 })
 
@@ -335,11 +441,11 @@ test('with timing the address asks for it and each scan is reported with its siz
 
 test('closing or opening again reports what is left and ends the timing of the connection before', () => {
     const { worker, open, timers, opened, of } = make()
-    open({ timing: true }).onmessage({ data: plain(100) })
+    open({ url: PLAIN_URL, timing: true }).onmessage({ data: plain(100) })
     assert.equal(of('timing').length, 0)
     worker({ type: 'close' })
     assert.deepEqual(of('timing').map((m) => m.scans.length), [1])
-    open().onmessage({ data: plain(200) })
+    open({ url: PLAIN_URL }).onmessage({ data: plain(200) })
     timers[0]()
     timers[0]()
     worker({ type: 'close' })

@@ -31,6 +31,18 @@ const INFLATE_STEP = 4096
 
 const rejected = (text, properties) => Object.assign(new RangeError(`packed point cloud: ${text}`), properties)
 
+/** Whether a message starts with the mark of a packed point cloud. */
+export const isPacked = (buffer) => buffer.byteLength >= 4 && new DataView(buffer).getUint32(0) === MAGIC
+
+/** Whether the browser can inflate compressed bodies. */
+export function canInflate() {
+    try {
+        return Boolean(new DecompressionStream('deflate-raw'))
+    } catch {
+        return false
+    }
+}
+
 /**
  * Read the header of a packed point cloud message.
  * @param {ArrayBuffer} buffer
@@ -42,8 +54,8 @@ const rejected = (text, properties) => Object.assign(new RangeError(`packed poin
  *   `stamp` is there when the message reaches that far.
  */
 export function readPackedHeader(buffer) {
+    if (!isPacked(buffer)) return null
     const view = new DataView(buffer)
-    if (buffer.byteLength < 4 || view.getUint32(0) !== MAGIC) return null
     if (buffer.byteLength < STAMP_END) throw rejected('header cut short')
     const stamp = { sec: view.getInt32(8, true), nanosec: view.getUint32(12, true) }
     if (view.getUint8(4) !== VERSION) throw rejected(`version ${view.getUint8(4)}`, { stamp })
