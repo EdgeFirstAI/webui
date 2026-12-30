@@ -114,6 +114,31 @@ for (const compressed of [true, false]) {
     })
 }
 
+test('of a field with several values a point the first is used', async () => {
+    const { worker, open, view, of } = make()
+    worker({ type: 'settings', radius: null, personClass: 0 })
+    const fields = LAYOUTS.fusionReflect.slice(3).map(([name, datatype]) => ({ name, datatype, count: 2 }))
+    const points = [255, 0, 255, 0].map((label, i) => ({ x: 2, y: i / 10, z: 1, vision_class: [label, 0], instance_id: [1, 5], track_id: [7, 9] }))
+    open().onmessage({ data: packed(100, { points, fields }) })
+    await settled()
+    view(100)
+    const [{ labels }] = of('scan')
+    assert.deepEqual([...labels], [0, 1, 0, 1])
+    assert.deepEqual(of('people')[0].people.map(({ id }) => id), [7])
+})
+
+test('a scan whose header is rejected is not said to have arrived', async (t) => {
+    const { open, of } = make()
+    const ws = open()
+    await warnings(t, async () => {
+        ws.onmessage({ data: arrayBufferOf(packedHeader({ version: 9, ...stampOf(100) })) })
+        ws.onmessage({ data: packed(200).slice(0, -3) })
+        await settled()
+    })
+    assert.deepEqual(of('arrived').map((s) => s.stampMs), [MS + 200])
+    assert.deepEqual(ws.acks, [100, 200].map(stampOf))
+})
+
 test('each decoded packed scan is confirmed once', async () => {
     const { open, of } = make()
     const ws = open()
@@ -292,7 +317,7 @@ test('rejected scans whose stamp can be read are confirmed, and the scans after 
         ws.onmessage({ data: packed(300) })
         await settled()
     })
-    assert.deepEqual([...ws.acks].sort((a, b) => a.nanosec - b.nanosec), [100, 200, 300].map(stampOf))
+    assert.deepEqual(ws.acks, [100, 200, 300].map(stampOf))
     assert.equal(ws.closed, 0)
     view(300)
     assert.deepEqual(of('scan').map((s) => s.stampMs), [MS + 300])

@@ -39,7 +39,8 @@ export const arrayBufferOf = (bytes) => Uint8Array.from(bytes).buffer
 /**
  * A packed point cloud message.
  * @param {object} cloud The arguments of packedHeader, with points in place of its count.
- * @param {object[]} cloud.points One object per point: x, y and z in metres, and a number for each field; a missing one is 0.
+ * @param {object[]} cloud.points One object per point: x, y and z in metres, and a number for each field, or an array of
+ *   them for a field with a count over 1; a missing one is 0.
  * @param {{compressed?: boolean}} [options]
  * @returns {ArrayBuffer}
  */
@@ -61,15 +62,18 @@ export function encodePacked({ points, fields = [], stepUm = 2000, ...rest }, { 
         })
         planes.push(coded)
     }
-    for (const { name, datatype } of fields) {
+    for (const { name, datatype, count = 1 } of fields) {
         const width = WIDTHS[datatype]
-        const coded = Buffer.alloc(n * width)
+        const coded = Buffer.alloc(n * width * count)
         points.forEach((point, i) => {
-            const value = Buffer.alloc(8)
-            if (datatype === FLOAT32) value.writeFloatLE(point[name] ?? 0)
-            else if (datatype === FLOAT64) value.writeDoubleLE(point[name] ?? 0)
-            else value.writeInt32LE((point[name] ?? 0) | 0)
-            for (let k = 0; k < width; k++) coded[k * n + i] = value[k]
+            const elements = [point[name] ?? 0].flat()
+            for (let element = 0; element < count; element++) {
+                const value = Buffer.alloc(8)
+                if (datatype === FLOAT32) value.writeFloatLE(elements[element] ?? 0)
+                else if (datatype === FLOAT64) value.writeDoubleLE(elements[element] ?? 0)
+                else value.writeInt32LE((elements[element] ?? 0) | 0)
+                for (let k = 0; k < width; k++) coded[(element * width + k) * n + i] = value[k]
+            }
         })
         planes.push(coded)
     }

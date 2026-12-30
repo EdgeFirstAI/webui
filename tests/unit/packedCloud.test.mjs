@@ -268,6 +268,14 @@ test('a size that the compressed bytes cannot reach is rejected before inflating
     assert.throws(() => decodePacked(arrayBufferOf(packedHeader({ count }))), RangeError)
 })
 
+test('a body size over 32 bits is not taken for a small one', async () => {
+    const fields = [{ name: 'reflect', datatype: UINT8, count: 2 }]
+    for (const encoding of [0, 1]) {
+        const { stamp } = await rejection(arrayBufferOf(packedHeader({ ...STAMP, encoding, count: 0x80000000, fields })))
+        assert.deepEqual(stamp, STAMP)
+    }
+})
+
 test('a body as small as compression can make it is read', async () => {
     const points = Array.from({ length: 1_000_000 }, () => ({ x: 0, y: 0, z: 0 }))
     const header = packedHeader({ encoding: 1, count: points.length })
