@@ -126,7 +126,10 @@ test('every accepted class radius is saved', async () => {
     }
 })
 
-test('a stored class radius that is refused is marked when the page opens', async () => {
+test('a stored class radius that is refused is shown with its reason when the page opens', async () => {
     const page = await openPage({ CLASS_RADIUS: '0.5' })
     assert.match(page.field('CLASS_RADIUS-error').textContent, /has no label/)
+    assert.ok(page.field('CLASS_RADIUS-group').classList.has('invalid'))
+    assert.equal(page.field('late-fusion-vision').open, true)
+    assert.ok(!(await openPage({ CLASS_RADIUS: 'none' })).field('late-fusion-vision').open)
 })

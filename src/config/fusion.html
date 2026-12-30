@@ -304,8 +304,8 @@
                     <input type="text" id="CLASS_RADIUS" value="" placeholder="person=0.5" data-testid="fusion-class-radius" aria-describedby="CLASS_RADIUS-error">
                     <div id="CLASS_RADIUS-error" class="field-error" data-testid="fusion-class-radius-error"></div>
                     <div class="comment">Radius in metres around each detected object within which LiDAR points take its
-                        class. One label=metres per class, 0.1 to 3.0, separated by commas: person=0.5,chair=0.6. Empty
-                        uses the default; none turns it off.</div>
+                        class. One label=metres per class, 0.1 to 3.0, separated by commas: person=0.5,chair=0.6. Classes
+                        not listed have no radius. Empty uses the default; none turns it off.</div>
                 </div>
             </details>
 
@@ -654,7 +654,9 @@
                     updateModelSectionVisibility();
                     syncInputSourceSelect();
                     updateLidarWarning();
-                    checkClassRadius();
+                    if (!checkClassRadius()) {
+                        document.getElementById('late-fusion-vision').open = true;
+                    }
                 })
                 .catch(error => console.error('Error fetching configuration:', error));
 

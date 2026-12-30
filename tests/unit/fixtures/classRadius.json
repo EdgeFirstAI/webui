@@ -42,9 +42,11 @@
     ["person=0.5\n", "\"person=0.5\n\" needs a plain number of metres, for example person=0.5."],
     ["person=0.05", "\"person=0.05\" is outside 0.1 to 3.0 m."],
     ["person=0.0999999999999999", "\"person=0.0999999999999999\" is outside 0.1 to 3.0 m."],
+    ["person=3.01", "\"person=3.01\" is outside 0.1 to 3.0 m."],
     ["person=3.1", "\"person=3.1\" is outside 0.1 to 3.0 m."],
     ["person=0,5", "\"person=0\" is outside 0.1 to 3.0 m."],
     ["person=0.5,PERSON=0.4", "\"PERSON=0.4\" repeats a label."],
+    ["École=1,école=1", "\"école=1\" repeats a label."],
     ["chair=0.6, person=9", "\"person=9\" is outside 0.1 to 3.0 m."]
   ]
 }
