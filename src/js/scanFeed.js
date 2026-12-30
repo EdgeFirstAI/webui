@@ -21,12 +21,14 @@ import { SCAN_TOPICS, scanUrl } from './scanTopic.js'
  * @param {function(): void} options.onRoomCleared Called when the room was emptied, whether or not the scans are shown.
  * @param {function(string, number): void} options.onArrived Called with the topic and stamp of each scan received.
  * @returns {{show: function(): void, hide: function(): void, view: function(object, object): void,
- *   settings: function(object): void, picture: function(object): void, clearRoom: function(): void, topic: string, frameId: (string|null), newestMs: (number|null), shown: boolean}}
+ *   settings: function(object): void, picture: function(object): void, clearRoom: function(): void, saveRoom: function(): void,
+ *   topic: string, frameId: (string|null), newestMs: (number|null), shown: boolean}}
  *   show opens the stream and hide closes it. view({displayMs, frame, floorZ, mapStampMs}, tracks) asks for the
  *   scan at a display time, with the poses from createTfTracks that the worker does not have yet; while the scans are
  *   not shown it only tells the worker where the sensor is. settings takes the fields of the worker's `settings` that
  *   changed. picture hands over a result of createPictureReader's read, before the view that reaches its stamp.
- *   clearRoom empties the room. Before the first show view, picture and clearRoom do nothing.
+ *   clearRoom empties the room and deletes the saved one. saveRoom saves the room now, for a page that is
+ *   hidden or left. Before the first show view, picture, clearRoom and saveRoom do nothing.
  *   frameId is the frame of the newest scan received. newestMs is the stamp of the newest scan received since the
  *   stream was opened, null before one.
  */
@@ -39,6 +41,7 @@ export function createScanFeed({ createWorker, topicWatch, subscribe, location, 
     let unsubscribe = null
     let sentPoses = { tracks: null, frame: null, scanFrame: null, revision: 0 }
     const settings = {}
+    const simulated = `${location.host} simulated`
     const watch = topicWatch?.(open) ?? null
 
     function receive({ data }) {
@@ -76,7 +79,7 @@ export function createScanFeed({ createWorker, topicWatch, subscribe, location, 
             shown = true
             newestMs = null
             if (watch) watch.start()
-            else unsubscribe = subscribe(topic, (buffer) => worker.postMessage({ type: 'message', buffer }, [buffer]))
+            else unsubscribe = subscribe(topic, (buffer) => worker.postMessage({ type: 'message', buffer, device: simulated }, [buffer]))
         },
         hide() {
             if (!shown) return
@@ -111,6 +114,9 @@ export function createScanFeed({ createWorker, topicWatch, subscribe, location, 
         },
         clearRoom() {
             worker?.postMessage({ type: 'clearRoom' })
+        },
+        saveRoom() {
+            worker?.postMessage({ type: 'hidden' })
         },
         get topic() {
             return topic

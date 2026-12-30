@@ -516,6 +516,7 @@ export function createWorld(scene, { seed = 1, footprintWidthM } = {}) {
                 lidarHealth: 0,
                 cameraHealth: 0,
                 imuHealth: 0,
+                mapStamp: { ...firstStamp },
             },
         })
 

@@ -9,6 +9,7 @@ import { createNavState, STATE_KEYS } from '../../src/js/navState.js'
 import { parsePointCloud2 } from '../../src/js/pointcloud2.js'
 import * as THREE from '../../src/js/three.js'
 import { REASON_CODE } from '../../src/js/vocabulary.js'
+import { createIndexedDb, settled } from './fixtures/indexedDb.mjs'
 import { drawnBy, openPage } from './fixtures/page.mjs'
 
 const SCRIPTS = new URL('../../src/js/', import.meta.url)
@@ -463,7 +464,8 @@ const postedOf = (page, type) => page.workers[0].posted.filter((m) => m.type ===
 
 test('the room is read by the 3D view and by nothing else', () => {
     const importers = (name) => readdirSync(SCRIPTS).filter((file) => file.endsWith('.js') && readFileSync(new URL(file, SCRIPTS), 'utf8').includes(`./${name}'`)).sort()
-    assert.deepEqual(importers('roomMap.js'), ['roomLayer.js', 'scanWorker.js'])
+    assert.deepEqual(importers('roomMap.js'), ['roomCache.js', 'roomLayer.js', 'scanWorker.js'])
+    assert.deepEqual(importers('roomCache.js'), ['scanWorker.js'])
     assert.deepEqual(importers('roomLayer.js'), ['nav3d.js'])
     const readers = readdirSync(SCRIPTS).filter((file) => file.endsWith('.js') && /roomCount|onRoom\b/.test(readFileSync(new URL(file, SCRIPTS), 'utf8'))).sort()
     assert.deepEqual(readers, ['layout3d.js', 'nav3d.js', 'scanFeed.js'])
@@ -495,8 +497,9 @@ for (const [name, leave, back] of ABSENCES) {
         leave(page)
         await page.run(4000, { drawing: !page.document.hidden })
         assert.equal(roomCount(page), before)
-        const [first, ...others] = posted.slice(sent)
-        assert.equal(first.type, 'close')
+        const told = page.document.hidden ? ['hidden', 'close'] : ['close']
+        assert.deepEqual(posted.slice(sent, sent + told.length).map(({ type }) => type), told)
+        const others = posted.slice(sent + told.length)
         assert.deepEqual([...new Set(others.map(({ type }) => type))], ['view'])
         const xs = others.flatMap(({ poses }) => poses.map(({ p }) => p[0]))
         assert.ok(xs.at(-1) - xs[0] > 3, `${xs[0]} to ${xs.at(-1)}`)
@@ -670,4 +673,60 @@ test('the controls of the room show with the 3D layout only', async () => {
     choose(page, 'split')
     await page.run(100)
     assert.ok(controls.every((control) => !page.shown(control)))
+})
+
+/** The points of the room each of two visits to a page shows: as the first is hidden, and 700 ms into the second. */
+async function reloaded({ between = () => {}, query = '&scene=room' } = {}) {
+    const storage = createIndexedDb()
+    const first = await open3d({ query: '&scene=room', storage })
+    await first.run(4000)
+    const before = roomCount(first)
+    await between(first, storage)
+    hide(first, true)
+    await first.run(100, { drawing: false })
+    const second = await open3d({ query, storage })
+    await second.run(700)
+    return { before, after: roomCount(second), storage }
+}
+
+test('a page that is loaded again shows the room it had', async () => {
+    const { before, after } = await reloaded()
+    assert.ok(before > 1000)
+    assert.ok(after >= before, `${before} and then ${after}`)
+})
+
+test('a page that is loaded again after Clear room shows only what it sees now', async () => {
+    const { before, after } = await reloaded({ between: (page) => page.get('navigation-button-clear-room').dispatch('click') })
+    assert.ok(after < before * 0.9, `${before} and then ${after}`)
+})
+
+test('the room of a page hidden in another layout is saved', async () => {
+    const { before, after } = await reloaded({ between: (page) => choose(page, 'split') })
+    assert.ok(after >= before, `${before} and then ${after}`)
+})
+
+test('without storage the room of the page fills in as ever', async () => {
+    const { warn } = console
+    console.warn = () => {}
+    try {
+        const page = await open3d({ query: '&scene=room', storage: Object.assign(createIndexedDb(), { fault: 'refused' }) })
+        await page.run(1500)
+        assert.ok(roomCount(page) > 1000)
+    } finally {
+        console.warn = warn
+    }
+})
+
+test('the room is saved as the page is about to be left, and not once more as it goes', async () => {
+    const storage = createIndexedDb()
+    const page = await open3d({ query: '&scene=room', storage })
+    await page.run(2000)
+    globalThis.window.dispatch('beforeunload')
+    assert.equal(storage.writes, 0)
+    await settled()
+    assert.equal(storage.writes, 1)
+    hide(page, true)
+    await page.run(100, { drawing: false })
+    assert.equal(storage.writes, 1)
+    assert.equal([...storage.kept.get('rooms').values()][0].positions.length, roomCount(page) * 3)
 })

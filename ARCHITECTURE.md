@@ -455,6 +455,7 @@ flowchart LR
 | `peopleTrack.js` | The people of each scan and their places between scans | No |
 | `peopleLayer.js` | People's surfaces, points and rings, for the 3D view and for the canvas over the camera | Yes |
 | `roomMap.js` | The room: one coloured point for each 3 cm cell that scans have hit, and when it must be cleared. Run in the worker | No |
+| `roomCache.js` | The room between visits, in the browser's IndexedDB: when it is saved, and when a saved one is used. Run in the worker | No |
 | `roomLayer.js` | The page's copy of the room's points, for the 3D view | Yes |
 | `pictureReader.js` | Reads the video back for the scans, small and within a time budget | No |
 | `scanFeed.js`, `scanTopic.js` | The page's side of the worker; the choice of topic and the address of its stream | No |
@@ -504,11 +505,14 @@ The room is the surfaces that scans have hit since it was last cleared. It is a 
 - **Messages.** The worker sends new and recoloured points as runs of slots. Runs at most 64 slots apart are sent as one, with the unchanged points between them. Each message carries the number of points the page has after it.
 - **Drawing.** The points lie behind the live scan and the marks on the floor. Nothing above the floor is drawn within the label radius of a person on the screen. From level 4 every other point is drawn.
 - **Cleared** by a change of the grid's frame or of the map's start stamp, a pose jump of more than 1 m between two messages, "Clear room", or a restart of the simulated data. While another layout shows or the page is hidden the room stays but does not grow; the worker still gets the poses, so that a jump clears it and a drive does not.
+- **Saved** in the browser's IndexedDB, in the database `edgefirst-navigation`, by the worker: every 10 s while scans are added, when the page is hidden and when it is about to be left. The saved room has the points with their colour and brightness and the cells hit fewer than three times, both in the order they were last hit. It takes 16 bytes a point and 12 bytes a waiting cell, so at most about 31 MB. There is one for each device, the page's `location.host`, and one for the simulated data of that address. Each save replaces the last in one transaction, so a save that is cut short leaves the one before, and with two pages open the last to save is kept whole.
+- **Used again** when the page is loaded and the grid's frame and the map's start stamp are the same as when it was saved, at most a day ago, and only after the next three scans have been compared with it. Compared are the points the room takes that are more than 0.25 m above the floor; at least 65% of them must lie within 6 cm of a point of the saved room. It then takes the place of what the page has gathered meanwhile, and the worker sends it as one run. Otherwise it is deleted without having been shown. An offset of about 10 cm can pass the comparison. "Clear room" and every other clear delete the saved room as well. While the map's start stamp is not known, nothing is saved or used.
+- **Without storage,** because it is blocked, full or fails, the room works as described above and is not kept; the console says so once.
 - **Off** in a frame that moves with the robot, where the controls are disabled and read "Needs odometry". With "Room" switched off no picture is read, nothing is added, and the points are kept.
 
 Reading the video back is timed. When it takes more than 4 ms on average over the last ten times, it is done for every second scan, over 8 ms for every third, and so on. The points do not depend on it. `navDebug.layout3d.pictureReader` has `readMs` and `scansPerRead`.
 
-A room takes about 95 MB in the worker, whatever its number of points, and 20 MB in the page and again on the graphics adapter. The worker allocates its part when the room is first possible: at the first message for a frame fixed to the floor with the floor's height known and "Room" on. The page allocates its part with the first points. If the worker cannot allocate it, there is no room and the scan is shown as before.
+A room takes about 95 MB in the worker, whatever its number of points, and 20 MB in the page and again on the graphics adapter. The worker allocates its part when the room is first possible: at the first message for a frame fixed to the floor with the floor's height known and "Room" on. The page allocates its part with the first points. If the worker cannot allocate it, there is no room and the scan is shown as before. While a saved room is compared the worker holds a second one.
 
 ### Load
 

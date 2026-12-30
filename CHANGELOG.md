@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The room stays on screen in the 3D layout of the Navigation page: surfaces the LiDAR has hit in three scans are kept as points in the camera's colours, soft blue where the camera has not looked, and brighter where they reflect more. People are left out. "Room" hides it and "Clear room" empties it; it is also emptied when the map starts again or the odometry jumps, and holds up to 1.2 million points. It needs a map that is fixed to the floor. The room is a picture: the planner, goals and alerts do not use it. The simulated data gains scenes with a drive through a room, a person walking through one and a jump of the odometry, with walls in the simulated picture.
 
+- The room in the 3D layout of the Navigation page comes back when the page is loaded again. It is saved in the browser every 10 s, when the page is hidden and when it is left, one room for each device, for up to a day. A saved room is used only for the same map and only when the first three scans match it; otherwise it is deleted. "Clear room" deletes the saved room too. Without browser storage the room starts empty, as before. The status of the simulated costmap says when its map began.
+
 ### Changed
 
 - People are red instead of orange in every view of the Navigation page.

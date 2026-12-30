@@ -1,7 +1,9 @@
 // Copyright (C) 2025 Au-Zone Technologies Inc. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 import { readFileSync } from 'node:fs'
+import { createRoomCache } from '../../../src/js/roomCache.js'
 import { createScanWorker } from '../../../src/js/scanWorker.js'
+import { createIndexedDb } from './indexedDb.mjs'
 import * as THREE from '../../../src/js/three.js'
 
 // Enough of a browser to run navigation.js on navigation.html with the simulated source.
@@ -201,11 +203,12 @@ export function drawnBy(draw) {
  * @param {Object<string, string>} [options.stored] Contents of the local storage.
  * @param {'fake'|'none'|'throws'} [options.webgl] What the canvases give for `webgl2`; 'throws' is for the 3D one only.
  * @param {boolean} [options.workerThrows] Whether a Worker cannot be made.
+ * @param {IDBFactory} [options.storage] What the page's worker keeps rooms in.
  * @returns {Promise<object>} `run(ms)` lets time pass with a frame each 16 ms, `get(testId)` finds an element,
  *   `shown(element)` tells whether it is displayed, `requests` are the source's requests, `workers` the workers made
  *   and `debug` the page's navDebug.
  */
-export async function openPage({ query = '', stored = {}, webgl = 'fake', workerThrows = false } = {}) {
+export async function openPage({ query = '', stored = {}, webgl = 'fake', workerThrows = false, storage: rooms = createIndexedDb() } = {}) {
     const [, css] = HTML.match(/<style>([\s\S]*?)<\/style>/)
     const body = parse(HTML.slice(HTML.indexOf('<body>') + 6, HTML.indexOf('</body>')).replace(/<script[\s\S]*?<\/script>/g, ''))
     const rules = hidingRules(css)
@@ -240,7 +243,10 @@ export async function openPage({ query = '', stored = {}, webgl = 'fake', worker
         constructor() {
             if (workerThrows) throw new Error('no worker')
             this.posted = []
-            this.handle = createScanWorker((data) => this.onmessage({ data }), { openSocket: () => ({ stop() {} }) })
+            this.handle = createScanWorker((data) => this.onmessage({ data }), {
+                openSocket: () => ({ stop() {} }),
+                cache: createRoomCache({ storage: () => rooms }),
+            })
             workers.push(this)
         }
         postMessage(message) {

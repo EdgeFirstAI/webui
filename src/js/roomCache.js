@@ -1,0 +1,180 @@
+// Copyright (C) 2025 Au-Zone Technologies Inc. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+import { createRoomMap } from './roomMap.js'
+
+// The room of each device, kept in IndexedDB between visits. No DOM or three.js dependency.
+
+const DATABASE = 'edgefirst-navigation'
+const STORE = 'rooms'
+/** Of a saved room; one with another number is dropped. */
+const FORMAT = 1
+/** Time between two saves, ms. */
+const SAVE_EVERY_MS = 10_000
+/** How long a saved room can be used, ms. */
+const KEPT_MS = 24 * 60 * 60 * 1000
+/** Scans compared with a saved room before it is given. */
+const SCANS_COMPARED = 3
+/** Share of their points that must match it. */
+const LEAST_MATCHED = 0.65
+
+function answerOf(request) {
+    return new Promise((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result)
+        request.onerror = () => reject(request.error)
+    })
+}
+
+/**
+ * The saved room of a device: one for each device, for one frame and one map.
+ * @param {{storage?: function(): IDBFactory, now?: function(): number, createRoom?: function(object=): object}} [options]
+ *   Gives the browser's storage; the time in ms; and createRoomMap, or one like it.
+ * @returns {{follow: function({device: (string|null), frame: (string|null), mapStamp: (number|null)}): void,
+ *   compare: function(object): (object|null), save: function(object, {now: boolean}=): boolean, clear: function(): void,
+ *   moved: function(): void}}
+ *   follow says which device the scans come from, the name of the grid's frame and the stamp the map began at; null for
+ *   one that is not known keeps the last. Once all are known the device's saved room is loaded, once. It is deleted when
+ *   it belongs to another frame or map, is more than KEPT_MS old or cannot be used.
+ *   compare takes a scan as createRoomMap's add does. With the SCANS_COMPARED-th scan after the loading it gives the
+ *   saved room, or deletes it when less than LEAST_MATCHED of the points compared match it. null otherwise.
+ *   save stores a createRoomMap, in place of the device's saved room, when the last one was SAVE_EVERY_MS ago or `now` is
+ *   true, and gives whether it did. Nothing is saved until the saved room was given or dropped, or while another save is
+ *   on its way. A save that fails leaves the saved room as it was, and is the last.
+ *   clear deletes the saved room, and gives up the one that is loaded or compared. moved does the same, but nothing
+ *   before the loading has begun.
+ *   Without storage nothing is given or saved. Failures are said on the console.
+ */
+export function createRoomCache({ storage = () => globalThis.indexedDB, now = Date.now, createRoom = createRoomMap } = {}) {
+    const place = { device: null, frame: null, mapStamp: null }
+    let database = null
+    let stage = 'waiting'
+    let saved = null
+    let compared = { scans: 0, points: 0, matched: 0 }
+    let savedMs = null
+    let saving = false
+    let failed = false
+    let removeLater = false
+
+    async function open() {
+        const factory = storage()
+        if (!factory) throw new Error('no IndexedDB')
+        const request = factory.open(DATABASE, 1)
+        request.onupgradeneeded = () => request.result.createObjectStore(STORE, { keyPath: 'device' })
+        return answerOf(request)
+    }
+
+    function opened() {
+        database ??= open()
+        return database
+    }
+
+    /** Do one thing to the store and wait until it is kept. */
+    async function access(mode, act) {
+        const transaction = (await opened()).transaction(STORE, mode)
+        const done = new Promise((resolve, reject) => {
+            transaction.oncomplete = resolve
+            transaction.onabort = () => reject(transaction.error)
+        })
+        const [result] = await Promise.all([answerOf(act(transaction.objectStore(STORE))), done])
+        return result
+    }
+
+    function fail(error) {
+        if (!failed) console.warn('The room is not kept across reloads:', error?.message ?? error)
+        failed = true
+    }
+
+    function settle() {
+        stage = 'settled'
+        saved = null
+        savedMs = now()
+    }
+
+    function remove() {
+        access('readwrite', (store) => store.delete(place.device)).catch(fail)
+    }
+
+    function isUsable(record) {
+        return record.format === FORMAT && record.frame === place.frame && record.mapStamp === place.mapStamp
+            && Math.abs(now() - record.savedMs) <= KEPT_MS
+    }
+
+    async function load() {
+        stage = 'loading'
+        try {
+            await opened()
+        } catch (error) {
+            fail(error)
+            settle()
+            return
+        }
+        let record
+        try {
+            record = await access('readonly', (store) => store.get(place.device))
+            if (stage !== 'loading') return
+            if (record && isUsable(record)) {
+                saved = createRoom({ saved: record })
+                stage = 'comparing'
+                return
+            }
+        } catch (error) {
+            if (stage !== 'loading') return
+            console.warn('The saved room cannot be used:', error?.message ?? error)
+            record = error
+        }
+        settle()
+        if (record) remove()
+    }
+
+    async function store(room) {
+        saving = true
+        try {
+            const record = { ...place, format: FORMAT, savedMs, ...room.save() }
+            await access('readwrite', (kept) => kept.put(record))
+        } catch (error) {
+            fail(error)
+        }
+        saving = false
+    }
+
+    function clear() {
+        settle()
+        if (place.device === null) removeLater = true
+        else remove()
+    }
+
+    return {
+        follow({ device, frame, mapStamp }) {
+            place.device = device ?? place.device
+            place.frame = frame ?? place.frame
+            place.mapStamp = mapStamp ?? place.mapStamp
+            if (removeLater && place.device !== null) {
+                removeLater = false
+                remove()
+            }
+            if (stage === 'waiting' && Object.values(place).every((part) => part !== null)) load()
+        },
+        compare(scan) {
+            if (stage !== 'comparing') return null
+            const { compared: points, matched } = saved.compare(scan)
+            compared = { scans: compared.scans + 1, points: compared.points + points, matched: compared.matched + matched }
+            if (compared.scans < SCANS_COMPARED) return null
+            const room = saved
+            settle()
+            if (compared.points > 0 && compared.matched >= LEAST_MATCHED * compared.points) return room
+            remove()
+            return null
+        },
+        save(room, { now: atOnce = false } = {}) {
+            if (stage !== 'settled' || saving || failed) return false
+            if (Object.values(place).some((part) => part === null)) return false
+            if (!atOnce && Math.abs(now() - savedMs) < SAVE_EVERY_MS) return false
+            savedMs = now()
+            store(room)
+            return true
+        },
+        clear,
+        moved() {
+            if (stage !== 'waiting') clear()
+        },
+    }
+}

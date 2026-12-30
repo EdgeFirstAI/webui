@@ -267,3 +267,129 @@ test('samples taken before are not taken for a jump, unless the clock went back'
     assert.equal(watch({ ...VIEW, poses: [sample(1000, 0), sample(9000, 1.8)] }), null)
     assert.equal(watch({ ...VIEW, displayMs: 100, poses: [sample(100, 0)] })?.reason, 'poseJump')
 })
+
+const at = (i) => [2 + i * 0.03 + 0.01, 0.01, 1.01]
+const placesOf = (room) => room.takeRuns().flatMap(({ positions }) => Array.from({ length: positions.length / 3 }, (_, i) => Math.floor((positions[i * 3] - 2) / 0.03)))
+
+test('a room made from a saved one has its points, colours and brightness', () => {
+    const room = small()
+    addTimes(room, 3, [at(0), at(1)], { reflect: [40, 90] }, picture([200, 100, 50]))
+    const again = createRoomMap({ capacity: 8, waiting: 32, saved: room.save() })
+    assert.equal(again.count, 2)
+    const [run, ...others] = again.takeRuns()
+    assert.equal(others.length, 0)
+    assert.deepEqual([run.first, run.count], [0, 2])
+    assert.deepEqual([...run.positions], [...Float32Array.from([...at(0), ...at(1)])])
+    assert.deepEqual([...run.colors], [200, 100, 50, 40, 200, 100, 50, 90])
+    addTimes(again, 3, [at(0)])
+    assert.equal(again.count, 2)
+})
+
+test('a room made from a saved one replaces the point hit longest ago first', () => {
+    const room = small(3)
+    addTimes(room, 3, [at(0), at(1), at(2)])
+    room.add(scanOf([at(0)]))
+    const again = createRoomMap({ capacity: 3, waiting: 32, saved: room.save() })
+    again.takeRuns()
+    addTimes(again, 3, [at(5)])
+    addTimes(again, 3, [at(6)])
+    assert.deepEqual(placesOf(createRoomMap({ capacity: 3, waiting: 32, saved: again.save() })), [0, 5, 6])
+})
+
+test('cells keep the scans that hit them and their colour in a saved room', () => {
+    const room = small()
+    addTimes(room, 2, [at(0)], {}, picture([200, 100, 50]))
+    room.add(scanOf([at(1)]))
+    const again = createRoomMap({ capacity: 8, waiting: 32, saved: room.save() })
+    assert.equal(again.count, 0)
+    assert.equal(again.empty, false)
+    again.add(scanOf([at(0), at(1)], { reflect: [70, 70] }))
+    assert.equal(again.count, 1)
+    assert.deepEqual(colorOf(again), [200, 100, 50, 70])
+    again.add(scanOf([at(1)]))
+    assert.equal(again.count, 2)
+})
+
+test('of the cells in a saved room the one hit longest ago is forgotten first', () => {
+    const room = createRoomMap({ capacity: 8, waiting: 2 })
+    addTimes(room, 2, [at(0)])
+    addTimes(room, 2, [at(1)])
+    room.add(scanOf([at(5)]))
+    const again = createRoomMap({ capacity: 8, waiting: 2, saved: room.save() })
+    again.add(scanOf([at(6)]))
+    again.add(scanOf([at(5)]))
+    again.add(scanOf([at(5)]))
+    assert.deepEqual(placesOf(again), [5])
+})
+
+test('a saved room holds what is there and nothing more', () => {
+    const room = small()
+    addTimes(room, 3, [at(0)])
+    room.add(scanOf([at(1)]))
+    const { positions, colors, cells, hits } = room.save()
+    assert.deepEqual([positions, colors, cells, hits].map((array) => array.buffer.byteLength), [12, 4, 8, 4])
+    room.clear()
+    assert.deepEqual(Object.values(room.save()).map((array) => array.length), [0, 0, 0, 0])
+})
+
+test('saving leaves the room as it is', () => {
+    const room = small()
+    addTimes(room, 3, [at(0)])
+    room.save()
+    room.add(scanOf([at(0), at(1)]))
+    assert.equal(room.count, 1)
+    assert.deepEqual(placesOf(room), [0])
+})
+
+test('a saved room that is not whole is refused', () => {
+    const room = small()
+    addTimes(room, 3, [at(0), at(1)])
+    room.add(scanOf([at(2)]))
+    const saved = room.save()
+    const make = (change) => () => createRoomMap({ capacity: 8, waiting: 32, saved: { ...saved, ...change } })
+    make({})()
+    for (const [name, change] of Object.entries({
+        'short colours': { colors: saved.colors.slice(4) },
+        'half a point': { positions: saved.positions.slice(1) },
+        'short hits': { hits: new Uint8Array(0) },
+        'no cells': { cells: undefined },
+        'a point nowhere': { positions: saved.positions.map(() => NaN) },
+        'a point twice': { positions: Float32Array.from([...at(0), ...at(0)]) },
+        'a cell twice': { cells: Float64Array.from([saved.cells[0], saved.cells[0]]), hits: new Uint8Array(8).fill(1) },
+        'too many points': { positions: new Float32Array(27), colors: new Uint8Array(36) },
+        'too many cells': { cells: Float64Array.from({ length: 33 }, (_, i) => i), hits: new Uint8Array(132) },
+    })) assert.throws(make(change), RangeError, name)
+})
+
+test('a scan is compared by its points more than 25 cm above the floor that a room takes', () => {
+    const room = small(16)
+    addTimes(room, 3, [[3.01, 0.01, 0.9]])
+    const wall = [3.01, 0.01, 0.9]
+    assert.deepEqual(room.compare(scanOf([wall, [3.01, 1.01, 0.9]])), { compared: 2, matched: 1 })
+    assert.deepEqual(room.compare(scanOf([[5, 0, 0.24], [5, 0, 0.26]])), { compared: 1, matched: 0 })
+    assert.deepEqual(room.compare(scanOf([[5, 0, 1.24], [5, 0, 1.26]], { floorZ: 1 })), { compared: 1, matched: 0 })
+    assert.deepEqual(room.compare(scanOf([[5, 0, 2.54], [5, 0, 2.56]])), { compared: 1, matched: 0 })
+    assert.deepEqual(room.compare(scanOf([[0.74, 0, 1], [0.76, 0, 1]])), { compared: 1, matched: 0 })
+    assert.deepEqual(room.compare(scanOf([wall, wall], { people: [0] })), { compared: 1, matched: 1 })
+})
+
+test('a point matches within 6 cm of a point of the room, in every direction', () => {
+    const place = [3.001, 0.029, 1.015]
+    const room = small()
+    addTimes(room, 3, [place])
+    for (const [dx, dy, dz] of [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 0], [1, 1, 1], [-1, 1, -1], [0, -1, 1]]) {
+        for (const side of [1, -1]) {
+            for (const [metres, matched] of [[0.058, 1], [0.062, 0]]) {
+                const share = (side * metres) / Math.hypot(dx, dy, dz)
+                const point = [place[0] + dx * share, place[1] + dy * share, place[2] + dz * share]
+                assert.equal(room.compare(scanOf([point])).matched, matched, `${metres} m along ${[dx, dy, dz]}`)
+            }
+        }
+    }
+})
+
+test('cells without a point do not count as the room when a scan is compared', () => {
+    const room = small()
+    addTimes(room, 2, [WALL])
+    assert.deepEqual(room.compare(scanOf([WALL])), { compared: 1, matched: 0 })
+})

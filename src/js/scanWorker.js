@@ -8,6 +8,7 @@ import { PICTURE_REACH_MS } from './pictureReader.js'
 import { parsePointCloud2, readField } from './pointcloud2.js'
 import { CARRY_MS, applyPose, createPoseTrack, isFixedFrame } from './poseTrack.js'
 import createReconnectingSocket from './reconnectingSocket.js'
+import { createRoomCache } from './roomCache.js'
 import { createRoomMap, createRoomWatch } from './roomMap.js'
 import { DISCONTINUITY_MS, readHeader } from './stamp.js'
 
@@ -73,12 +74,12 @@ const isBefore = (stampMs, otherMs) => stampMs < otherMs && otherMs - stampMs <=
 /**
  * The worker's handling of messages, without the worker.
  * @param {function(object, ArrayBuffer[]=): void} post Sends a message to the page, with the buffers to transfer.
- * @param {{openSocket?: function(object): {stop: function(): void}}} [options] Opens a connection from the
- *   options of createReconnectingSocket.
+ * @param {{openSocket?: function(object): {stop: function(): void}, cache?: object}} [options] Opens a connection from
+ *   the options of createReconnectingSocket; and a createRoomCache.
  * @returns {function(object): void} Takes a message from the page, a plain object with a `type`; an unknown type is
  *   ignored. Times are header stamps in ms, lengths metres.
- *   `open` {url} connects to a point cloud topic in place of any connection before it.
- *   `message` {buffer} is one point cloud message, as from the connection.
+ *   `open` {url, device} connects to a point cloud topic of a device in place of any connection before it.
+ *   `message` {buffer, device} is one point cloud message, as from the connection.
  *   `view` {displayMs, frame, floorZ, mapStamp, poses} asks for the scan at a time in the grid's frame; floorZ is the
  *   height of the floor there and mapStamp the stamp the map began at, null when unknown, and poses are new samples
  *   `{stampMs, p, q}` of the scan's frame in the grid's frame.
@@ -87,7 +88,8 @@ const isBefore = (stampMs, otherMs) => stampMs < otherMs && otherMs - stampMs <=
  *   scan to show is sent again. `room` false stops adding to the room of createRoomMap.
  *   `frame` {stampMs, width, height, pixels, calibration} is a picture of the camera, as createCameraView takes it, for
  *   the scans at most PICTURE_REACH_MS from its stamp; it comes before the `view` that reaches them.
- *   `clearRoom` empties the room.
+ *   `clearRoom` empties the room and deletes the saved one.
+ *   `hidden` saves the room.
  *   `close` ends the connection and drops the scans. The room stays.
  *   The page is sent `arrived` {stampMs, frameId} for each scan received, `scan` {stampMs, positions, count, labels}
  *   when the scan to show changes, x, y and z of each point in the grid's frame and its person's place in `people`
@@ -102,12 +104,13 @@ const isBefore = (stampMs, otherMs) => stampMs < otherMs && otherMs - stampMs <=
  *   or any point with a class while `personClass` is null, while the frame is fixed to the floor and the floor's height
  *   is known. After the scan the page is sent `room` {first, count, positions, colors, total} for each run of takeRuns,
  *   total being the points of the room the page has after that message. It is sent `roomCleared` {reason} when the room
- *   was emptied: `button` for `clearRoom`, or a reason of createRoomWatch, after which scans from before its fromMs are
- *   not added.
+ *   was emptied: `button` for `clearRoom`, a reason of createRoomWatch, after which scans from before its fromMs are
+ *   not added, or `saved` when the saved room of the cache takes its place, which follows in `room` messages. The room is
+ *   saved while scans are added to it, as often as the cache does.
  *   The scan to show is the newest at or before the display time that has a pose no more than CARRY_MS from a
  *   sample; in a frame that moves with the robot any pose will do.
  */
-export function createScanWorker(post, { openSocket = createReconnectingSocket } = {}) {
+export function createScanWorker(post, { openSocket = createReconnectingSocket, cache = createRoomCache() } = {}) {
     const scans = new StampBuffer({ capacity: SCANS_KEPT })
     const poses = createPoseTrack()
     const pictures = new StampBuffer({ capacity: PICTURES_KEPT })
@@ -116,6 +119,9 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
     let room = null
     let roomFailed = false
     let roomFromMs = -Infinity
+    /** Whether scans were added to the room since it was saved. */
+    let unsaved = false
+    let device = null
     let state = { connected: false, packed: false, topicHasReflect: false }
     let stateSent = false
     let warned = false
@@ -267,10 +273,22 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
 
     function clearRoom(reason, fromMs) {
         roomFromMs = fromMs
+        unsaved = false
         if (!room || room.empty) return
         room.clear()
         roomSent = 0
         post({ type: 'roomCleared', reason })
+    }
+
+    function takeSaved(saved) {
+        room = saved
+        if (roomSent === 0) return
+        roomSent = 0
+        post({ type: 'roomCleared', reason: 'saved' })
+    }
+
+    function saveRoom(options) {
+        if (unsaved && cache.save(room, options)) unsaved = false
     }
 
     function pictureFor(stampMs) {
@@ -301,7 +319,11 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
             value.inRoom = true
             if (!people) continue
             const { count, ranges, reflect } = value
-            room.add({ count, positions, ranges, reflect, people, floorZ }, pictureFor(stampMs))
+            const scan = { count, positions, ranges, reflect, people, floorZ }
+            const saved = cache.compare(scan)
+            if (saved) takeSaved(saved)
+            room.add(scan, pictureFor(stampMs))
+            unsaved = true
         }
     }
 
@@ -339,8 +361,9 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
     }
 
     const handlers = {
-        open({ url }) {
+        open({ url, device: from }) {
             disconnect()
+            device = from
             socket = openSocket({
                 url,
                 label: 'LiDAR scan',
@@ -352,12 +375,16 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
             })
             setState({ connected: false, packed: false, topicHasReflect: false })
         },
-        message({ buffer }) {
+        message({ buffer, device: from }) {
+            device = from ?? device
             receive(buffer)
         },
         view(view) {
             const cleared = watchRoom(view)
-            if (cleared) clearRoom(cleared.reason, cleared.fromMs)
+            if (cleared) {
+                clearRoom(cleared.reason, cleared.fromMs)
+                cache.moved()
+            }
             if (view.frame !== frame) {
                 frame = view.frame
                 poses.clear()
@@ -367,16 +394,22 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
             if ((view.floorZ === null) !== (floorZ === null)) forget()
             floorZ = view.floorZ
             for (const { stampMs, p, q } of view.poses) poses.push(stampMs, { p, q })
+            if (roomOpen()) cache.follow({ device, frame, mapStamp: view.mapStamp })
             addToRoom(view.displayMs)
             show(view.displayMs)
             prepareNext()
             sendRoom()
+            saveRoom()
         },
         frame({ stampMs, ...picture }) {
             pictures.push(stampMs, picture)
         },
         clearRoom() {
             clearRoom('button', roomFromMs)
+            cache.clear()
+        },
+        hidden() {
+            saveRoom({ now: true })
         },
         settings(changed) {
             const now = { ...settings, ...changed }
