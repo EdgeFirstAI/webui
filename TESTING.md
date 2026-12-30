@@ -371,7 +371,7 @@ node --test "tests/unit/*.test.mjs"
 
 `pointLayer.js`, `lidarOverlay.js`, `routeLayer.js` and `routeOverlay.js` import Three.js, which loads in Node.js without a browser; their tests check the buffers, the uniforms, the matrices and the pixels the points land on, not the shaders. `tests/unit/fixtures/pointCloud.mjs` encodes PointCloud2 messages for them.
 
-`tests/unit/fixtures/packed/` holds point clouds as published (`.cdr`) and packed (`.packed`, `.deflated.packed`), the same files as in WebSRV's tests. `packedCloud.test.mjs` decodes them and checks them against `SHA256SUMS`; don't change them on one side only. `tests/unit/fixtures/packedCloud.mjs` packs other clouds for the tests.
+`tests/unit/fixtures/packed/` holds point clouds as published (`.cdr`) and packed (`.packed`, `.deflated.packed`), the same files as in WebSRV's tests. `packedCloud.test.mjs` decodes them and checks them against `SHA256SUMS`; don't change them on one side only. Two of its tests need a Node.js that rejects bytes after a compressed stream, as browsers do, and are skipped on Node.js 22. `tests/unit/fixtures/packedCloud.mjs` packs other clouds for the tests.
 
 `tests/unit/navigationPage.test.mjs` runs `navigation.js` on `navigation.html` with simulated data, in the stand-in for a browser in `tests/unit/fixtures/page.mjs`. It checks the notes, the controls, the scan stream and the modules loaded, not the images.
 
