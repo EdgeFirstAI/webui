@@ -133,3 +133,52 @@ test('a stored class radius that is refused is shown with its reason when the pa
     assert.equal(page.field('late-fusion-vision').open, true)
     assert.ok(!(await openPage({ CLASS_RADIUS: 'none' })).field('late-fusion-vision').open)
 })
+
+const themeCss = readFileSync(new URL('../../src/css/theme.css', import.meta.url), 'utf8')
+const pageCss = html.match(/<style>([\s\S]*?)<\/style>/)[1]
+const DARK_QUERY = '(prefers-color-scheme: dark)'
+
+/** The style rules of a sheet in order, each with its selector, declarations and media query. */
+function styleRules(css, media = '') {
+    const rules = []
+    const text = css.replace(/\/\*[\s\S]*?\*\//g, '')
+    for (const [, selector, body] of text.matchAll(/([^{}]+)\{((?:[^{}]|\{[^{}]*\})*)\}/g)) {
+        if (selector.trim().startsWith('@media')) rules.push(...styleRules(body, selector.trim().slice(6).trim()))
+        else rules.push({ selector: selector.trim(), body, media })
+    }
+    return rules
+}
+
+/** The last value of a property among the rules with one of the selectors, with its variables replaced. */
+function themedValue(css, selectors, property, theme) {
+    const root = { light: [':root'], dark: [':root', '[data-theme="dark"]'], 'auto dark': [':root', '[data-theme="auto"]'] }[theme]
+    const applies = (rule) => rule.media === '' || (theme === 'auto dark' && rule.media === DARK_QUERY)
+    const wanted = [...selectors, ...selectors.flatMap((s) => root.slice(1).map((r) => `${r} ${s}`))]
+    let value
+    for (const rule of styleRules(css).filter((r) => applies(r) && wanted.includes(r.selector))) {
+        value = rule.body.match(new RegExp(`(?:^|[;\\s])${property}:\\s*([^;]+)`))?.[1].trim() ?? value
+    }
+    return value?.replace(/var\((--[\w-]+)\)/g, (_, name) => themedValue(themeCss, root, name, theme))
+}
+
+function luminance(hex) {
+    const [r, g, b] = hex.match(/[0-9a-f]{2}/gi).map((h) => parseInt(h, 16) / 255)
+        .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+function contrast(a, b) {
+    const [low, high] = [luminance(a), luminance(b)].sort((x, y) => x - y)
+    return (high + 0.05) / (low + 0.05)
+}
+
+for (const theme of ['light', 'dark', 'auto dark']) {
+    test(`the reason for a refused class radius has a contrast of at least 4.5 in the ${theme} theme`, () => {
+        const text = themedValue(pageCss, ['.field-error'], 'color', theme)
+        const background = themedValue(pageCss, ['details.config-section'], 'background', theme)
+        assert.match(text, /^#[0-9a-f]{6}$/i)
+        assert.match(background, /^#[0-9a-f]{6}$/i)
+        const ratio = contrast(text, background)
+        assert.ok(ratio >= 4.5, `${text} on ${background} is ${ratio.toFixed(2)}:1`)
+    })
+}

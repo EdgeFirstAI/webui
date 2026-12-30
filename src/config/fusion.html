@@ -107,9 +107,19 @@
         }
 
         .field-error {
-            color: #ef4444;
+            color: #dc2626;
             font-size: 14px;
             margin-top: 6px;
+        }
+
+        [data-theme="dark"] .field-error {
+            color: var(--color-status-error);
+        }
+
+        @media (prefers-color-scheme: dark) {
+            [data-theme="auto"] .field-error {
+                color: var(--color-status-error);
+            }
         }
 
         .field-error:empty {
