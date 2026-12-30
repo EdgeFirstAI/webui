@@ -26,7 +26,7 @@ test('defaults when storage is empty', () => {
     assert.deepEqual(LAYOUTS, ['split', 'tabs', 'inset', '3d'])
     assert.deepEqual(loadNavSettings(memoryStorage()), DEFAULT_NAV_SETTINGS)
     assert.deepEqual(DEFAULT_NAV_SETTINGS, {
-        layout: 'split',
+        layout: '3d',
         tab: 'path',
         layers: {
             obstacles: true, plan: true, corridor: false, goal: true, footprint: true, wedge: true,
@@ -39,9 +39,11 @@ test('defaults when storage is empty', () => {
     })
 })
 
-test('unknown layout falls back to split', () => {
-    assert.equal(normalizeNavSettings({ layout: 'grid' }).layout, 'split')
-    assert.equal(normalizeNavSettings({ layout: 7 }).layout, 'split')
+test('a saved layout is kept and an unknown one becomes 3d', () => {
+    assert.equal(normalizeNavSettings({ layout: 'grid' }).layout, '3d')
+    assert.equal(normalizeNavSettings({ layout: 7 }).layout, '3d')
+    assert.equal(normalizeNavSettings('{"layout":"split"}').layout, 'split')
+    assert.equal(normalizeNavSettings('{"layout":"tabs"}').layout, 'tabs')
     assert.equal(normalizeNavSettings('{"layout":"inset"}').layout, 'inset')
     assert.equal(normalizeNavSettings('{"layout":"3d"}').layout, '3d')
     assert.deepEqual(normalizeNavSettings('not json'), DEFAULT_NAV_SETTINGS)

@@ -13,7 +13,7 @@ const TABS = ['path', 'map']
  * Default settings. `wedgeRangeM: null` means as far as the grid corner farthest from the module; angles in degrees, lengths in metres.
  */
 export const DEFAULT_NAV_SETTINGS = Object.freeze({
-    layout: 'split',
+    layout: '3d',
     tab: 'path',
     layers: Object.freeze({
         obstacles: true,
