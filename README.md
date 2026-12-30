@@ -54,7 +54,7 @@ git clone https://github.com/EdgeFirstAI/webui.git
 # Copy to device or serve with WebSRV locally
 ```
 
-The Navigation page runs without a device on simulated data. Serve `src/` with any static file server and open `/navigation.html?source=mock`. The page opens in the layout that was last chosen in the browser, and in the 3D view when none was; `&layout=` with `3d`, `split`, `tabs` or `inset` opens another:
+The Navigation page runs without a device on simulated data. Serve `src/` with any static file server and open `/navigation.html?source=mock`. The page opens in the layout saved in the browser, and in the 3D view when none is saved; `&layout=` with `3d`, `split`, `tabs` or `inset` opens another:
 
 ```bash
 cd src && python3 -m http.server 8000 --bind 127.0.0.1
