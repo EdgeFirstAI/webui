@@ -6,9 +6,19 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 
+import { classRadiusError } from '../../src/js/classRadius.js'
+
 const html = readFileSync(new URL('../../src/config/fusion.html', import.meta.url), 'utf8')
+const { accepted, refused } = JSON.parse(readFileSync(new URL('./fixtures/classRadius.json', import.meta.url), 'utf8'))
 const settled = () => new Promise((resolve) => setImmediate(resolve))
 const attribute = (tag, name) => tag.match(new RegExp(`\\s${name}="([^"]*)"`))?.[1]
+
+class ClassList extends Set {
+    toggle(name, on) {
+        if (on) this.add(name)
+        else this.delete(name)
+    }
+}
 
 /** Stand-ins for the page's elements that have an id, with the value each control starts with. */
 function pageElements() {
@@ -22,7 +32,9 @@ function pageElements() {
             placeholder: attribute(tag, 'placeholder') ?? '',
             options: [],
             style: {},
-            classList: { toggle() {} },
+            textContent: '',
+            classList: new ClassList(),
+            focus() {},
             listeners: {},
             addEventListener(type, listener) { this.listeners[type] = listener },
             appendChild(option) { this.options.push(option) },
@@ -36,7 +48,7 @@ async function openPage(stored) {
     const elements = pageElements()
     const saved = []
     const ready = []
-    const window = { addEventListener() {}, showToast() {} }
+    const window = { addEventListener() {}, showToast() {}, classRadiusError }
     const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join('\n')
     vm.runInNewContext(script, {
         window,
@@ -57,9 +69,10 @@ async function openPage(stored) {
     return {
         field: (id) => elements.get(id),
         async save() {
+            const before = saved.length
             elements.get('saveConfig').listeners.click()
             await settled()
-            return saved.at(-1)
+            return saved[before]
         },
     }
 }
@@ -86,4 +99,34 @@ test('an edited class radius is saved without the spaces around it', async () =>
         page.field('CLASS_RADIUS').value = typed
         assert.equal((await page.save()).values.CLASS_RADIUS, expected)
     }
+})
+
+test('a refused class radius is not saved and its reason is shown until it is corrected', async () => {
+    const page = await openPage({ RUST_LOG: 'info' })
+    const input = page.field('CLASS_RADIUS')
+    for (const [text, reason] of refused.filter(([t]) => t === t.trim())) {
+        input.value = text
+        assert.equal(await page.save(), undefined, text)
+        assert.equal(page.field('CLASS_RADIUS-error').textContent, reason)
+        assert.ok(page.field('CLASS_RADIUS-group').classList.has('invalid'))
+        assert.equal(page.field('late-fusion-vision').open, true)
+    }
+    input.value = 'person=0.5'
+    input.listeners.input()
+    assert.equal(page.field('CLASS_RADIUS-error').textContent, '')
+    assert.ok(!page.field('CLASS_RADIUS-group').classList.has('invalid'))
+    assert.equal((await page.save()).values.CLASS_RADIUS, 'person=0.5')
+})
+
+test('every accepted class radius is saved', async () => {
+    const page = await openPage({})
+    for (const text of accepted) {
+        page.field('CLASS_RADIUS').value = text
+        assert.equal((await page.save())?.values.CLASS_RADIUS, text.trim())
+    }
+})
+
+test('a stored class radius that is refused is marked when the page opens', async () => {
+    const page = await openPage({ CLASS_RADIUS: '0.5' })
+    assert.match(page.field('CLASS_RADIUS-error').textContent, /has no label/)
 })
