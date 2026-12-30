@@ -1,14 +1,18 @@
 // Copyright (C) 2025 Au-Zone Technologies Inc. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+/** As browsers report a storage without room: with a name and no message. */
+const quotaExceeded = () => Object.assign(new Error(''), { name: 'QuotaExceededError' })
+
 /**
  * An in-memory stand-in for `indexedDB` with the calls the room's cache makes. What a transaction writes is kept when it
  * completes, all of it or none, and transactions run in the order they were made.
  * @returns {{open: function(string, number): object, kept: Map<string, Map<string, object>>, fault: (string|null),
  *   writes: number}}
  *   kept holds the records of each store. writes counts the records given to put. fault is what goes wrong from then on:
- *   `refused` open throws, `blocked` open fails, `silent` open never answers, `full` a put fails, `cut` a transaction that
- *   writes never completes, `unreadable` a get fails.
+ *   `refused` open throws, `blocked` open fails, `silent` open never answers, `full` a put fails, `aborted` a transaction
+ *   that writes is undone after its requests succeeded, `cut` one never completes, `unreadable` a get fails, `undeletable` a
+ *   delete fails.
  */
 export function createIndexedDb() {
     const kept = new Map()
@@ -34,11 +38,14 @@ export function createIndexedDb() {
                 storage.writes++
                 const copy = structuredClone(record)
                 return request(writing((records) => {
-                    if (storage.fault === 'full') throw new Error('full')
+                    if (storage.fault === 'full') throw quotaExceeded()
                     records.set(copy[kept.get(name).keyPath], copy)
                 }))
             },
-            delete: (key) => request(writing((records) => { records.delete(key) })),
+            delete: (key) => request(writing((records) => {
+                if (storage.fault === 'undeletable') throw new Error('undeletable')
+                records.delete(key)
+            })),
         }
         queue = queue.then(() => new Promise((done) => {
             setImmediate(() => {
@@ -55,6 +62,12 @@ export function createIndexedDb() {
                         done()
                         return
                     }
+                }
+                if (storage.fault === 'aborted' && mode === 'readwrite') {
+                    made.error = quotaExceeded()
+                    made.onabort?.()
+                    done()
+                    return
                 }
                 if (storage.fault === 'cut' && mode === 'readwrite') {
                     done()

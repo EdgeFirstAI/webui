@@ -14,6 +14,9 @@ const makeRoom = (options) => createRoomMap({ capacity: 400, waiting: 400, ...op
 /** Points of a wall, 9 cm apart, `off` metres nearer. */
 const wall = (count, off = 0) => Array.from({ length: count }, (_, i) => [3.01 - off, i * 0.09 + 0.01, 1.01])
 
+/** The points over and over, `count` in all. */
+const repeated = (points, count = 500) => Array.from({ length: count }, (_, i) => points[i % points.length])
+
 function scanOf(points) {
     return {
         count: points.length,
@@ -54,7 +57,7 @@ function visit(storage, { clock = { ms: NOW }, createRoom = makeRoom } = {}) {
             cache.follow({ ...PLACE, ...place })
             await settled()
         },
-        compare: (points = wall(20), times = 3) => Array.from({ length: times }, () => cache.compare(scanOf(points))),
+        compare: (points = wall(20), times = 3) => Array.from({ length: times }, () => cache.compare(scanOf(repeated(points)))),
         async save(room, options) {
             const taken = cache.save(room, options)
             await settled()
@@ -120,7 +123,7 @@ test('a room is dropped when fewer than 65% of the points of three scans togethe
         const storage = await savedWall()
         const page = visit(storage)
         await page.follow()
-        const answers = matching.map((count) => page.cache.compare(scanOf([...wall(count), ...wall(20 - count, 0.5)])))
+        const answers = matching.map((count) => page.compare([...wall(count), ...wall(20 - count, 0.5)], 1)[0])
         assert.equal(answers[2] !== null, given, `${matching}`)
         await settled()
         assert.equal(records(storage).length, given ? 1 : 0)
@@ -134,6 +137,19 @@ test('a room is dropped when the scans have nothing to compare', async () => {
     assert.deepEqual(page.compare([[3, 0, 0.1]]), [null, null, null])
     await settled()
     assert.deepEqual(records(storage), [])
+})
+
+test('a room is dropped when any of three scans has fewer than 500 points to compare', async () => {
+    const low = [3, 0, 0.1]
+    for (const [counts, given] of [[[500, 500, 500], true], [[499, 500, 500], false], [[5000, 499, 500], false], [[500, 5000, 499], false]]) {
+        const storage = await savedWall()
+        const page = visit(storage)
+        await page.follow()
+        const answers = counts.map((count) => page.cache.compare(scanOf([...repeated(wall(20), count), ...repeated([low], 600)])))
+        assert.equal(answers[2] !== null, given, `${counts}`)
+        await settled()
+        assert.equal(records(storage).length, given ? 1 : 0, `${counts}`)
+    }
 })
 
 test('nothing is loaded or saved until the device, the frame and the map stamp are known', async () => {
@@ -301,21 +317,53 @@ test('a storage that never answers holds nothing up', async () => {
     await settled()
 })
 
-test('a full storage keeps the room saved before, is not tried again, and can still be cleared', async () => {
+for (const [name, fault] of [['fails the save', 'full'], ['undoes the save', 'aborted']]) {
+    test(`a full storage that ${name} keeps the room saved before, is not tried again, and can still be cleared`, async () => {
+        const storage = await savedWall()
+        const page = visit(storage)
+        await page.follow()
+        page.compare()
+        storage.fault = fault
+        const said = await warnings(async () => {
+            assert.equal(await page.save(roomOf(wall(5)), { now: true }), true)
+            assert.equal(await page.save(roomOf(wall(5)), { now: true }), false)
+        })
+        assert.deepEqual(said, ['The room is not kept across reloads: QuotaExceededError'])
+        assert.equal(records(storage)[0].positions.length, 60)
+        storage.fault = null
+        page.cache.clear()
+        await settled()
+        assert.deepEqual(records(storage), [])
+    })
+}
+
+test('a saved room that cannot be deleted is said once, and no other is saved', async () => {
     const storage = await savedWall()
     const page = visit(storage)
     await page.follow()
     page.compare()
-    storage.fault = 'full'
+    storage.fault = 'undeletable'
     const said = await warnings(async () => {
-        assert.equal(await page.save(roomOf(wall(5)), { now: true }), true)
-        assert.equal(await page.save(roomOf(wall(5)), { now: true }), false)
+        page.cache.clear()
+        await settled()
+        page.cache.clear()
+        await settled()
     })
-    assert.equal(said.length, 1)
-    assert.equal(records(storage)[0].positions.length, 60)
-    page.cache.clear()
-    await settled()
-    assert.deepEqual(records(storage), [])
+    assert.deepEqual(said, ['The room is not kept across reloads: Error: undeletable'])
+    assert.equal(await page.save(roomOf(wall(5)), { now: true }), false)
+})
+
+test('a loading that fails after a clear leaves the room saved since', async () => {
+    const storage = await savedWall()
+    storage.fault = 'unreadable'
+    const page = visit(storage)
+    const said = await warnings(async () => {
+        page.cache.follow(PLACE)
+        page.cache.clear()
+        assert.equal(await page.save(roomOf(wall(5)), { now: true }), true)
+    })
+    assert.deepEqual(said, [])
+    assert.deepEqual(records(storage).map(({ positions }) => positions.length), [15])
 })
 
 test('a room that cannot be read, or is not whole, is dropped and the next one is saved', async () => {
@@ -363,6 +411,7 @@ test('clearing drops the saved room at every moment, and the next room is saved'
         assert.deepEqual(page.compare(), [null, null, null], name)
         assert.deepEqual(records(storage), [], name)
         assert.equal(await page.save(roomOf(wall(5)), { now: true }), true, name)
+        await page.follow()
         assert.equal(records(storage).length, 1, name)
     }
 })

@@ -796,6 +796,9 @@ const NOW = 1_800_000_000_000
 /** Two walls, 1.21 m above the floor. */
 const WALLS = [...row(3, 40), ...row(5, 40)]
 
+/** The points over and over, at least 500 of them. */
+const repeated = (points) => Array.from({ length: Math.ceil(500 / points.length) }, () => points).flat()
+
 /** A page's visit to a device whose rooms are kept in `storage`: a scan each 100 ms, all shown as they come. */
 function visit(storage, { place = {}, base = 0, clock = { ms: NOW }, open = true } = {}) {
     const sent = []
@@ -816,7 +819,7 @@ function visit(storage, { place = {}, base = 0, clock = { ms: NOW }, open = true
             for (let i = 0; i < times; i++) {
                 ms += 100
                 clock.ms += 100
-                worker({ type: 'message', buffer: cloud(ms, points), ...message })
+                worker({ type: 'message', buffer: cloud(ms, repeated(points)), ...message })
                 const pose = { stampMs: MS + ms, p: [visited.base, 0, 1], q: LEVEL }
                 worker({ type: 'view', displayMs: MS + ms, frame: 'odom', floorZ: 0, mapStamp: 1, poses: [pose], ...place, ...extra })
                 await settled()
@@ -942,7 +945,7 @@ test('people do not count when scans are compared with the saved room', async ()
     const storage = await leftRoom()
     const { drive, of } = visit(storage)
     const crowd = Array.from({ length: 60 }, (_, i) => ({ x: 2, y: -1 + i * 0.002, z: 0.2, vision_class: 0, instance_id: 1, track_id: 7 }))
-    await drive(4, [...row(3, 40), ...crowd])
+    await drive(4, [...repeated(row(3, 40)), ...repeated(crowd)])
     assert.equal(of('room').at(-1).total, 80)
 })
 
@@ -957,6 +960,21 @@ test('a jump while the saved room is compared drops it', async () => {
     await visited.drive(5)
     assert.equal(visited.of('roomCleared').some(({ reason }) => reason === 'saved'), false)
 })
+
+for (const [name, place] of [['map stamp', { mapStamp: 2 }], ['frame', { frame: 'map' }]]) {
+    test(`a new ${name} while the saved room is loaded or compared drops it`, async () => {
+        for (const scans of [0, 1, 2]) {
+            const storage = await leftRoom()
+            const { worker, drive, of } = visit(storage)
+            worker({ type: 'view', displayMs: MS, frame: 'odom', floorZ: 0, mapStamp: 1, poses: [] })
+            if (scans > 0) await settled()
+            await drive(scans)
+            await drive(6, WALLS, place)
+            assert.deepEqual(keptRooms(storage), [], `after ${scans} scans`)
+            assert.equal(of('roomCleared').some(({ reason }) => reason === 'saved'), false, `after ${scans} scans`)
+        }
+    })
+}
 
 test('a saved room with fewer points than the page has takes their place', async () => {
     const storage = await leftRoom({ points: [...row(3, 40), ...row(5, 20)] })
@@ -1012,7 +1030,7 @@ test('the room is saved every 10 s while it is hit, and as the page is hidden', 
     assert.equal(storage.writes, 3)
 })
 
-for (const fault of ['refused', 'blocked', 'silent', 'full', 'cut']) {
+for (const fault of ['refused', 'blocked', 'silent', 'full', 'aborted', 'cut']) {
     test(`with storage ${fault} the page is sent the same as without a saved room`, async () => {
         const { warn } = console
         console.warn = () => {}
