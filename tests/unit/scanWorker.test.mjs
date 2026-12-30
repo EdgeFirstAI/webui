@@ -902,6 +902,28 @@ test('messages of the page name the device as well', async () => {
     assert.deepEqual(keptRooms(storage).map(({ device }) => device), ['simulated'])
 })
 
+test('messages without a device leave the storage alone', async () => {
+    const storage = await leftRoom()
+    const { open } = storage
+    let opened = 0
+    storage.open = (...given) => {
+        opened++
+        return open(...given)
+    }
+    const { worker, drive, of } = visit(storage, { open: false })
+    await drive(110, row(3, 30))
+    worker({ type: 'hidden' })
+    worker({ type: 'clearRoom' })
+    await drive(5, row(3, 30))
+    worker({ type: 'hidden' })
+    await settled()
+    assert.equal(opened, 0)
+    assert.equal(storage.writes, 1)
+    assert.equal(keptRooms(storage).length, 1)
+    assert.deepEqual(of('room').map(({ total }) => total), [30, 30])
+    assert.deepEqual(of('roomCleared').map(({ reason }) => reason), ['button'])
+})
+
 test('the saved room waits for the floor, for a frame fixed to it and for the room to be switched on', async () => {
     const storage = await leftRoom()
     const { worker, drive, of } = visit(storage)
