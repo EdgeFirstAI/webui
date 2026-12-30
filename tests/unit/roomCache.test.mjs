@@ -130,6 +130,44 @@ test('a room is dropped when fewer than 65% of the points of three scans togethe
     }
 })
 
+/**
+ * Points of a wall along one axis, `beyond` points longer at each end, and of a short one across it, 3 cm apart, moved by
+ * `off` metres along the first.
+ */
+const corner = (axis, off = 0, beyond = 0) => [
+    ...Array.from({ length: 100 + 2 * beyond }, (_, i) => [(i - beyond) * 0.03 + 0.01 + off, 3.01]),
+    ...Array.from({ length: 30 }, (_, i) => [3.01 + off, i * 0.03 + 0.01]),
+].map(([along, across]) => (axis === 'x' ? [along, across, 1.01] : [across, along, 1.01]))
+
+for (const axis of ['x', 'y']) {
+    test(`a room that matches better when the scans are moved 10, 20 or 30 cm along ${axis} is dropped`, async () => {
+        for (const off of [-0.3, -0.2, -0.1, 0, 0.1, 0.2, 0.3]) {
+            const storage = await savedWall({ points: corner(axis, off, 20) })
+            const page = visit(storage)
+            await page.follow()
+            assert.equal(page.compare(corner(axis))[2] !== null, off === 0, `${off} m`)
+            await settled()
+            assert.equal(records(storage).length, off === 0 ? 1 : 0, `${off} m`)
+        }
+    })
+}
+
+test('a room that matches as well when the scans are moved is given', async () => {
+    const long = corner('x').slice(0, 100)
+    const page = visit(await savedWall({ points: long }))
+    await page.follow()
+    assert.ok(page.compare(long.slice(40, 60))[2])
+})
+
+test('the matches of moved scans are those of three scans together', async () => {
+    for (const [offs, given] of [[[0.1, 0, 0], true], [[0, 0, 0.1], true], [[0.1, 0.1, 0], false], [[0, 0.1, 0.1], false]]) {
+        const page = visit(await savedWall({ points: corner('x', 0, 20) }))
+        await page.follow()
+        const answers = offs.map((off) => page.compare(corner('x', off), 1)[0])
+        assert.equal(answers[2] !== null, given, `${offs}`)
+    }
+})
+
 test('a room is dropped when the scans have nothing to compare', async () => {
     const storage = await savedWall()
     const page = visit(storage)

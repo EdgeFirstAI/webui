@@ -18,6 +18,8 @@ const SCANS_COMPARED = 3
 const LEAST_MATCHED = 0.65
 /** Points that each of those scans must have to compare. */
 const LEAST_POINTS = 500
+/** Where those scans are compared, x and y from where they are, metres. */
+const MOVES = [[0, 0], ...[0.1, 0.2, 0.3].flatMap((m) => [[m, 0], [-m, 0], [0, m], [0, -m]])]
 
 function answerOf(request) {
     return new Promise((resolve, reject) => {
@@ -40,8 +42,8 @@ const textOf = (error) => [error?.name, error?.message].filter(Boolean).join(': 
  *   one that is not known keeps the last. Once all are known the device's saved room is loaded, once. It is deleted when
  *   it belongs to another frame or map, is more than KEPT_MS old or cannot be used.
  *   compare takes a scan as createRoomMap's add does. With the SCANS_COMPARED-th scan after the loading it gives the
- *   saved room, or deletes it when one of those scans has fewer than LEAST_POINTS points to compare or less than
- *   LEAST_MATCHED of the points compared match it. null otherwise.
+ *   saved room, or deletes it when one of those scans has fewer than LEAST_POINTS points to compare, less than
+ *   LEAST_MATCHED of the points compared match it, or more match it with the scans moved by one of MOVES. null otherwise.
  *   save stores a createRoomMap, in place of the device's saved room, when the last one was SAVE_EVERY_MS ago or `now` is
  *   true, and gives whether it did. Nothing is saved until the saved room was given or dropped, or while another save is
  *   on its way. A save that fails leaves the saved room as it was, and is the last.
@@ -54,7 +56,7 @@ export function createRoomCache({ storage = () => globalThis.indexedDB, now = Da
     let database = null
     let stage = 'waiting'
     let saved = null
-    let compared = { scans: 0, points: 0, fewest: Infinity, matched: 0 }
+    let compared = { scans: 0, points: 0, fewest: Infinity, matched: 0, moved: MOVES.map(() => 0) }
     let savedMs = null
     let saving = false
     let failed = false
@@ -162,16 +164,19 @@ export function createRoomCache({ storage = () => globalThis.indexedDB, now = Da
         compare(scan) {
             if (stage !== 'comparing') return null
             const { compared: points, matched } = saved.compare(scan)
+            const moved = saved.compareMoved(scan, MOVES)
             compared = {
                 scans: compared.scans + 1,
                 points: compared.points + points,
                 fewest: Math.min(compared.fewest, points),
                 matched: compared.matched + matched,
+                moved: compared.moved.map((count, i) => count + moved[i]),
             }
             if (compared.scans < SCANS_COMPARED) return null
             const room = saved
             settle()
-            if (compared.fewest >= LEAST_POINTS && compared.matched >= LEAST_MATCHED * compared.points) return room
+            const matches = compared.fewest >= LEAST_POINTS && compared.matched >= LEAST_MATCHED * compared.points
+            if (matches && compared.moved[0] === Math.max(...compared.moved)) return room
             remove()
             return null
         },

@@ -25,6 +25,8 @@ const RUN_GAP = 64
 const COMPARED_FROM_M = 0.25
 /** How far from a point of the room a compared point matches it, metres. */
 const MATCH_M = 0.06
+/** One in this many points of a scan is compared at several places. */
+const COMPARED_EVERY = 8
 
 const CELLS_A_SIDE = 2 ** 17
 const HALF_SIDE = CELLS_A_SIDE / 2
@@ -249,8 +251,8 @@ const isInReach = (range, height) => range > NEAREST_M && height <= HIGHEST_M
  * @param {{capacity?: number, waiting?: number, saved?: object}} [options] `saved` is what `save` of another room gave,
  *   which the room starts with, all its points new.
  * @returns {{add: function(object, (object|null)=): void, takeRuns: function(): object[], save: function(): object,
- *   compare: function(object): {compared: number, matched: number}, clear: function(): void, count: number,
- *   empty: boolean}}
+ *   compare: function(object): {compared: number, matched: number},
+ *   compareMoved: function(object, number[][]): number[], clear: function(): void, count: number, empty: boolean}}
  *   add({count, positions, ranges, reflect, people, floorZ}, picture) takes a scan: x, y and z of each point in a frame
  *   fixed to the floor with z up, and its distance from the sensor, metres; its reflectivity 0 to 255, or null for a
  *   cloud without; 1 in `people` for the points left out for people; and the height of the floor. Points up to NEAREST_M
@@ -268,6 +270,8 @@ const isInReach = (range, height) => range > NEAREST_M && height <= HIGHEST_M
  *   compare takes a scan as add does and leaves the room as it is. `compared` is the number of its points that the room
  *   takes and that are more than COMPARED_FROM_M above the floor, and `matched` that of those at most MATCH_M from a point
  *   of the room.
+ *   compareMoved(scan, moves) gives, for each [x, y] of `moves`, metres, the `matched` of the scan's points moved by it,
+ *   of every COMPARED_EVERY-th point of the scan. The points compared are the same for every move.
  *   count is the number of points, in slots 0 to count - 1. empty is whether no cell was hit since the last clear.
  * @throws {RangeError} When `saved` is not whole or does not fit, or there is no memory for the room.
  */
@@ -428,17 +432,33 @@ export function createRoomMap({ capacity = ROOM_CAPACITY, waiting = WAITING_CAPA
         return false
     }
 
-    function compare({ count, positions: at, ranges, people, floorZ }) {
+    function isCompared({ positions: at, ranges, people, floorZ }, i) {
+        const height = at[i * 3 + 2] - floorZ
+        return !people[i] && height > COMPARED_FROM_M && isInReach(ranges[i], height)
+    }
+
+    function compare(scan) {
+        const { count, positions: at } = scan
         let compared = 0
         let matched = 0
         for (let i = 0; i < count; i++) {
-            const z = at[i * 3 + 2]
-            const height = z - floorZ
-            if (people[i] || height <= COMPARED_FROM_M || !isInReach(ranges[i], height)) continue
+            if (!isCompared(scan, i)) continue
             compared++
-            if (isNearPoint(at[i * 3], at[i * 3 + 1], z)) matched++
+            if (isNearPoint(at[i * 3], at[i * 3 + 1], at[i * 3 + 2])) matched++
         }
         return { compared, matched }
+    }
+
+    function compareMoved(scan, moves) {
+        const { count, positions: at } = scan
+        const matched = moves.map(() => 0)
+        for (let i = 0; i < count; i += COMPARED_EVERY) {
+            if (!isCompared(scan, i)) continue
+            moves.forEach(([x, y], k) => {
+                if (isNearPoint(at[i * 3] + x, at[i * 3 + 1] + y, at[i * 3 + 2])) matched[k]++
+            })
+        }
+        return matched
     }
 
     if (saved) load(saved)
@@ -448,6 +468,7 @@ export function createRoomMap({ capacity = ROOM_CAPACITY, waiting = WAITING_CAPA
         takeRuns,
         save,
         compare,
+        compareMoved,
         clear() {
             points.clear()
             others.clear()

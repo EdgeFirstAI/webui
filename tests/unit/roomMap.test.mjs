@@ -388,6 +388,19 @@ test('a point matches within 6 cm of a point of the room, in every direction', (
     }
 })
 
+test('every eighth point of a scan is compared at each place it is moved to', () => {
+    const room = createRoomMap({ capacity: 40, waiting: 40 })
+    const wall = Array.from({ length: 24 }, (_, i) => [3.01, i * 0.09 + 0.01, 1.01])
+    for (let i = 0; i < 3; i++) room.add(scanOf(wall))
+    const before = room.save()
+    const moves = [[0, 0], [0.05, 0], [0.1, 0], [-0.1, 0], [0, -0.18], [0, 0.18]]
+    assert.deepEqual(room.compareMoved(scanOf(wall), moves), [3, 3, 0, 0, 2, 3])
+    assert.deepEqual(room.compareMoved(scanOf(wall.map(([x, y, z]) => [x - 0.1, y, z])), moves), [0, 3, 3, 0, 0, 0])
+    assert.deepEqual(room.compareMoved(scanOf(wall, { people: [8] }), [[0, 0]]), [2])
+    assert.deepEqual(room.compareMoved(scanOf(wall, { floorZ: 0.8 }), [[0, 0]]), [0])
+    assert.deepEqual(room.save(), before)
+})
+
 test('cells without a point do not count as the room when a scan is compared', () => {
     const room = small()
     addTimes(room, 2, [WALL])
