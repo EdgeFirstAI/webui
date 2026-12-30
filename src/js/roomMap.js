@@ -270,8 +270,10 @@ const isInReach = (range, height) => range > NEAREST_M && height <= HIGHEST_M
  *   compare takes a scan as add does and leaves the room as it is. `compared` is the number of its points that the room
  *   takes and that are more than COMPARED_FROM_M above the floor, and `matched` that of those at most MATCH_M from a point
  *   of the room.
- *   compareMoved(scan, moves) gives, for each [x, y] of `moves`, metres, the `matched` of the scan's points moved by it,
- *   of every COMPARED_EVERY-th point of the scan. The points compared are the same for every move.
+ *   compareMoved(scan, moves) gives, for each [x, y, turn] of `moves`, the `matched` of the scan's points turned by it about
+ *   the sensor and then moved, of every COMPARED_EVERY-th point of the scan. x and y are in metres and turn, 0 when left
+ *   out, in degrees counterclockwise. The points compared are the same for every move. The scan also has `sensor`, the x, y
+ *   and z of the sensor, metres.
  *   count is the number of points, in slots 0 to count - 1. empty is whether no cell was hit since the last clear.
  * @throws {RangeError} When `saved` is not whole or does not fit, or there is no memory for the room.
  */
@@ -450,12 +452,18 @@ export function createRoomMap({ capacity = ROOM_CAPACITY, waiting = WAITING_CAPA
     }
 
     function compareMoved(scan, moves) {
-        const { count, positions: at } = scan
+        const { count, positions: at, sensor: [sensorX, sensorY] } = scan
+        const steps = moves.map(([x, y, turn = 0]) => {
+            const angle = (turn * Math.PI) / 180
+            return { x: sensorX + x, y: sensorY + y, cos: Math.cos(angle), sin: Math.sin(angle) }
+        })
         const matched = moves.map(() => 0)
         for (let i = 0; i < count; i += COMPARED_EVERY) {
             if (!isCompared(scan, i)) continue
-            moves.forEach(([x, y], k) => {
-                if (isNearPoint(at[i * 3] + x, at[i * 3 + 1] + y, at[i * 3 + 2])) matched[k]++
+            const fromX = at[i * 3] - sensorX
+            const fromY = at[i * 3 + 1] - sensorY
+            steps.forEach(({ x, y, cos, sin }, k) => {
+                if (isNearPoint(x + cos * fromX - sin * fromY, y + sin * fromX + cos * fromY, at[i * 3 + 2])) matched[k]++
             })
         }
         return matched

@@ -813,14 +813,14 @@ function visit(storage, { place = {}, base = 0, clock = { ms: NOW }, open = true
     if (open) worker({ type: 'open', url: '', device: DEVICE })
     let ms = 0
     const visited = {
-        worker, sent, clock, base, layer,
+        worker, sent, clock, base, layer, facing: LEVEL,
         of: (type) => sent.filter((m) => m.type === type),
         async drive(times, points = WALLS, extra = {}, message = {}) {
             for (let i = 0; i < times; i++) {
                 ms += 100
                 clock.ms += 100
                 worker({ type: 'message', buffer: cloud(ms, repeated(points)), ...message })
-                const pose = { stampMs: MS + ms, p: [visited.base, 0, 1], q: LEVEL }
+                const pose = { stampMs: MS + ms, p: [visited.base, 0, 1], q: visited.facing }
                 worker({ type: 'view', displayMs: MS + ms, frame: 'odom', floorZ: 0, mapStamp: 1, poses: [pose], ...place, ...extra })
                 await settled()
             }
@@ -939,6 +939,26 @@ test('the saved room waits for the floor, for a frame fixed to it and for the ro
     await drive(4)
     assert.equal(of('room').at(-1).total, 80)
     assert.equal(of('roomCleared').at(-1)?.reason, 'saved')
+})
+
+test('a saved room turned by 2 degrees about the sensor is dropped', async () => {
+    const round = [
+        ...Array.from({ length: 100 }, (_, i) => [3, i * 0.03]),
+        ...Array.from({ length: 30 }, (_, i) => [5 + i * 0.03, 1]),
+    ].map(([metres, angle]) => ({ x: metres * Math.cos(angle), y: metres * Math.sin(angle), z: 0.21, vision_class: 255 }))
+    for (const [degrees, given] of [[0, true], [2, false], [-2, false]]) {
+        const storage = createIndexedDb()
+        const before = visit(storage, { base: 4 })
+        await before.drive(4, round)
+        before.worker({ type: 'hidden' })
+        await settled()
+        const next = visit(storage, { base: 4 })
+        const half = (degrees * Math.PI) / 360
+        next.facing = [0, 0, Math.sin(half), Math.cos(half)]
+        await next.drive(4, round)
+        assert.equal(keptRooms(storage).length, given ? 1 : 0, `${degrees} degrees`)
+        assert.equal(next.of('roomCleared').some(({ reason }) => reason === 'saved'), given, `${degrees} degrees`)
+    }
 })
 
 test('people do not count when scans are compared with the saved room', async () => {

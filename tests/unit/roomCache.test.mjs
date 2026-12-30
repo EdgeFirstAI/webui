@@ -25,6 +25,7 @@ function scanOf(points) {
         reflect: null,
         people: new Uint8Array(points.length),
         floorZ: 0,
+        sensor: [1, 2, 1],
     }
 }
 
@@ -165,6 +166,29 @@ test('the matches of moved scans are those of three scans together', async () =>
         await page.follow()
         const answers = offs.map((off) => page.compare(corner('x', off), 1)[0])
         assert.equal(answers[2] !== null, given, `${offs}`)
+    }
+})
+
+/**
+ * Points of a wall 3 m around the sensor, 9 cm apart and `beyond` points longer at each end, and of one that runs away from
+ * it, turned about the sensor by `degrees`.
+ */
+const round = (degrees, beyond = 0) => [
+    ...Array.from({ length: 100 + 2 * beyond }, (_, i) => [3, (i - beyond) * 0.03]),
+    ...Array.from({ length: 30 }, (_, i) => [5 + i * 0.03, 1]),
+].map(([metres, angle]) => {
+    const turned = angle + (degrees * Math.PI) / 180
+    return [1 + metres * Math.cos(turned), 2 + metres * Math.sin(turned), 1.01]
+})
+
+test('a room that matches better when the scans are turned by 1, 2 or 3 degrees about the sensor is dropped', async () => {
+    for (const degrees of [-3, -2, -1, 0, 1, 2, 3]) {
+        const storage = await savedWall({ points: round(degrees, 5) })
+        const page = visit(storage)
+        await page.follow()
+        assert.equal(page.compare(round(0))[2] !== null, degrees === 0, `${degrees} degrees`)
+        await settled()
+        assert.equal(records(storage).length, degrees === 0 ? 1 : 0, `${degrees} degrees`)
     }
 })
 

@@ -319,7 +319,7 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket, 
             value.inRoom = true
             if (!people) continue
             const { count, ranges, reflect } = value
-            const scan = { count, positions, ranges, reflect, people, floorZ }
+            const scan = { count, positions, ranges, reflect, people, floorZ, sensor: pose.p }
             const saved = cache.compare(scan)
             if (saved) takeSaved(saved)
             room.add(scan, pictureFor(stampMs))

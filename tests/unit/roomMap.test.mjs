@@ -16,6 +16,7 @@ function scanOf(points, { people = [], reflect = null, floorZ = 0 } = {}) {
         reflect: reflect && Uint8Array.from(reflect),
         people: Uint8Array.from(points, (_, i) => (people.includes(i) ? 1 : 0)),
         floorZ,
+        sensor: [0, 0, 1],
     }
 }
 
@@ -399,6 +400,15 @@ test('every eighth point of a scan is compared at each place it is moved to', ()
     assert.deepEqual(room.compareMoved(scanOf(wall, { people: [8] }), [[0, 0]]), [2])
     assert.deepEqual(room.compareMoved(scanOf(wall, { floorZ: 0.8 }), [[0, 0]]), [0])
     assert.deepEqual(room.save(), before)
+})
+
+test('a scan is compared turned about the sensor, counterclockwise, and then moved', () => {
+    const room = createRoomMap({ capacity: 40, waiting: 40 })
+    for (let i = 0; i < 3; i++) room.add(scanOf([[1.01, 5.01, 1.01]]))
+    const moves = [[0, 0], [0, 0, 90], [0, 0, -90], [0, 0, 180], [0.5, 0, 90], [-0.5, 0, 90]]
+    const sensor = [1, 2, 1]
+    assert.deepEqual(room.compareMoved({ ...scanOf([[4.01, 1.99, 1.01]]), sensor }, moves), [0, 1, 0, 0, 0, 0])
+    assert.deepEqual(room.compareMoved({ ...scanOf([[4.01, 2.49, 1.01]]), sensor }, moves), [0, 0, 0, 0, 1, 0])
 })
 
 test('cells without a point do not count as the room when a scan is compared', () => {
