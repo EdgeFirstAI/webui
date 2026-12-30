@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createCameraView, createRoomMap, createRoomWatch } from '../../src/js/roomMap.js'
+import { ROOM_CAPACITY, createCameraView, createRoomMap, createRoomWatch } from '../../src/js/roomMap.js'
 
 const WALL = [3.01, 0.01, 1.01]
 /** Looks along x from 1 m above the floor. */
@@ -153,6 +153,44 @@ test('only changed points are given, once, and those far apart separately', () =
     assert.deepEqual([first, count], [2, 1])
 })
 
+test('slots up to 64 apart are given in one run, and slots 65 apart in two', () => {
+    const room = createRoomMap({ capacity: 400, waiting: 400 })
+    const row = Array.from({ length: 300 }, (_, i) => [3.01, i * 0.03 - 1.99, 1.01])
+    addTimes(room, 3, row)
+    room.takeRuns()
+    room.add(scanOf([row[0], row[64], row[129]]), picture([90, 90, 90]))
+    assert.deepEqual(room.takeRuns().map(({ first, count }) => [first, count]), [[0, 65], [129, 1]])
+})
+
+test('a room holds 1.2 million points', () => {
+    const room = createRoomMap()
+    const SIDE = 400
+    for (let layer = 0; layer < 8; layer++) {
+        const count = SIDE * SIDE
+        const positions = new Float32Array(count * 3)
+        for (let i = 0; i < count; i++) positions.set([(i % SIDE) * 0.03 + 0.01, Math.floor(i / SIDE) * 0.03 + 0.01, layer * 0.03 + 0.01], i * 3)
+        const scan = { count, positions, ranges: new Float32Array(count).fill(3), reflect: null, people: new Uint8Array(count), floorZ: 0 }
+        for (let i = 0; i < 3; i++) room.add(scan)
+    }
+    assert.equal(ROOM_CAPACITY, 1_200_000)
+    assert.equal(room.count, 1_200_000)
+})
+
+test('of the cells without a point the one hit longest ago is forgotten first', () => {
+    const room = createRoomMap({ capacity: 4, waiting: 2 })
+    const at = (y) => [3.01, y + 0.01, 1.01]
+    for (const y of [0, 1, 0, 2, 0]) room.add(scanOf([at(y)]))
+    assert.equal(room.count, 1)
+})
+
+test('two hits in the scan that adds a point colour it once', () => {
+    const room = small()
+    room.add(scanOf([WALL]), picture([200, 200, 200]))
+    room.add(scanOf([WALL]))
+    room.add(scanOf([WALL, [3.02, 0.02, 1.02]]), picture([100, 100, 100]))
+    assert.deepEqual(colorOf(room), [180, 180, 180, 255])
+})
+
 test('a cleared room is empty and starts counting again', () => {
     const room = small()
     addTimes(room, 3, [WALL])
@@ -207,6 +245,20 @@ test('another frame, another map stamp and a jump of the pose each end a room', 
     assert.deepEqual(start()({ ...VIEW, mapStamp: 6, displayMs: 1100 }), { reason: 'mapStamp', fromMs: 1100 })
     assert.deepEqual(start()({ ...VIEW, displayMs: 1100, poses: [sample(1050, 0.1), sample(1100, 1.2)] }), { reason: 'poseJump', fromMs: 1100 })
     assert.equal(start()({ ...VIEW, displayMs: 1100, poses: [sample(1100, 0.99)] }), null)
+})
+
+test('a map stamp that differs from the last one known ends a room, also after a time without one', () => {
+    const watch = createRoomWatch()
+    watch(VIEW)
+    assert.equal(watch({ ...VIEW, displayMs: 1100, mapStamp: null }), null)
+    assert.deepEqual(watch({ ...VIEW, displayMs: 1200, mapStamp: 6 }), { reason: 'mapStamp', fromMs: 1200 })
+})
+
+test('the place in another frame is not taken for a jump', () => {
+    const watch = createRoomWatch()
+    watch({ ...VIEW, poses: [sample(1000, 0)] })
+    assert.equal(watch({ ...VIEW, frame: 'map', displayMs: 1100 })?.reason, 'frame')
+    assert.equal(watch({ ...VIEW, frame: 'map', displayMs: 1200, poses: [sample(1200, 9)] }), null)
 })
 
 test('samples taken before are not taken for a jump, unless the clock went back', () => {

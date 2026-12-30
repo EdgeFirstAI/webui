@@ -3,6 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createPeopleTrack } from '../../src/js/peopleTrack.js'
+import { createRoomLayer } from '../../src/js/roomLayer.js'
 import { createScanWorker } from '../../src/js/scanWorker.js'
 import { encodePointCloud2 } from '../../src/js/navCodec.js'
 import { LAYOUTS } from './fixtures/pointCloud.mjs'
@@ -524,6 +525,45 @@ test('the room leaves out the same people when the labels are shown as published
     assert.equal(total(), 5)
 })
 
+test('what stands beside a held person, or beside any of several people, is left out of the room', () => {
+    const held = makeRoom()
+    held.drive(2, standing(1))
+    held.drive(4, [...unlabelled(1), ...beside(0.6, 0.3, 1.8)])
+    assert.equal(held.of('people').at(-1).people[0].held, true)
+    assert.equal(held.total(), 0)
+
+    const several = makeRoom()
+    const second = { vision_class: 0, instance_id: 2, track_id: 9 }
+    several.drive(4, [...standing(1), ...standing(-1.5, second), ...beside(0.6, 0.3, 1.8), ...beside(-1.9, 0.3, 1.8)])
+    assert.equal(several.of('people').at(-1).people.length, 2)
+    assert.equal(several.total(), 0)
+})
+
+test('the space around a person follows the radius and the height of the floor', () => {
+    for (const [settings, metres, count] of [[{ radius: 0.8 }, 0.9, 0], [{ radius: 0.8 }, 1, 16], [{ radius: 0.3 }, 0.6, 16], [{ radius: null }, 0.6, 16]]) {
+        const { drive, total } = makeRoom(settings)
+        drive(4, [...standing(1), ...beside(metres, 0.3, 1.8)])
+        assert.equal(total(), count, JSON.stringify([settings, metres]))
+    }
+    const { drive, total } = makeRoom()
+    const raised = [...standing(1), ...beside(0.6, 0.04, 0.04), ...beside(-0.6, 0.06, 0.06)].map((point) => ({ ...point, z: point.z + 0.5 }))
+    drive(4, raised, { floorZ: 0.5 })
+    assert.equal(total(), 1)
+})
+
+test('a scan whose people cannot be found is not added to the room', () => {
+    const { error } = console
+    console.error = () => {}
+    try {
+        const { drive, of, total } = makeRoom({ radius: 1e12 })
+        drive(4, [...standing(1), WALL])
+        assert.ok(of('scan').length > 0)
+        assert.equal(total(), 0)
+    } finally {
+        console.error = error
+    }
+})
+
 test('the room leaves out everything with a class while the class of people is not known', () => {
     const { drive, total } = makeRoom({ personClass: null })
     drive(5, [...standing(1), WALL])
@@ -547,6 +587,61 @@ test('a picture near a scan colours the room, one too far from it does not', () 
         drive(1)
         assert.equal(of('room')[0].colors[0], red, `${stampMs}`)
     }
+})
+
+const PIXELS = new Uint8ClampedArray(480 * 270 * 4).fill(150)
+const CALIBRATION = { k: { fx: 200, fy: 200, cx: 240, cy: 135 }, pose: { p: [0, 0, 1], q: [-0.5, 0.5, -0.5, 0.5] } }
+const pictureAt = (ms) => ({ type: 'frame', stampMs: MS + ms, width: 480, height: 270, pixels: PIXELS, calibration: CALIBRATION })
+
+for (const [name, pictureMs, colored, change] of [
+    ['before a new map', 280, false, () => ({ mapStamp: 2 })],
+    ['at the start of a new map', 300, true, () => ({ mapStamp: 2 })],
+    ['before a jump', 280, false, (room) => { room.jump(1.5); return {} }],
+    ['in the frame before', 310, false, () => ({ frame: 'map' })],
+    ['before a close', 280, false, (room) => { room.worker({ type: 'close' }); return {} }],
+]) {
+    test(`a picture from ${name} ${colored ? 'colours' : 'does not colour'} the room`, () => {
+        const room = makeRoom()
+        room.drive(2, [], { mapStamp: 1 })
+        room.worker(pictureAt(pictureMs))
+        const extra = { mapStamp: 1, ...change(room) }
+        room.drive(3, [{ ...WALL, x: 3.01 }, { ...WALL, x: 4.51 }], extra)
+        assert.equal(room.total(), 2)
+        assert.equal(room.of('room').at(-1).colors[0], colored ? 150 : 0)
+    })
+}
+
+/** Points in a row along y, 3 cm apart. */
+const row = (x, count, from = 0) => Array.from({ length: count }, (_, i) => ({ x, y: 1 + (from + i) * 0.03 + 0.01, z: 0.21, vision_class: 255 }))
+
+test('the page never has a slot to draw that has not been filled since the clear', () => {
+    const layer = createRoomLayer({ capacity: 2000 })
+    const room = makeRoom()
+    let taken = 0
+    const filled = (x) => {
+        const counts = []
+        for (const message of room.sent.slice(taken)) {
+            if (message.type === 'roomCleared') layer.clear()
+            if (message.type !== 'room') continue
+            layer.update(message)
+            layer.place({ floorZ: 0, share: 1, people: [] })
+            const { drawRange, attributes } = layer.object.geometry
+            const xs = attributes.position.array.slice(0, drawRange.count * 3).filter((_, i) => i % 3 === 0)
+            assert.ok(xs.every(x), `${drawRange.count} points after ${counts}`)
+            counts.push(message.total)
+        }
+        taken = room.sent.length
+        return counts
+    }
+    room.drive(3, row(3, 600))
+    assert.deepEqual(filled((x) => x < 4), [600])
+    room.worker({ type: 'clearRoom' })
+    room.drive(3, row(6, 200))
+    assert.deepEqual(filled((x) => x > 5), [200])
+    room.drive(2, row(8, 300, 60))
+    room.worker(pictureAt(900))
+    room.drive(1, [...row(6, 3), ...row(8, 300, 60)])
+    assert.deepEqual(filled((x) => x > 5), [200, 500])
 })
 
 for (const [reason, change] of [
@@ -577,6 +672,85 @@ test('scans from before a jump that are displayed after it was seen are not adde
     view(385)
     assert.equal(of('scan').at(-1).stampMs, MS + 380)
     assert.equal(of('room').length, 1)
+})
+
+test('scans from before a jump are not added after the button either', () => {
+    const { worker, view, pose, drive, of } = makeRoom()
+    drive(3)
+    for (const ms of [350, 360, 370, 380]) worker({ type: 'message', buffer: cloud(ms, [WALL]) })
+    view(340, { poses: [pose(390, 0), pose(400, 2)] })
+    worker({ type: 'clearRoom' })
+    view(385)
+    assert.equal(of('scan').at(-1).stampMs, MS + 380)
+    assert.equal(of('room').length, 1)
+})
+
+test('scans that wait to be displayed are added after the button', () => {
+    const { worker, view, pose, drive, of, total } = makeRoom()
+    drive(3)
+    for (const ms of [350, 360, 370]) worker({ type: 'message', buffer: cloud(ms, [WALL]) })
+    worker({ type: 'clearRoom' })
+    view(375, { poses: [pose(400, 0)] })
+    assert.equal(of('roomCleared').length, 1)
+    assert.equal(total(), 1)
+    assert.equal(of('room').length, 2)
+})
+
+test('a scan that comes after a later one was added is not added', () => {
+    const { worker, view, poses, of } = makePeople()
+    for (const [ms, showMs] of [[100, 100], [300, 300], [200, 310], [400, 400]]) {
+        worker({ type: 'message', buffer: cloud(ms, [WALL]) })
+        view(showMs, { poses })
+    }
+    assert.equal(of('room').at(-1)?.total, 1)
+    const late = makePeople()
+    for (const [ms, showMs] of [[100, 100], [300, 300], [200, 310]]) {
+        late.worker({ type: 'message', buffer: cloud(ms, [WALL]) })
+        late.view(showMs, { poses })
+    }
+    assert.equal(late.of('room').length, 0)
+})
+
+for (const [name, change] of [['', {}], [' and a new map before it', { mapStamp: 2 }]]) {
+    test(`the room grows on after a step back of the clock${name}`, () => {
+        const { worker, view, pose, of } = makePeople()
+        const show = (ms, points, extra) => {
+            worker({ type: 'message', buffer: cloud(ms, points) })
+            view(ms, { poses: [pose(ms, 0)], mapStamp: 1, ...extra })
+        }
+        for (const ms of [3700, 3800, 3900]) show(ms, [WALL])
+        assert.equal(of('room').at(-1).total, 1)
+        if (change.mapStamp) show(4000, [], change)
+        const before = of('room').length
+        for (const ms of [100, 200, 300]) show(ms, [{ ...WALL, y: -1 }], change)
+        assert.equal(of('scan').at(-1).stampMs, MS + 300)
+        assert.equal(of('room').length, before + 1)
+        for (let ms = 400; ms <= 2600; ms += 100) show(ms, ms < 2400 ? [] : [{ ...WALL, y: -2 }], change)
+        assert.equal(of('room').length, before + 2)
+    })
+}
+
+test('without memory for the room the scans are shown and one message says so', () => {
+    const { error } = console
+    const errors = []
+    console.error = (...text) => errors.push(text.join(' '))
+    const { Float64Array: Kept } = globalThis
+    globalThis.Float64Array = class extends Kept {
+        constructor(...given) {
+            if (given[0] > 1e6) throw new RangeError('no memory')
+            super(...given)
+        }
+    }
+    try {
+        const { drive, of } = makeRoom()
+        drive(4)
+        assert.deepEqual([of('scan').length, of('room').length], [4, 0])
+        assert.equal(errors.length, 1)
+        assert.match(errors[0], /memory/)
+    } finally {
+        globalThis.Float64Array = Kept
+        console.error = error
+    }
 })
 
 test('the button clears the room, and an empty room needs no answer', () => {

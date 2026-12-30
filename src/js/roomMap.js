@@ -231,9 +231,9 @@ export function createCameraView({ width, height, calibration: { k, pose } }, { 
  *   scan.
  *   takeRuns gives the points that are new or recoloured since the last call, `{first, count, positions, colors}` for
  *   each run of the point slots: x, y and z, and red, green, blue and brightness 0 to 255 of each. Slots at most
- *   RUN_GAP apart are in one run, with the unchanged points between them. Red, green
- *   and blue are 0 until the camera has seen the cell and at least 1 after that. Brightness is the reflectivity of the
- *   point, 255 without.
+ *   RUN_GAP apart are in one run, with the unchanged points between them, and the runs are in the order of the slots. Red,
+ *   green and blue are 0 until the camera has seen the cell and at least 1 after that. Brightness is the reflectivity of
+ *   the point, 255 without.
  *   count is the number of points, in slots 0 to count - 1. empty is whether no cell was hit since the last clear.
  */
 export function createRoomMap({ capacity = ROOM_CAPACITY, waiting = WAITING_CAPACITY } = {}) {

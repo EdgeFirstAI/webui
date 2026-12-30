@@ -67,6 +67,9 @@ function placed({ positions, count }, pose) {
     return out
 }
 
+/** Whether a stamp is before another of the same clock. */
+const isBefore = (stampMs, otherMs) => stampMs < otherMs && otherMs - stampMs <= DISCONTINUITY_MS
+
 /**
  * The worker's handling of messages, without the worker.
  * @param {function(object, ArrayBuffer[]=): void} post Sends a message to the page, with the buffers to transfer.
@@ -97,10 +100,10 @@ function placed({ positions, count }, pose) {
  *   Each scan the display time has passed is added to the room, without the points of people as findPeople gives them
  *   and those from PERSON_FROM_M to PERSON_TO_M above the floor within the radius and BESIDE_PERSON_M of their centre,
  *   or any point with a class while `personClass` is null, while the frame is fixed to the floor and the floor's height
- *   is known. After the scan the page is sent `room` {first,
- *   count, positions, colors, total} for each run of takeRuns, total being the points of the room; and `roomCleared`
- *   {reason} when the room was emptied: `button` for `clearRoom`, or a reason of createRoomWatch. Scans from before that
- *   are not added.
+ *   is known. After the scan the page is sent `room` {first, count, positions, colors, total} for each run of takeRuns,
+ *   total being the points of the room the page has after that message. It is sent `roomCleared` {reason} when the room
+ *   was emptied: `button` for `clearRoom`, or a reason of createRoomWatch, after which scans from before its fromMs are
+ *   not added.
  *   The scan to show is the newest at or before the display time that has a pose no more than CARRY_MS from a
  *   sample; in a frame that moves with the robot any pose will do.
  */
@@ -123,6 +126,8 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
     let shown = null
     let followed = { stampMs: -Infinity, known: [] }
     let placedMs = -Infinity
+    /** Points of the room the page has. */
+    let roomSent = 0
     /** How many people the page was sent for each scan. */
     const peopleSent = new StampBuffer({ capacity: SCANS_KEPT })
 
@@ -253,16 +258,18 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
         })
         sendPeople(stampMs, result)
         value.placed = { positions, labels, people }
-        placedMs = Math.max(placedMs, stampMs)
+        if (!isBefore(stampMs, placedMs)) placedMs = stampMs
+        if (roomFromMs - stampMs > DISCONTINUITY_MS) roomFromMs = -Infinity
         return value.placed
     }
 
-    const beforeRoom = (stampMs) => stampMs < roomFromMs && roomFromMs - stampMs <= DISCONTINUITY_MS
+    const beforeRoom = (stampMs) => isBefore(stampMs, roomFromMs)
 
     function clearRoom(reason, fromMs) {
         roomFromMs = fromMs
         if (!room || room.empty) return
         room.clear()
+        roomSent = 0
         post({ type: 'roomCleared', reason })
     }
 
@@ -287,7 +294,7 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
         for (const entry of scans.entries) {
             const { stampMs, value } = entry
             if (stampMs > displayMs) return
-            if (value.inRoom || beforeRoom(stampMs) || (!value.placed && stampMs < placedMs)) continue
+            if (value.inRoom || beforeRoom(stampMs) || (!value.placed && isBefore(stampMs, placedMs))) continue
             const pose = poseOf(stampMs)
             if (!pose) continue
             const { positions, people } = place(entry, pose)
@@ -298,10 +305,12 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
         }
     }
 
+    /** Send the changed points of the room, lowest slots first. */
     function sendRoom() {
         if (!room) return
         for (const run of room.takeRuns()) {
-            post({ type: 'room', ...run, total: room.count }, [run.positions.buffer, run.colors.buffer])
+            roomSent = Math.max(roomSent, run.first + run.count)
+            post({ type: 'room', ...run, total: roomSent }, [run.positions.buffer, run.colors.buffer])
         }
     }
 

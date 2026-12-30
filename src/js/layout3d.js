@@ -8,7 +8,7 @@ import { createPeopleLayer } from './peopleLayer.js'
 import { DEFAULT_RADIUS_M, PERSON_LABEL, parseClassRadius } from './peopleLabels.js'
 import { createPeopleTrack } from './peopleTrack.js'
 import { createPictureReader, PICTURE_SIZE } from './pictureReader.js'
-import { headingOf, isFixedFrame } from './poseTrack.js'
+import { CARRY_MS, headingOf, isFixedFrame } from './poseTrack.js'
 import { invertRigidTransform, tfToMatrix } from './projection.js'
 import { loadRobotModel } from './robotModel.js'
 import { createScanFeed } from './scanFeed.js'
@@ -191,13 +191,13 @@ export function createLayout3d({
         if (!scanFeed.shown) hiddenFrame = readHeader(bytes).frameId
     })
 
-    /** Send the worker the camera's picture when it is the one for a scan. */
+    /** Send the worker the camera's picture when it is the one for a scan and the camera's place at its stamp is known. */
     function sendPicture({ camera, labels }, frameId, colors) {
         const stampMs = picture.stampMs()
         if (stampMs === null || camera === null) return
         const taken = pictureReader.read(stampMs, (context, size) => {
             const pose = tracks.poseAt(frameId, camera.frameId, stampMs)
-            if (!pose) return null
+            if (!pose || pose.pastMs > CARRY_MS) return null
             const [[x, y, z], [qx, qy, qz, qw]] = [pose.p, pose.q]
             const cameraFromFloor = invertRigidTransform(tfToMatrix({ x, y, z }, { x: qx, y: qy, z: qz, w: qw }))
             picture.draw(context, size, { camera, cameraFromFloor, labels, colors })

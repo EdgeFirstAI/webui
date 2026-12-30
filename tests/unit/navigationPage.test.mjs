@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { createLayout3d } from '../../src/js/layout3d.js'
-import { NO_CLASS } from '../../src/js/navCodec.js'
+import { CODECS, NO_CLASS } from '../../src/js/navCodec.js'
 import { createNavState, STATE_KEYS } from '../../src/js/navState.js'
 import { parsePointCloud2 } from '../../src/js/pointcloud2.js'
 import * as THREE from '../../src/js/three.js'
@@ -90,6 +90,18 @@ function removeLabels(page) {
             for (let i = 0; i < totalPoints; i++) dataView.setUint16(i * pointStep + fieldMap.vision_class.offset, NO_CLASS, true)
         }
         handle(message)
+    }
+}
+
+/** Changes the messages of a topic that the simulated source sends while body runs. */
+async function changing(key, change, body) {
+    const codec = CODECS[key]
+    const { encode } = codec
+    codec.encode = (message) => encode(change(message))
+    try {
+        return await body()
+    } finally {
+        codec.encode = encode
     }
 }
 
@@ -509,6 +521,109 @@ for (const [name, leave, back] of ABSENCES) {
         assert.equal(cleared.length, 1)
     })
 }
+
+for (const [name, leave, back] of ABSENCES) {
+    test(`another frame of the map while ${name} clears the room, once`, async () => {
+        const page = await open3d({ query: '&scene=robot' })
+        await page.run(1500)
+        const cleared = answers(page, 'roomCleared')
+        const reasons = () => cleared.map(({ reason }) => reason)
+        const away = (ms) => page.run(ms, { drawing: !page.document.hidden })
+        leave(page)
+        const inMap = (grid) => ({ ...grid, header: { ...grid.header, frameId: 'map' } })
+        await changing('costmap/costmap', inMap, () => away(500))
+        assert.deepEqual(reasons(), ['frame'])
+        assert.equal(roomCount(page), 0)
+        back(page)
+        await page.run(1500)
+        assert.ok(roomCount(page) > 1000)
+        leave(page)
+        await away(500)
+        assert.deepEqual(reasons(), ['frame'])
+        assert.ok(roomCount(page) > 1000)
+    })
+}
+
+test('a map that starts again clears the room', async () => {
+    const page = await open3d({ query: '&scene=room' })
+    let mapStampMs = 1000
+    report(page, () => ({ mapStampMs }))
+    await page.run(1500)
+    const cleared = answers(page, 'roomCleared')
+    assert.ok(roomCount(page) > 1000)
+    mapStampMs = null
+    await page.run(200)
+    assert.deepEqual(cleared, [])
+    mapStampMs = 2000
+    await page.run(32)
+    assert.deepEqual(cleared.map(({ reason }) => reason), ['mapStamp'])
+    assert.equal(roomCount(page), 0)
+})
+
+test('a restart of the simulated data clears the room', async () => {
+    const page = await open3d({ query: '&scene=room' })
+    await page.run(1500)
+    const cleared = answers(page, 'roomCleared')
+    assert.ok(roomCount(page) > 1000)
+    page.debug.transport.controls.restart()
+    assert.deepEqual(cleared.map(({ reason }) => reason), ['button'])
+    assert.equal(roomCount(page), 0)
+})
+
+test('a picture goes out before the view of the same frame, with the camera matrix of its size', async () => {
+    const page = await open3d({ query: '&scene=room' })
+    await page.run(500)
+    const { posted } = page.workers[0]
+    let pictures = 0
+    for (let i = 0; i < 60; i++) {
+        const sent = posted.length
+        await page.run(16)
+        const drawn = posted.slice(sent).filter(({ type }) => type === 'frame' || type === 'view')
+        if (drawn.length === 1) continue
+        pictures++
+        assert.deepEqual(drawn.map(({ type }) => type), ['frame', 'view'])
+        const [{ width, height, calibration }] = drawn
+        assert.deepEqual([width, height], [480, 270])
+        assert.deepEqual(calibration.k, { fx: 250, fy: 250, cx: 240, cy: 135 })
+    }
+    assert.ok(pictures > 5, `${pictures}`)
+})
+
+test('no picture goes out once the place of the camera is more than 100 ms old', async () => {
+    const page = await openPage({ query: '&scene=room' })
+    const { state } = page.debug
+    const { followTransforms } = state
+    let newestMs = 0
+    let waiting = null
+    state.followTransforms = (tracks) => {
+        const { push } = tracks
+        tracks.push = (...sample) => {
+            if (waiting) waiting.push(sample)
+            else {
+                newestMs = Math.max(newestMs, sample[2])
+                push(...sample)
+            }
+        }
+        tracks.release = () => waiting.splice(0).forEach((sample) => push(...sample))
+        page.tracks = tracks
+        followTransforms(tracks)
+    }
+    choose(page, '3d')
+    await page.loaded()
+    await page.run(1500)
+    const pictures = () => postedOf(page, 'frame').map(({ stampMs }) => stampMs)
+    const scans = () => postedOf(page, 'message').length
+    const [before, scansBefore] = [pictures().length, scans()]
+    waiting = []
+    await page.run(700)
+    assert.ok(scans() >= scansBefore + 6)
+    assert.ok(pictures().slice(before).every((ms) => ms - newestMs <= 100), `${pictures().slice(before).map((ms) => ms - newestMs)}`)
+    const during = pictures().length
+    page.tracks.release()
+    waiting = null
+    await page.run(700)
+    assert.ok(pictures().length >= during + 5)
+})
 
 test('Clear room empties the room, which fills in again', async () => {
     const page = await open3d({ query: '&scene=room' })

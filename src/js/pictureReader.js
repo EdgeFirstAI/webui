@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import StampBuffer from './StampBuffer.js'
 
-// Reads the camera's picture back for the scans, small and no more often than the page can afford. No DOM or three.js
-// dependency.
+// Reads the camera's picture back for the scans, at a reduced size. No DOM or three.js dependency.
 
 /** Size a picture is read at, pixels. */
 export const PICTURE_SIZE = Object.freeze({ width: 480, height: 270 })

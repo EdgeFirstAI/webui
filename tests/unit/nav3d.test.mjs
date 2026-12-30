@@ -204,6 +204,14 @@ test('the room is drawn in a frame fixed to the floor while its layer is on, bef
     assert.equal(roomDrawn(draw, { settings: WITH_ROOM }).length, 0)
 })
 
+test('points the camera has not seen take the colour of the theme', () => {
+    const { view, draw } = working()
+    draw()
+    view.updateRoom(roomOf(5))
+    const [{ material }] = roomDrawn(draw, { settings: WITH_ROOM })
+    assert.equal(material.uniforms.unseen.value.getHexString(), '808080')
+})
+
 test('the room follows the share of the points that the quality allows', () => {
     const quality = { settings: { density: 1, glow: true, roomShare: 1 } }
     const { view, draw } = working(quality)
