@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ROOM_CAPACITY, createCameraView, createRoomMap, createRoomWatch } from '../../src/js/roomMap.js'
+import {
+    LOOKED_AT, NOWHERE_M, ROOM_CAPACITY, SCANS_TO_REMOVE, createCameraView, createRoomMap, createRoomWatch,
+} from '../../src/js/roomMap.js'
 
 const WALL = [3.01, 0.01, 1.01]
 /** Looks along x from 1 m above the floor. */
@@ -170,7 +172,7 @@ test('a room holds 1.2 million points', () => {
         const count = SIDE * SIDE
         const positions = new Float32Array(count * 3)
         for (let i = 0; i < count; i++) positions.set([(i % SIDE) * 0.03 + 0.01, Math.floor(i / SIDE) * 0.03 + 0.01, layer * 0.03 + 0.01], i * 3)
-        const scan = { count, positions, ranges: new Float32Array(count).fill(3), reflect: null, people: new Uint8Array(count), floorZ: 0 }
+        const scan = { count, positions, ranges: new Float32Array(count).fill(3), reflect: null, people: new Uint8Array(count), floorZ: 0, sensor: [0, 0, 1] }
         for (let i = 0; i < 3; i++) room.add(scan)
     }
     assert.equal(ROOM_CAPACITY, 1_200_000)
@@ -269,8 +271,8 @@ test('samples taken before are not taken for a jump, unless the clock went back'
     assert.equal(watch({ ...VIEW, displayMs: 100, poses: [sample(100, 0)] })?.reason, 'poseJump')
 })
 
-const at = (i) => [2 + i * 0.03 + 0.01, 0.01, 1.01]
-const placesOf = (room) => room.takeRuns().flatMap(({ positions }) => Array.from({ length: positions.length / 3 }, (_, i) => Math.floor((positions[i * 3] - 2) / 0.03)))
+const at = (i) => [2.01, i * 0.03 + 0.01, 1.01]
+const placesOf = (room) => room.takeRuns().flatMap(({ positions }) => Array.from({ length: positions.length / 3 }, (_, i) => Math.floor(positions[i * 3 + 1] / 0.03)))
 
 test('a room made from a saved one has its points, colours and brightness', () => {
     const room = small()
@@ -415,4 +417,218 @@ test('cells without a point do not count as the room when a scan is compared', (
     const room = small()
     addTimes(room, 2, [WALL])
     assert.deepEqual(room.compare(scanOf([WALL])), { compared: 1, matched: 0 })
+})
+
+/** A place `range` metres from the sensor, turned to the left and up by degrees. */
+function seenAt(range, left = 0, up = 0) {
+    const [turn, rise] = [left, up].map((degrees) => (degrees * Math.PI) / 180)
+    return [range * Math.cos(rise) * Math.cos(turn), range * Math.cos(rise) * Math.sin(turn), 1 + range * Math.sin(rise)]
+}
+/** Returns at `range` metres, half a degree apart, up to `reach` degrees around a direction. */
+function patch(range, { left = 0, up = 0, reach = 3 } = {}) {
+    const steps = Array.from({ length: reach * 4 + 1 }, (_, i) => i / 2 - reach)
+    return steps.flatMap((a) => steps.map((b) => seenAt(range, left + a, up + b)))
+}
+/** The places of the points in the slots of a room. */
+function heldIn(room) {
+    const { positions } = room.save()
+    return Array.from({ length: positions.length / 3 }, (_, i) => [...positions.subarray(i * 3, i * 3 + 3)])
+}
+const roomy = () => createRoomMap({ capacity: 2000, waiting: 2000 })
+const SPOT = seenAt(2, 10, 5)
+function roomWith(points = [SPOT]) {
+    const room = roomy()
+    addTimes(room, 3, points)
+    room.takeRuns()
+    return room
+}
+/** Whether the room still has a point within a centimetre of a place. */
+const has = (room, [x, y, z]) => heldIn(room).some((p) => Math.hypot(p[0] - x, p[1] - y, p[2] - z) < 0.01)
+const BEHIND = patch(4, { left: 10, up: 5 })
+
+test('a point is removed in the fifth scan in a row that sees past it, not the fourth', () => {
+    const room = roomWith()
+    addTimes(room, 4, BEHIND)
+    assert.ok(has(room, SPOT))
+    addTimes(room, 1, BEHIND)
+    assert.equal(SCANS_TO_REMOVE, 5)
+    assert.ok(!has(room, SPOT))
+})
+
+test('a removed point empties its slot, and the next point takes it', () => {
+    const room = roomWith([seenAt(2, -30), SPOT, seenAt(2, 40)])
+    const before = room.count
+    for (let i = 0; i < 5; i++) room.add(scanOf(BEHIND, { people: BEHIND.map((_, k) => k) }))
+    assert.deepEqual([before, room.count], [3, 2])
+    const [{ first, count, positions, colors }, ...others] = room.takeRuns()
+    assert.deepEqual([first, count, others.length], [1, 1, 0])
+    assert.deepEqual([...positions], [NOWHERE_M, NOWHERE_M, NOWHERE_M])
+    assert.deepEqual([...colors], [0, 0, 0, 0])
+    addTimes(room, 3, [seenAt(2, -60)])
+    const [next] = room.takeRuns()
+    assert.deepEqual([next.first, next.count, room.count], [1, 1, 3])
+    assert.deepEqual([...next.positions], [...Float32Array.from(seenAt(2, -60))])
+})
+
+test('the cell of a removed point starts again without hits', () => {
+    const room = roomWith()
+    addTimes(room, 5, BEHIND)
+    addTimes(room, 2, [SPOT])
+    assert.ok(!has(room, SPOT))
+    addTimes(room, 1, [SPOT])
+    assert.ok(has(room, SPOT))
+})
+
+for (const [name, scan, options] of [
+    ['a hit on its cell', [SPOT]],
+    ['a hit on its cell left out for a person', [SPOT], { people: [0] }],
+    ['a nearer return', [...BEHIND, seenAt(1, 10, 5)]],
+    ['a return nearer than the room takes', [...BEHIND, seenAt(0.5, 10, 5)]],
+    ['a scan without a return in its direction', []],
+    ['a scan that looks elsewhere', patch(4, { left: 60 })],
+]) {
+    test(`${name} starts the count of scans past a point again`, () => {
+        const room = roomWith()
+        addTimes(room, 4, BEHIND)
+        room.add(scanOf(scan, options))
+        addTimes(room, 4, BEHIND)
+        assert.ok(has(room, SPOT))
+        addTimes(room, 1, BEHIND)
+        assert.ok(!has(room, SPOT))
+    })
+}
+
+test('a hit near the other end of the cell of a close point starts the count again', () => {
+    const [close, other] = [[0.781, 0.001, 0.991], [0.781, 0.029, 1.019]]
+    const around = patch(4).filter(([, y, z]) => Math.hypot(y / 4, (z - 1) / 4) < 0.03)
+    const room = roomWith([close])
+    for (let i = 0; i < 4; i++) {
+        addTimes(room, 4, around)
+        room.add(scanOf([...around, other]))
+    }
+    assert.ok(has(room, close))
+    addTimes(room, 5, around)
+    assert.ok(!has(room, close))
+})
+
+for (const [name, points, options, kept] of [
+    ['a return nearer than the point', patch(1.5, { left: 10, up: 5 }), {}, true],
+    ['a return at the point', patch(2, { left: 10, up: 5 }), {}, true],
+    ['returns 0.13 m behind the point', patch(2.13, { left: 10, up: 5 }), {}, true],
+    ['returns 0.15 m behind the point', patch(2.15, { left: 10, up: 5 }), {}, false],
+    ['a nearer return one degree beside the point', [...BEHIND, seenAt(1.5, 11, 5)], {}, true],
+    ['a nearer return one degree above the point', [...BEHIND, seenAt(1.5, 10, 6)], {}, true],
+    ['a nearer return three degrees beside the point', [...BEHIND, seenAt(1.5, 13, 5)], {}, false],
+    ['no return', [], {}, true],
+    ['returns around its direction and none in it', patch(4, { left: 12.5, up: 5, reach: 1 }), {}, true],
+    ['returns in other directions', patch(4, { left: 190, up: 5 }), {}, true],
+    ['returns behind it from people', BEHIND, { people: BEHIND.map((_, i) => i) }, false],
+    ['returns behind it above what the room takes', BEHIND, { floorZ: -3 }, false],
+]) {
+    test(`${name} ${kept ? 'keep' : 'remove'}${/returns/.test(name) ? '' : 's'} a point`, () => {
+        const room = roomWith()
+        addTimes(room, 10, points, options)
+        assert.equal(has(room, SPOT), kept)
+    })
+}
+
+test('how far behind a point the returns must be grows with its distance', () => {
+    const spot = seenAt(10, 10, 5)
+    for (const [range, kept] of [[10.28, true], [10.32, false]]) {
+        const room = roomWith([spot])
+        addTimes(room, 5, patch(range, { left: 10, up: 5 }))
+        assert.equal(has(room, spot), kept, `${range} m`)
+    }
+})
+
+test('a scan sees past points on both sides of the direction opposite to x', () => {
+    for (const left of [179.9, -179.9]) {
+        const spot = seenAt(2, left, 0.5)
+        const room = roomWith([spot])
+        for (const up of [-0.4, 0.5, 1.4]) {
+            addTimes(room, 5, [...patch(4, { left: 180 }), seenAt(1, -left, up)])
+            assert.ok(has(room, spot), `${left} nearer on the other side, ${up} up`)
+        }
+        addTimes(room, 5, patch(4, { left: 180 }))
+        assert.ok(!has(room, spot), `${left}`)
+    }
+})
+
+test('the directions are those from the sensor where the scan was taken', () => {
+    const from = ([x, y, z], sensor) => [x + sensor[0], y + sensor[1], z + sensor[2] - 1]
+    const sensor = [5, -3, 1.5]
+    const room = roomWith([SPOT, from(SPOT, sensor)])
+    for (let i = 0; i < 5; i++) room.add({ ...scanOf(BEHIND.map((p) => from(p, sensor))), sensor })
+    assert.ok(has(room, SPOT))
+    assert.ok(!has(room, from(SPOT, sensor)))
+})
+
+test('the floor and a wall seen at a grazing angle stay while the sensor moves over them', () => {
+    const room = createRoomMap({ capacity: 60_000, waiting: 60_000 })
+    const beams = Array.from({ length: 121 }, (_, a) => Array.from({ length: 61 }, (_, e) => [a - 60, e - 45])).flat()
+    let removed = 0
+    for (let k = 0; k < 80; k++) {
+        const sensor = [k * 0.02, 0, 0.6]
+        const hits = beams.map(([left, up]) => {
+            const [x, y, z] = seenAt(1, left, up)
+            const ranges = [-0.6 / (z - 1), 0.5 / y, 12 / x].filter((r) => r > 0)
+            const range = Math.min(...ranges)
+            return [sensor[0] + x * range, y * range, 0.6 + (z - 1) * range]
+        })
+        room.add({ ...scanOf(hits), ranges: new Float32Array(hits.length).fill(3), sensor })
+        for (const { positions } of room.takeRuns()) for (let i = 0; i < positions.length; i += 3) if (positions[i] === NOWHERE_M) removed++
+    }
+    assert.ok(room.count > 1000, `${room.count}`)
+    assert.equal(removed, 0)
+})
+
+test('a saved room has no removed points, and its points are removed once it is used again', () => {
+    const other = seenAt(2, -30)
+    const room = roomWith([other, SPOT])
+    for (let i = 0; i < 5; i++) room.add(scanOf(BEHIND, { people: BEHIND.map((_, k) => k) }))
+    const saved = room.save()
+    assert.equal(saved.positions.length, 3)
+    assert.equal(saved.cells.length, 0)
+    const again = createRoomMap({ capacity: 2000, waiting: 2000, saved })
+    assert.deepEqual([again.count, has(again, other), has(again, SPOT)], [1, true, false])
+    addTimes(again, 5, patch(4, { left: -30 }))
+    assert.ok(!has(again, other))
+})
+
+test('a cleared room keeps no count of scans past its points', () => {
+    const room = roomWith()
+    addTimes(room, 4, BEHIND)
+    room.clear()
+    addTimes(room, 1, BEHIND)
+    addTimes(room, 3, [SPOT])
+    addTimes(room, 4, BEHIND)
+    assert.ok(has(room, SPOT))
+})
+
+test('a room with all its points removed is not empty until it is cleared', () => {
+    const room = roomWith()
+    for (let i = 0; i < 5; i++) room.add(scanOf(BEHIND, { people: BEHIND.map((_, k) => k) }))
+    assert.deepEqual([room.count, room.empty], [0, false])
+    room.clear()
+    assert.equal(room.empty, true)
+})
+
+test('a full room is looked at in turns, and a point seen past is then looked at in every scan', () => {
+    const capacity = LOOKED_AT * 3
+    const positions = new Float32Array(capacity * 3)
+    for (let i = 0; i < capacity - 1; i++) positions.set([-(i % 1000) * 0.03 - 50.02, Math.floor(i / 1000) * 0.03 + 0.01, 1.01], i * 3)
+    positions.set(SPOT, (capacity - 1) * 3)
+    const saved = { positions, colors: new Uint8Array(capacity * 4).fill(9), cells: new Float64Array(0), hits: new Uint8Array(0) }
+    const room = createRoomMap({ capacity, waiting: 2000, saved })
+    room.takeRuns()
+    const scan = scanOf(BEHIND, { people: BEHIND.map((_, k) => k) })
+    for (let i = 0; i < 6; i++) room.add(scan)
+    assert.equal(room.count, capacity)
+    room.add(scan)
+    assert.equal(room.count, capacity - 1)
+    const [{ first, positions: emptied }] = room.takeRuns()
+    assert.deepEqual([first, emptied[0]], [capacity - 1, NOWHERE_M])
+    addTimes(room, 3, [WALL])
+    assert.equal(room.count, capacity)
+    assert.deepEqual(room.takeRuns().map((run) => [run.first, run.count]), [[capacity - 1, 1]])
 })

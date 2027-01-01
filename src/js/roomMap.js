@@ -27,6 +27,18 @@ const COMPARED_FROM_M = 0.25
 const MATCH_M = 0.06
 /** One in this many points of a scan is compared at several places. */
 const COMPARED_EVERY = 8
+/** About the side of the squares of directions in which the nearest return of a scan is kept, degrees. */
+const DIRECTION_DEG = 1
+/** A scan sees past a point when the returns in its direction are farther than the point by more than this, metres, */
+const PAST_M = 0.1
+/** plus this share of the point's distance. */
+const PAST_SHARE = 0.02
+/** Scans in a row that see past a point before it is removed. */
+export const SCANS_TO_REMOVE = 5
+/** Slots looked at in each scan. */
+export const LOOKED_AT = 200_000
+/** x, y and z of a slot whose point was removed, metres. */
+export const NOWHERE_M = 1e6
 
 const CELLS_A_SIDE = 2 ** 17
 const HALF_SIDE = CELLS_A_SIDE / 2
@@ -71,8 +83,13 @@ function createQueue(first, end, older, newer) {
     }
 
     return {
+        /** Slots up to the last one taken, with those freed before it. */
         get used() {
             return next - first
+        },
+        /** Slots that are taken. */
+        get count() {
+            return linked
         },
         /** The slots that are taken, the oldest first. */
         slots() {
@@ -241,29 +258,100 @@ export function createCameraView({ width, height, calibration: { k, pose } }, { 
     }
 }
 
+const COLUMNS = 360 / DIRECTION_DEG
+const ROWS = 180 / DIRECTION_DEG
+const SQUARES_A_RADIAN = 180 / Math.PI / DIRECTION_DEG
+
+/** The angle of (x, y) from the x axis, -π to π, within 0.004 radians. */
+function angleOf(y, x) {
+    const across = Math.abs(x)
+    const up = Math.abs(y)
+    const share = across > up ? up / across : across / (up || 1)
+    const eighth = share * (Math.PI / 4 + 0.273 * (1 - share))
+    const quarter = across > up ? eighth : Math.PI / 2 - eighth
+    const half = x < 0 ? Math.PI - quarter : quarter
+    return y < 0 ? -half : half
+}
+
+/**
+ * How far a scan sees in each direction from the sensor.
+ * @returns {{take: function({count: number, positions: Float32Array, sensor: number[]}): void,
+ *   isPast: function(number, number, number): boolean}}
+ *   take replaces the scan by another: x, y and z of each return and of the sensor, metres. isPast says whether the scan
+ *   sees past a place: there is a return in the place's DIRECTION_DEG square, and those in it and in the squares beside it
+ *   are all farther than the place by more than PAST_M and PAST_SHARE of its distance.
+ */
+function createSight() {
+    const nearest = new Float32Array(COLUMNS * ROWS)
+    const returned = new Uint8Array(COLUMNS * ROWS)
+    let sensorX = 0
+    let sensorY = 0
+    let sensorZ = 0
+    /** Distance of the place last given to squareOf. */
+    let range = 0
+
+    function squareOf(x, y, z) {
+        const dx = x - sensorX
+        const dy = y - sensorY
+        const dz = z - sensorZ
+        const flat = Math.sqrt(dx * dx + dy * dy)
+        range = Math.sqrt(flat * flat + dz * dz)
+        const column = Math.min(COLUMNS - 1, Math.floor((angleOf(dy, dx) + Math.PI) * SQUARES_A_RADIAN))
+        const row = Math.min(ROWS - 1, Math.floor((angleOf(dz, flat) + Math.PI / 2) * SQUARES_A_RADIAN))
+        return row * COLUMNS + column
+    }
+
+    return {
+        take({ count, positions, sensor }) {
+            [sensorX, sensorY, sensorZ] = sensor
+            nearest.fill(Infinity)
+            returned.fill(0)
+            for (let i = 0; i < count; i++) {
+                const square = squareOf(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2])
+                const column = square % COLUMNS
+                const row = (square - column) / COLUMNS
+                returned[square] = 1
+                for (let r = Math.max(0, row - 1); r <= Math.min(ROWS - 1, row + 1); r++) {
+                    for (let c = column - 1; c <= column + 1; c++) {
+                        const beside = r * COLUMNS + ((c + COLUMNS) % COLUMNS)
+                        if (range < nearest[beside]) nearest[beside] = range
+                    }
+                }
+            }
+        },
+        isPast(x, y, z) {
+            const square = squareOf(x, y, z)
+            return returned[square] === 1 && nearest[square] - range > PAST_M + PAST_SHARE * range
+        },
+    }
+}
+
 /** Whether the room takes a point at a distance from the sensor and a height above the floor, metres. */
 const isInReach = (range, height) => range > NEAREST_M && height <= HIGHEST_M
 
 /**
  * The room: at most `capacity` points, the first one found in each 3 cm cell in the SCANS_TO_ADD-th scan that hits it.
- * A full room replaces the point whose cell was hit longest ago. Of the cells without a point the last `waiting` hit are
+ * A full room replaces the point whose cell was hit longest ago. A point is removed once SCANS_TO_REMOVE scans in a row
+ * have seen past it, and its cell then starts again without hits. Of the cells without a point the last `waiting` hit are
  * remembered.
  * @param {{capacity?: number, waiting?: number, saved?: object}} [options] `saved` is what `save` of another room gave,
  *   which the room starts with, all its points new.
  * @returns {{add: function(object, (object|null)=): void, takeRuns: function(): object[], save: function(): object,
  *   compare: function(object): {compared: number, matched: number},
  *   compareMoved: function(object, number[][]): number[], clear: function(): void, count: number, empty: boolean}}
- *   add({count, positions, ranges, reflect, people, floorZ}, picture) takes a scan: x, y and z of each point in a frame
- *   fixed to the floor with z up, and its distance from the sensor, metres; its reflectivity 0 to 255, or null for a
- *   cloud without; 1 in `people` for the points left out for people; and the height of the floor. Points up to NEAREST_M
- *   from the sensor and more than HIGHEST_M above the floor are left out. `picture` is as createCameraView takes it. The
- *   first time the camera sees a cell the cell takes the pixel's colour, and moves COLOR_SHARE of the way at each later
- *   scan.
- *   takeRuns gives the points that are new or recoloured since the last call, `{first, count, positions, colors}` for
- *   each run of the point slots: x, y and z, and red, green, blue and brightness 0 to 255 of each. Slots at most
- *   RUN_GAP apart are in one run, with the unchanged points between them, and the runs are in the order of the slots. Red,
- *   green and blue are 0 until the camera has seen the cell and at least 1 after that. Brightness is the reflectivity of
- *   the point, 255 without.
+ *   add({count, positions, ranges, reflect, people, floorZ, sensor}, picture) takes a scan: x, y and z of each point in a
+ *   frame fixed to the floor with z up, and its distance from the sensor, metres; its reflectivity 0 to 255, or null for a
+ *   cloud without; 1 in `people` for the points left out for people; the height of the floor; and x, y and z of the
+ *   sensor. Points up to NEAREST_M from the sensor and more than HIGHEST_M above the floor are left out. `picture` is as
+ *   createCameraView takes it. The first time the camera sees a cell the cell takes the pixel's colour, and moves
+ *   COLOR_SHARE of the way at each later scan. The points that the last scan saw past and those of the next LOOKED_AT
+ *   slots are looked at in each scan, with all its returns, also those left out.
+ *   takeRuns gives the points that are new, recoloured or removed since the last call, `{first, count, positions, colors}`
+ *   for each run of the point slots: x, y and z, and red, green, blue and brightness 0 to 255 of each. Slots at most
+ *   RUN_GAP apart are in one run, with the unchanged slots between them, and the runs are in the order of the slots. A slot
+ *   whose point was removed has NOWHERE_M for x, y and z and 0 for the colours until another point takes it. Red, green
+ *   and blue are 0 until the camera has seen the cell and at least 1 after that. Brightness is the reflectivity of the
+ *   point, 255 without.
  *   save gives a copy of the room, longest ago hit first: `positions`, x, y and z of each point; `colors`, red, green,
  *   blue and brightness of each; `cells`, a number for each cell without a point; and `hits`, red, green and blue of each
  *   of those cells and the scans that hit it.
@@ -272,9 +360,8 @@ const isInReach = (range, height) => range > NEAREST_M && height <= HIGHEST_M
  *   of the room.
  *   compareMoved(scan, moves) gives, for each [x, y, turn] of `moves`, the `matched` of the scan's points turned by it about
  *   the sensor and then moved, of every COMPARED_EVERY-th point of the scan. x and y are in metres and turn, 0 when left
- *   out, in degrees counterclockwise. The points compared are the same for every move. The scan also has `sensor`, the x, y
- *   and z of the sensor, metres.
- *   count is the number of points, in slots 0 to count - 1. empty is whether no cell was hit since the last clear.
+ *   out, in degrees counterclockwise. The points compared are the same for every move.
+ *   count is the number of points. empty is whether no cell was hit since the last clear.
  * @throws {RangeError} When `saved` is not whole or does not fit, or there is no memory for the room.
  */
 export function createRoomMap({ capacity = ROOM_CAPACITY, waiting = WAITING_CAPACITY, saved = null } = {}) {
@@ -290,6 +377,12 @@ export function createRoomMap({ capacity = ROOM_CAPACITY, waiting = WAITING_CAPA
     const colors = new Uint8Array(size * 4)
     const positions = new Float32Array(capacity * 3)
     const changes = createChanges(capacity)
+    const sight = createSight()
+    /** Scans in a row that saw past each point. */
+    const seenPast = new Uint8Array(capacity)
+    /** The slots with a count in `seenPast`. */
+    let counted = []
+    let nextLookedAt = 0
     let scanNumber = 0
 
     const drop = (slot) => index.remove(slot)
@@ -312,7 +405,7 @@ export function createRoomMap({ capacity = ROOM_CAPACITY, waiting = WAITING_CAPA
     }
 
     /** Whether the colour changed. */
-    function look(slot, pixels, at) {
+    function recolor(slot, pixels, at) {
         const c = slot * 4
         const share = colors[c] === 0 ? 1 : COLOR_SHARE
         let changed = false
@@ -322,6 +415,38 @@ export function createRoomMap({ capacity = ROOM_CAPACITY, waiting = WAITING_CAPA
             if (colors[c + i] !== before) changed = true
         }
         return changed
+    }
+
+    function removePoint(slot) {
+        index.remove(slot)
+        points.free(slot)
+        positions.fill(NOWHERE_M, slot * 3, slot * 3 + 3)
+        colors.fill(0, slot * 4, slot * 4 + 4)
+        seenPast[slot] = 0
+        changes.add(slot)
+    }
+
+    /**
+     * Count a scan that sees past a point whose cell it did not hit, and remove the point after SCANS_TO_REMOVE. Whether
+     * it has a count now.
+     */
+    function look(slot) {
+        const at = slot * 3
+        if (hitIn[slot] === scanNumber || !sight.isPast(positions[at], positions[at + 1], positions[at + 2])) seenPast[slot] = 0
+        else if (++seenPast[slot] === SCANS_TO_REMOVE) removePoint(slot)
+        return seenPast[slot] > 0
+    }
+
+    /** Look at the points that have a count, and at the next LOOKED_AT slots. */
+    function removeSeenPast(scan) {
+        sight.take(scan)
+        counted = counted.filter((slot) => seenPast[slot] > 0 && look(slot))
+        const { used } = points
+        for (let left = Math.min(used, LOOKED_AT); left > 0; left--) {
+            if (nextLookedAt >= used) nextLookedAt = 0
+            const slot = nextLookedAt++
+            if (seenPast[slot] === 0 && positions[slot * 3] !== NOWHERE_M && look(slot)) counted.push(slot)
+        }
     }
 
     function add(scan, picture = null) {
@@ -340,7 +465,7 @@ export function createRoomMap({ capacity = ROOM_CAPACITY, waiting = WAITING_CAPA
             else if (hitIn[slot] === scanNumber) continue
             hitIn[slot] = scanNumber
             const pixel = pixelOf ? pixelOf(x, y, z) : NONE
-            const recolored = pixel !== NONE && look(slot, picture.pixels, pixel)
+            const recolored = pixel !== NONE && recolor(slot, picture.pixels, pixel)
             if (slot < capacity) {
                 points.touch(slot)
                 if (recolored) changes.add(slot)
@@ -358,6 +483,7 @@ export function createRoomMap({ capacity = ROOM_CAPACITY, waiting = WAITING_CAPA
             colors[slot * 4 + 3] = reflect ? reflect[i] : EVEN_BRIGHTNESS
             changes.add(slot)
         }
+        removeSeenPast(scan)
     }
 
     function takeRuns() {
@@ -482,9 +608,11 @@ export function createRoomMap({ capacity = ROOM_CAPACITY, waiting = WAITING_CAPA
             others.clear()
             index.clear()
             changes.take()
+            seenPast.fill(0)
+            counted = []
         },
         get count() {
-            return points.used
+            return points.count
         },
         get empty() {
             return points.used === 0 && others.used === 0
