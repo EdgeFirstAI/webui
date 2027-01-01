@@ -445,6 +445,10 @@ function roomWith(points = [SPOT]) {
 /** Whether the room still has a point within a centimetre of a place. */
 const has = (room, [x, y, z]) => heldIn(room).some((p) => Math.hypot(p[0] - x, p[1] - y, p[2] - z) < 0.01)
 const BEHIND = patch(4, { left: 10, up: 5 })
+/** Returns behind SPOT, one in its square and in each of the eight around it but those of `without`. */
+const around = (without) => [-1, 0, 1].flatMap((left) => [-1, 0, 1].map((up) => [left, up]))
+    .filter(([left, up]) => !without.some(([l, u]) => l === left && u === up))
+    .map(([left, up]) => seenAt(4, 10 + left, 5 + up))
 
 test('a point is removed in the fifth scan in a row that sees past it, not the fourth', () => {
     const room = roomWith()
@@ -520,7 +524,10 @@ for (const [name, points, options, kept] of [
     ['a nearer return one degree above the point', [...BEHIND, seenAt(1.5, 10, 6)], {}, true],
     ['a nearer return three degrees beside the point', [...BEHIND, seenAt(1.5, 13, 5)], {}, false],
     ['no return', [], {}, true],
-    ['returns around its direction and none in it', patch(4, { left: 12.5, up: 5, reach: 1 }), {}, true],
+    ['returns around its direction and none in it', around([[0, 0]]), {}, true],
+    ...[[1, 0, 'left of'], [-1, 0, 'right of'], [0, 1, 'above'], [0, -1, 'below']].map(([left, up, side]) => [
+        `no return in the square ${side} it`, around([[left, up]]), {}, true]),
+    ['returns in its square and in those beside, above and below it', around([[1, 1], [1, -1], [-1, 1], [-1, -1]]), {}, false],
     ['returns in other directions', patch(4, { left: 190, up: 5 }), {}, true],
     ['returns behind it from people', BEHIND, { people: BEHIND.map((_, i) => i) }, false],
     ['returns behind it above what the room takes', BEHIND, { floorZ: -3 }, false],
@@ -554,6 +561,20 @@ test('a scan sees past points on both sides of the direction opposite to x', () 
     }
 })
 
+test('a place beside the direction opposite to x needs a return on the other side of it', () => {
+    for (const [left, across] of [[179.5, 180.5], [-179.5, -180.5]]) {
+        const spot = seenAt(2, left, 0.5)
+        const inward = left - (across - left)
+        const squares = [left, inward, across].flatMap((a) => [-0.5, 0.5, 1.5].map((up) => [a, up]))
+        const scanWithout = (gap) => squares.filter(([a, up]) => !(gap && a === across && up === 0.5)).map(([a, up]) => seenAt(4, a, up))
+        const room = roomWith([spot])
+        addTimes(room, 10, scanWithout(true))
+        assert.ok(has(room, spot), `${left}`)
+        addTimes(room, 5, scanWithout(false))
+        assert.ok(!has(room, spot), `${left}`)
+    }
+})
+
 test('the directions are those from the sensor where the scan was taken', () => {
     const from = ([x, y, z], sensor) => [x + sensor[0], y + sensor[1], z + sensor[2] - 1]
     const sensor = [5, -3, 1.5]
@@ -580,6 +601,91 @@ test('the floor and a wall seen at a grazing angle stay while the sensor moves o
     }
     assert.ok(room.count > 1000, `${room.count}`)
     assert.equal(removed, 0)
+})
+
+const EYE = [0, 0, 0.6]
+/** Distance from EYE to a plane across an axis, in a direction. */
+const plane = (axis, at) => (d) => ((at - EYE[axis]) / d[axis] > 0 ? (at - EYE[axis]) / d[axis] : Infinity)
+/** Distance from EYE to a box on the floor, in a direction. */
+const box = ([x0, x1], [y0, y1], height) => (d) => {
+    let enter = 0
+    let leave = Infinity
+    for (const [axis, low, high] of [[0, x0, x1], [1, y0, y1], [2, 0, height]]) {
+        const ends = [(low - EYE[axis]) / d[axis], (high - EYE[axis]) / d[axis]]
+        enter = Math.max(enter, Math.min(...ends))
+        leave = Math.min(leave, Math.max(...ends))
+    }
+    return enter < leave ? enter : Infinity
+}
+/** A scan from EYE of a view 120 degrees wide and 40 high with a beam every 0.6 degrees, turned to the left by a yaw in degrees. */
+function viewOf(things, yaw) {
+    const points = []
+    for (let column = -100; column <= 100; column++) {
+        for (let row = -33; row <= 33; row++) {
+            const left = (column * 0.6 + yaw) * Math.PI / 180
+            const up = row * 0.6 * Math.PI / 180
+            const d = [Math.cos(up) * Math.cos(left), Math.cos(up) * Math.sin(left), Math.sin(up)]
+            const range = Math.min(...things.map((thing) => thing(d)))
+            if (range < 40) points.push(d.map((v, axis) => EYE[axis] + v * range))
+        }
+    }
+    return { ...scanOf(points), sensor: EYE }
+}
+/** Adds three scans at each yaw. */
+function turnOver(room, things, yaws) {
+    for (const yaw of yaws) for (let i = 0; i < 3; i++) room.add(viewOf(things, yaw))
+}
+/** How many of the points `before` are no longer in a room. */
+function lostFrom(room, before) {
+    const held = new Set(heldIn(room).map(String))
+    return before.filter((point) => !held.has(String(point))).length
+}
+const FLOOR = plane(2, 0)
+const yawsFrom = (first, count, step) => Array.from({ length: count }, (_, i) => first + i * step)
+
+test('a box just outside the view stays when the wall behind it is seen up to the edge of the view', () => {
+    const things = [FLOOR, plane(0, 5), box([2, 2.3], [0.02, 0.4], 1.2)]
+    for (const edge of [0.05, 0.3, 0.5]) {
+        const room = createRoomMap({ capacity: 100_000, waiting: 200_000 })
+        turnOver(room, things, yawsFrom(-10, 20, 0.37))
+        const before = heldIn(room)
+        const scan = viewOf(things, edge - 60)
+        for (let i = 0; i < 10; i++) room.add(scan)
+        assert.equal(lostFrom(room, before), 0, `last beam at ${edge}`)
+    }
+})
+
+test('a wall close beside the sensor stays at the edge of the view', () => {
+    const things = [FLOOR, plane(0, 12), plane(1, 0.5)]
+    for (const yaw of [-54.7, -55, -55.6]) {
+        const room = createRoomMap({ capacity: 100_000, waiting: 200_000 })
+        turnOver(room, things, yawsFrom(-45, 20, -0.8))
+        const before = heldIn(room)
+        const scan = viewOf(things, yaw)
+        for (let i = 0; i < 10; i++) room.add(scan)
+        assert.equal(lostFrom(room, before), 0, `yaw ${yaw}`)
+    }
+})
+
+test('a thin post stays when the sensor turns slowly until the post is out of the view', () => {
+    const post = box([2, 2.03], [-0.4, -0.37], 1.2)
+    const things = [FLOOR, plane(0, 5), post]
+    const room = createRoomMap({ capacity: 100_000, waiting: 200_000 })
+    turnOver(room, things, yawsFrom(-67.9, 10, -0.1))
+    const before = heldIn(room).filter(([x, y, z]) => Math.abs(x - 2) < 0.05 && Math.abs(y + 0.4) < 0.05 && z > 0.1)
+    assert.ok(before.length > 20, `${before.length}`)
+    for (const yaw of yawsFrom(-68.9, 50, -0.1)) room.add(viewOf(things, yaw))
+    assert.equal(lostFrom(room, before), 0)
+})
+
+test('a person in the view leaves nothing when the wall behind them is seen', () => {
+    const wall = [FLOOR, plane(0, 5)]
+    const room = createRoomMap({ capacity: 100_000, waiting: 200_000 })
+    turnOver(room, [...wall, box([2, 2.3], [-0.25, 0.25], 1.2)], [0])
+    const standing = (held) => held.filter(([x, , z]) => x > 1.95 && x < 2.35 && z > 0.2).length
+    assert.ok(standing(heldIn(room)) > 500)
+    for (let i = 0; i < 5; i++) room.add(viewOf(wall, 0))
+    assert.equal(standing(heldIn(room)), 0)
 })
 
 test('a saved room has no removed points, and its points are removed once it is used again', () => {

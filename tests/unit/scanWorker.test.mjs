@@ -431,6 +431,11 @@ test('a track number that changes between two scans leaves one person with one r
 })
 
 const WALL = { x: 3, y: 1.5, z: 0.21, vision_class: 255 }
+/** Returns 6 cm apart on a wall 6 m ahead, between two places to the left and two heights from the sensor, metres. */
+function wallBehind([right, left], [low, high]) {
+    const along = (from, to) => Array.from({ length: Math.round((to - from) / 0.06) + 1 }, (_, i) => from + i * 0.06)
+    return along(right, left).flatMap((y) => along(low, high).map((z) => ({ x: 6, y, z, vision_class: 255 })))
+}
 
 /** A worker whose people and floor are known, with a scan of `points` each 100 ms shown as it comes. */
 function makeRoom(settings = {}, { layout = 'fusion' } = {}) {
@@ -616,27 +621,28 @@ for (const [name, pictureMs, colored, change] of [
 
 test('what scans see past is emptied in the room the page has, and the page draws nothing there', () => {
     const { drive, of, total } = makeRoom()
-    const beyond = { x: 6, y: 3, z: 0.42, vision_class: 255 }
+    const beyond = wallBehind([2.71, 3.31], [0.13, 0.73])
+    const slots = 2 + beyond.length
     const beside = { x: 3, y: -1.5, z: 0.21, vision_class: 255 }
     drive(3, [beside, WALL])
     assert.equal(total(), 2)
-    drive(4, [beyond])
+    drive(4, beyond)
     assert.equal(of('room').at(-1).positions[0], 6)
-    drive(1, [beyond])
+    drive(1, beyond)
     const emptied = of('room').at(-1)
-    assert.deepEqual([emptied.first, emptied.count, emptied.total], [1, 1, 3])
+    assert.deepEqual([emptied.first, emptied.count, emptied.total], [1, 1, slots])
     assert.deepEqual([...emptied.positions, ...emptied.colors], [NOWHERE_M, NOWHERE_M, NOWHERE_M, 0, 0, 0, 0])
     assert.equal(of('roomCleared').length, 0)
     drive(3, [{ ...WALL, x: 2.8 }])
     const next = of('room').at(-1)
-    assert.deepEqual([next.first, next.count, next.total], [1, 1, 3])
+    assert.deepEqual([next.first, next.count, next.total], [1, 1, slots])
     assert.deepEqual([...next.positions], [...Float32Array.from([2.8, 1.5, 1.21])])
 })
 
 test('a person who stood where nobody labelled them is gone half a second after they left', () => {
     const { drive, of } = makeRoom()
     const person = unlabelled(0)
-    const behind = person.map(({ x, y, z, ...rest }) => ({ ...rest, x: x * 2, y: y * 2, z: z * 2 }))
+    const behind = wallBehind([-0.5, 0.5], [-1.8, 1.5])
     const held = () => {
         const slots = []
         for (const { first, count, positions } of of('room')) for (let i = 0; i < count; i++) slots[first + i] = positions.slice(i * 3, i * 3 + 3)
@@ -665,7 +671,7 @@ test('the slots of people who passed are taken again, and an emptied slot is nev
         for (const slot of emptied) assert.deepEqual(room.colors[slot], [0, 0, 0, 0])
         return emptied.length
     }
-    const wall = unlabelled(0).map((point) => ({ ...point, x: point.x * 2, y: point.y * 2, z: point.z * 2 }))
+    const wall = wallBehind([-0.5, 0.5], [-1.8, 1.5])
     drive(5, wall)
     let most = 0
     for (let pass = 0; pass < 40; pass++) {

@@ -278,8 +278,9 @@ function angleOf(y, x) {
  * @returns {{take: function({count: number, positions: Float32Array, sensor: number[]}): void,
  *   isPast: function(number, number, number): boolean}}
  *   take replaces the scan by another: x, y and z of each return and of the sensor, metres. isPast says whether the scan
- *   sees past a place: there is a return in the place's DIRECTION_DEG square, and those in it and in the squares beside it
- *   are all farther than the place by more than PAST_M and PAST_SHARE of its distance.
+ *   sees past a place: there are returns in the place's DIRECTION_DEG square and in those to its left, to its right, above
+ *   and below it, and all returns in it and in the eight squares around it are farther than the place by more than PAST_M
+ *   and PAST_SHARE of its distance.
  */
 function createSight() {
     const nearest = new Float32Array(COLUMNS * ROWS)
@@ -299,6 +300,16 @@ function createSight() {
         const column = Math.min(COLUMNS - 1, Math.floor((angleOf(dy, dx) + Math.PI) * SQUARES_A_RADIAN))
         const row = Math.min(ROWS - 1, Math.floor((angleOf(dz, flat) + Math.PI / 2) * SQUARES_A_RADIAN))
         return row * COLUMNS + column
+    }
+
+    function isSurrounded(square) {
+        const column = square % COLUMNS
+        const first = square - column
+        return returned[square] === 1
+            && returned[first + (column + 1) % COLUMNS] === 1
+            && returned[first + (column + COLUMNS - 1) % COLUMNS] === 1
+            && returned[square + COLUMNS] === 1
+            && returned[square - COLUMNS] === 1
     }
 
     return {
@@ -321,7 +332,7 @@ function createSight() {
         },
         isPast(x, y, z) {
             const square = squareOf(x, y, z)
-            return returned[square] === 1 && nearest[square] - range > PAST_M + PAST_SHARE * range
+            return nearest[square] - range > PAST_M + PAST_SHARE * range && isSurrounded(square)
         },
     }
 }
