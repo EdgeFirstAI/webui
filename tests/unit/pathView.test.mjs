@@ -259,6 +259,29 @@ test('drawPath skips the ribbon when the plan layer is off', () => {
     assert.ok(styles.includes('goal'))
 })
 
+test('drawPath leaves out only the ribbon when its ribbon setting is off', () => {
+    const frame = gridFrame({ resolution: 0.5, width: 40, height: 40, origin: { position: { x: -10, y: -10, z: 0 }, orientation: IDENTITY_Q } })
+    const vm = viewModel({
+        plan: PLAN, goal: GOAL, gridInfoFrame: frame, age: new Float32Array(1600).fill(1),
+        corridor: [{ x: 2, y: -0.5 }, { x: 8, y: -0.5 }, { x: 8, y: 0.5 }, { x: 2, y: 0.5 }],
+        points: [{ x: 4, y: 1, z: 0.5, classId: 0 }],
+        labels: ['person'],
+    })
+    const drawn = (settings) => {
+        const { ctx, calls } = recorder()
+        const view = drawPath(ctx, SIZE, vm, settings, COLORS)
+        assert.equal(typeof view.floorAt, 'function')
+        return calls
+    }
+    const everything = { plan: true, goal: true, corridor: true, points: true }
+    const without = drawn({ layers: everything, ribbon: false })
+    assert.deepEqual(without, drawn({ layers: { ...everything, plan: false } }))
+    assert.ok(drawn({ layers: everything, ribbon: true }).length > without.length)
+    assert.deepEqual(drawn({ layers: everything, ribbon: true }), drawn({ layers: everything }))
+    assert.deepEqual(fills(without).map((f) => f.fillStyle), ['goal'])
+    assert.equal(without.filter((c) => c.op === 'fillRect').length, 1)
+})
+
 test('drawPath skips the goal marker when the goal layer is off', () => {
     const { ctx, calls } = recorder()
     const settings = { ...SETTINGS, layers: { ...SETTINGS.layers, goal: false } }

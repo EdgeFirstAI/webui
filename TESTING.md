@@ -193,6 +193,30 @@ Accept the self-signed certificate when prompted.
 - Cluster mode: Distinct colours per cluster ID (requires cluster topic)
 - Vision Class mode: Segmentation mask colours per class (requires fusion topic)
 
+### Navigation Path Testing
+
+The Navigation page runs without a device on simulated data. Serve `src/` with any static file server and open `/navigation.html?source=mock`:
+
+```bash
+cd src && python3 -m http.server 8000 --bind 127.0.0.1
+```
+
+Choose the scene in the bar at the top, or with `&scene=` in the address. Repeat in both themes and in the three layouts:
+
+1. "Empty floor": the path has bright edges and pulses that move toward the goal
+2. "Box placed on the plan": while replanning the pulses stop and the path past the box is faded; then the new route sweeps out from the robot and the old one fades to blue
+3. "Goal behind a standing person": the path stops short of the goal and has no pulses
+4. "Person crossing the plan": edges are dashed where the path crosses remembered floor
+5. "Robot turning a corner": the pulses do not jump while the robot drives
+6. "Planner stops publishing": the path disappears when the banner reads "Stale". Click "Clear goal" in another scene: the path disappears at once
+7. Click the floor on the path, beside it and near the left, right and bottom edges of the image; the goal moves to each click. In the browser console, `getComputedStyle(document.getElementById('navigation-canvas-route')).pointerEvents` is `none`
+8. Turn on the system's reduced-motion setting; the path is drawn whole and nothing on it moves
+9. In the browser console, run `document.getElementById('navigation-canvas-route').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()`; the flat gold ribbon replaces the animated path
+10. Reload and run `lose = document.getElementById('navigation-canvas-route').getContext('webgl2').getExtension('WEBGL_lose_context')`, then `lose.loseContext()` and `lose.restoreContext()`; the ribbon appears, then the animated path returns and follows new plans
+11. Resize the window to a wide and to a tall shape, and move it to a screen with another pixel ratio; the path stays on the floor between the module and the goal, and nothing of it is drawn outside the image
+12. In the developer tools, override `js/routeLayer.js` with a copy whose `void main() {` lines are misspelt and reload; the console reports the shader and the flat ribbon is drawn
+13. Start the browser with WebGL off (Chrome: `--disable-gpu --disable-3d-apis`); the flat ribbon is drawn
+
 ### Configuration Pages Testing
 
 1. Navigate to Settings (`/config/settings`)
@@ -305,13 +329,13 @@ Test on supported browsers:
 
 ## Unit Tests
 
-The stamp, buffer, clock, frame and tile modules, and the overlay modules (`projection.js`, `radarOverlay.js`, `colorMaps.js`, `reconnectingSocket.js`, `topicGate.js`, `serviceGate.js`, `viewMirror.js`, `lidarColors.js`, `drawingBuffer.js`), are pure and covered by `node --test` unit tests in `tests/unit/`. They need Node.js 22 or later and no `npm install`:
+The stamp, buffer, clock, frame and tile modules, and the overlay modules (`projection.js`, `radarOverlay.js`, `colorMaps.js`, `reconnectingSocket.js`, `topicGate.js`, `serviceGate.js`, `viewMirror.js`, `lidarColors.js`, `drawingBuffer.js`, `routeStrip.js`), are pure and covered by `node --test` unit tests in `tests/unit/`. They need Node.js 22 or later and no `npm install`:
 
 ```bash
 node --test "tests/unit/*.test.mjs"
 ```
 
-`pointLayer.js` and `lidarOverlay.js` import Three.js, which loads in Node.js without a browser; their tests check the buffers, the matrices and the pixels the points land on, not the shader. `tests/unit/fixtures/pointCloud.mjs` encodes PointCloud2 messages for them.
+`pointLayer.js`, `lidarOverlay.js`, `routeLayer.js` and `routeOverlay.js` import Three.js, which loads in Node.js without a browser; their tests check the buffers, the uniforms, the matrices and the pixels the points land on, not the shaders. `tests/unit/fixtures/pointCloud.mjs` encodes PointCloud2 messages for them.
 
 Quote the glob; Node 24 does not accept a bare directory argument.
 
@@ -451,6 +475,10 @@ data-testid="<page>-<element>-<name>"
 - `grid-mirror` - View mirror selector (Off, Horizontal, Vertical, Both); mirrors the drawn grid and points, saved across reloads
 - `grid-fusion-warning` - Hint banner when the selected source is not publishing
 - `grid-unavailable` - Overlay when radar data is not being received
+
+**Navigation Page (`navigation.html`):**
+- `navigation-canvas-path` - Camera image with the goal, corridor and obstacle points; takes the goal clicks
+- `navigation-canvas-route` - Animated path over it; passes clicks through, hidden while WebGL 2 is not available
 
 **Settings Page (`config/settings.html`):**
 - `settings-card-recorder`

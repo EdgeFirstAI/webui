@@ -242,6 +242,7 @@ Overlays recover without a page reload.
 | `jpeg.html` | JPEG camera viewer |
 | `gps.html` | GPS map tracking |
 | `imu.html` | IMU orientation display |
+| `navigation.html` | Planned path over the camera image, beside a top-down map of the costmap |
 
 ### Configuration Pages
 
@@ -406,6 +407,28 @@ The LiDAR page and the Camera page's LiDAR overlay draw with the same two module
 | Palette | Follows the theme | One palette |
 
 PointCloud2 fields are found by name and points are stepped by `point_step`, so clouds with extra or missing fields are read.
+
+## Navigation Path
+
+The Navigation page draws the planned path over the camera image with three modules.
+
+- `routeStrip.js`: `buildStrip()` turns the points of a path into a strip of floor with the distance along it in metres, `isNewRoute()` tells a new route from a small change of the plan (any point more than 0.28 m from the plan before it), and `solidLength()` gives how much of a plan is drawn solid in each planner state. Pure.
+- `routeLayer.js`: `createRouteLayer()` owns the shader and its state. `update()` takes a strip, the plan it stands for, the planner's state and an animation clock. The layer draws in the space of the strip's points and has no knowledge of the camera or the page.
+- `routeOverlay.js`: `createRouteOverlay()` draws the layer on `navigation-canvas-route`, a transparent WebGL 2 canvas over the 2D canvas of the path view. Its camera has the calibration of the real one. The strip has the exaggerated curve of the 2D ribbon. Clicks pass through to the 2D canvas.
+
+The 2D canvas holds the video, corridor, goal and obstacle points (`drawPath()` in `pathView.js`). `drawPath()` leaves out its own ribbon while the overlay is working. Without WebGL 2, while the context is lost, or when the shader does not compile, the overlay hides its canvas and `drawPath()` draws the ribbon.
+
+| Planner state | Path over the camera |
+|---|---|
+| Following | Bright edges and a soft glow, with pulses 1.2 m apart moving toward the goal at 1.6 m/s |
+| Replanning | No pulses; faded past the length known to be clear |
+| Path incomplete | No pulses; ends where the plan ends |
+| No goal, with a plan | No pulses |
+| Any other state | Not drawn; the last path is removed at once |
+
+- **Remembered floor** has dashed edges in the text colour. It is looked up where the plan is, not where the curve is drawn.
+- **A new route** sweeps out from its start in 0.9 s while the one before it fades to soft blue over 1.3 s. A route that comes less than 0.9 s after another new one starts at the length already shown, and is whole when the first sweep would have ended, so no path is short of its end for longer than one sweep. Any other change of the plan updates the strip in place, and the pulses keep their places on the floor.
+- **Reduced motion:** with the system setting on, the path has no pulses, sweep or fade.
 
 ## Service Status
 
