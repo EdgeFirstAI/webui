@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
     tfToMatrix, invertRigidTransform, multiplyMatrices, sensorToCameraMatrix, projectToImage, sameTransform,
-    NEAR_PLANE_M, projectPolygon, projectPolyline, imageToFloor, hasDistortion,
+    NEAR_PLANE_M, projectPolygon, projectPolyline, imageToFloor, hasDistortion, pinholeProjectionMatrix,
 } from '../../src/js/projection.js'
 
 const close = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`)
@@ -161,4 +161,24 @@ test('image to floor meets the floor at a given height', () => {
         close(f.x, 6, 1e-6)
         close(f.y, -2, 1e-6)
     }
+})
+
+test('the pinhole matrix puts optical-frame points on their pixels', () => {
+    const k = { fx: 1200, fy: 1100, cx: 900, cy: 600 }
+    const [width, height] = [1920, 1080]
+    const m = pinholeProjectionMatrix(k, width, height, 0.1, 100)
+    for (const [x, y, z] of [[0, 0, 1], [1, -0.5, 4], [-3, 2, 50]]) {
+        const [cx, cy, cz] = apply(m, x, y, z)
+        const w = m[3] * x + m[7] * y + m[11] * z + m[15]
+        close(w, z)
+        close((cx / w + 1) / 2 * width, k.fx * x / z + k.cx, 1e-6)
+        close((1 - cy / w) / 2 * height, k.fy * y / z + k.cy, 1e-6)
+        assert.ok(Math.abs(cz / w) <= 1)
+    }
+})
+
+test('the pinhole matrix maps the near and far planes to the ends of the depth range', () => {
+    const m = pinholeProjectionMatrix(K, 1920, 1080, 0.1, 100)
+    close(apply(m, 0, 0, 0.1)[2] / 0.1, -1)
+    close(apply(m, 0, 0, 100)[2] / 100, 1)
 })

@@ -41,7 +41,7 @@ ssh torizon@maivin.local sudo systemctl restart websrv
 
 ### No Build Pipeline
 
-All JavaScript is vanilla ES6 modules loaded via `<script type="module">`. Third-party libraries (Three.js, Leaflet, Zstandard WASM, Tailwind CSS) are vendored directly in `src/js/` and `src/css/`. There is no npm, no bundler, no transpilation.
+All JavaScript is vanilla ES6 modules loaded via `<script type="module">`. Third-party libraries (Three.js, Leaflet, Tailwind CSS) are vendored directly in `src/js/` and `src/css/`. There is no npm, no bundler, no transpilation.
 
 ### Data Flow: Zenoh → WebSocket → Browser
 
@@ -65,8 +65,12 @@ The WebSRV backend subscribes to Zenoh topics and bridges them to WebSocket endp
 | `theme.js` | ThemeManager IIFE on `window.ThemeManager`. Handles light/dark/auto with CSS custom properties and localStorage persistence. |
 | `Cdr.js` | CDR (Common Data Representation) deserializer for binary WebSocket messages from Zenoh. |
 | `boxes.js` | 2D bounding box overlay rendering on Canvas. |
-| `mask.js` / `ProjectedMask.js` | Segmentation mask decompression (Zstandard WASM) and WebGL overlay. |
+| `segOverlay.js` | Segmentation mask WebGL overlay for the segmentation and combined pages. |
 | `lidar.js` | 3D LiDAR point cloud viewer using Three.js with orbit controls and multiple color modes. |
+| `pointLayer.js` | `createPointLayer()`: round points sized by distance in one Three.js `Points` object whose buffers are updated in place. Used by the LiDAR page and the camera page's LiDAR overlay. |
+| `lidarColors.js` | LiDAR colour modes for both pages: colour and visibility of each point, with the fixed 0-30 m distance scale. Pure. |
+| `drawingBuffer.js` | `drawingBufferSize()`: size of the camera page's drawing buffer from the displayed stage and the pixel ratio. Pure. |
+| `lidarOverlay.js` | `createLidarOverlay()`: the camera page's LiDAR points as a WebGL pass with a pinhole camera from the calibration. |
 | `grid.js` | Radar point cloud viewer on a polar range/bearing grid with source, colour mode, and elevation controls. |
 | `pointColors.js` | Shared colour helpers (Turbo, distance, cluster ID, diverging speed, theme-aware fixed) for the LiDAR and Radar viewers; re-exports the pure maps from `colorMaps.js`. |
 | `colorMaps.js` | Turbo, distance, neutral grey and diverging colour maps. Pure. |
@@ -98,9 +102,9 @@ The canonical service list lives in `serviceCache.js` as `ALL_SERVICES`. Don't d
 
 Five composited layers, bottom to top, each drawn for the stamp of the displayed video frame (see Temporal Synchronization in ARCHITECTURE.md):
 1. **Video texture** — WebGL `ProjectedMaterial` on Three.js plane
-2. **Segmentation overlay** — WebGL shader with Zstandard-decompressed mask
-3. **Bounding boxes** — Canvas 2D overlay
-4. **LiDAR points** — Canvas 2D projected overlay
+2. **Segmentation overlay** — WebGL shader over the uncompressed masks
+3. **LiDAR points** — second WebGL pass in the video's renderer, with a pinhole camera
+4. **Bounding boxes** — Canvas 2D overlay
 5. **Radar points** — Canvas 2D projected overlay
 
 ### Segmentation Mask Data

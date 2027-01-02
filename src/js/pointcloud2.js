@@ -75,7 +75,8 @@ export function readField(parsed, pointIndex, field) {
 }
 
 /**
- * Extract all values of a single named field into an Int32Array.
+ * Extract all values of a single named field into a Uint32Array for a UINT32
+ * field, else an Int32Array.
  *
  * Returns an empty Int32Array if the field is not found.
  */
@@ -84,9 +85,9 @@ export function extractFieldArray(parsed, fieldName) {
     if (!field) return new Int32Array(0)
 
     const { totalPoints, pointStep, littleEndian, dataView } = parsed
-    const values = new Int32Array(totalPoints)
     const fieldOffset = field.offset
     const dt = field.datatype
+    const values = dt === UINT32 ? new Uint32Array(totalPoints) : new Int32Array(totalPoints)
 
     for (let i = 0; i < totalPoints; i++) {
         const o = i * pointStep + fieldOffset
@@ -104,6 +105,31 @@ export function extractFieldArray(parsed, fieldName) {
     }
 
     return values
+}
+
+/** `array` when it holds at least `length` values, else a new one of its type that does. */
+export function atLeast(array, length) {
+    return array.length >= length ? array : new array.constructor(length)
+}
+
+/**
+ * Extract x, y and z of every point.
+ *
+ * `out` is filled and returned when it is long enough; otherwise a new array
+ * is. Returns null if x or y is missing. A missing z is 0.
+ */
+export function extractPositions(parsed, out) {
+    const { x, y, z } = parsed.fieldMap
+    if (!x || !y) return null
+
+    const { totalPoints } = parsed
+    const positions = atLeast(out ?? new Float32Array(0), totalPoints * 3)
+    for (let i = 0; i < totalPoints; i++) {
+        positions[i * 3] = readField(parsed, i, x)
+        positions[i * 3 + 1] = readField(parsed, i, y)
+        positions[i * 3 + 2] = z ? readField(parsed, i, z) : 0
+    }
+    return positions
 }
 
 /**
