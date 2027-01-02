@@ -8,7 +8,7 @@ const PX_PER_LINE = 16
 /**
  * Pointer and wheel events of a view that is dragged, zoomed and clicked.
  * @param {object} on
- * @param {function(number, number): void} on.onOrbit A one-pointer drag, CSS pixels moved since the last call.
+ * @param {function(number, number): void} on.onOrbit A one-pointer drag, CSS pixels moved since the last pointer event.
  * @param {function(number): void} on.onZoom A pinch or a wheel turn, as a factor on the distance.
  * @param {function(number, number): void} on.onClick A press and release, `clientX` and `clientY`.
  * @returns {{down: function(object): boolean, move: function(object): void, up: function(object): void,
@@ -45,9 +45,9 @@ export function createViewGestures({ onOrbit, onZoom, onClick }) {
             const last = pointers.get(pointerId)
             if (!last) return
             if (!isClick(start, { x, y })) start.clicking = false
-            if (start.clicking) return
             const before = pointers.size === 2 ? spread() : null
             pointers.set(pointerId, { x, y })
+            if (start.clicking) return
             if (pointers.size === 1) onOrbit(x - last.x, y - last.y)
             else if (before > 0 && spread() > 0) onZoom(before / spread())
         },

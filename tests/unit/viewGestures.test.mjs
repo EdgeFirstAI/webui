@@ -61,6 +61,15 @@ test('two fingers zoom and neither release is a click', () => {
     assert.equal(named('orbit').length, 0)
 })
 
+test('a pinch is measured from where the first finger is, also after it moved a little', () => {
+    const { gestures, event, named } = make()
+    gestures.down(event(100, 100, 1))
+    gestures.move(event(103, 100, 1))
+    gestures.down(event(200, 100, 2))
+    gestures.move(event(297, 100, 2))
+    assert.deepEqual(named('zoom'), [['zoom', 0.5]])
+})
+
 test('the finger left after a pinch orbits without a jump', () => {
     const { gestures, event, named } = make()
     gestures.down(event(100, 100, 1))
