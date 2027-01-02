@@ -10,6 +10,7 @@ import { ENRICHED_COLOR_MODES, colorPoints, fieldForMode } from './lidarColors.j
 import { cappedPixelRatio, createPointLayer } from './pointLayer.js'
 import { atLeast, extractFieldArray, extractPositions, parsePointCloud2 } from './pointcloud2.js'
 import { loadMirror, mirrorScale, saveMirror } from './viewMirror.js'
+import { startStreamTiming } from './streamTiming.js'
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -44,6 +45,7 @@ let cachedIsDark = true   // cached theme state — updated on themechange
 let showNoise = true
 let showGround = true
 let drawBackground = false
+const streamTiming = startStreamTiming({ page: 'lidar' })  // null unless the page has ?timing=true
 
 // ---------------------------------------------------------------------------
 // DOM references
@@ -117,8 +119,9 @@ function handleResize() {
 window.addEventListener('resize', handleResize)
 handleResize()
 
-function animate() {
+function animate(frameMs) {
     requestAnimationFrame(animate)
+    if (frameMs !== undefined) streamTiming?.frame(frameMs)
     controls.update()
     renderer.render(scene, camera)
 }
@@ -283,8 +286,9 @@ function connectSocket() {
     }
 
     const topic = getActiveTopic()
-    socket = new WebSocket(topic)
+    socket = new WebSocket(streamTiming ? streamTiming.connectionUrl(topic) : topic)
     socket.binaryType = 'arraybuffer'
+    streamTiming?.connected(socket)
 
     clearTimeout(unavailableTimer)
     unavailableTimer = setTimeout(() => {
@@ -292,12 +296,17 @@ function connectSocket() {
     }, UNAVAILABLE_TIMEOUT_MS)
 
     socket.onmessage = (event) => {
+        if (typeof event.data === 'string') {
+            streamTiming?.text(event.data)
+            return
+        }
+        const scan = streamTiming?.scanArrived(event.data)
         lidarUnavailable.style.display = 'none'
         clearTimeout(unavailableTimer)
         unavailableTimer = setTimeout(() => {
             lidarUnavailable.style.display = 'flex'
         }, UNAVAILABLE_TIMEOUT_MS)
-        updatePointCloud(event.data)
+        updatePointCloud(event.data, scan)
     }
 
     socket.onerror = (error) => {
@@ -346,8 +355,9 @@ function switchTopic() {
 
 /**
  * Read a PointCloud2 message and draw it in place of the previous scan.
+ * `scan` is the scan's timing entry, when the page measures timing.
  */
-function updatePointCloud(arrayBuffer) {
+function updatePointCloud(arrayBuffer, scan) {
     try {
         const parsed = parsePointCloud2(arrayBuffer)
         updateAvailableColorModes(parsed.fieldMap)
@@ -358,6 +368,7 @@ function updatePointCloud(arrayBuffer) {
         const positions = extractPositions(parsed, scanPositions)
         scanCount = positions ? parsed.totalPoints : 0
         if (positions) scanPositions = positions
+        streamTiming?.scanDecoded(scan)
 
         drawScan()
     } catch (error) {

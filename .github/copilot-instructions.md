@@ -92,6 +92,7 @@ The WebSRV backend subscribes to Zenoh topics and bridges them to WebSocket endp
 | `poseTrack.js` / `tfTracks.js` | Poses by stamp, interpolated and carried on for 100 ms, for one transform and for chains of `tf` and `tf_static`. Pure. |
 | `sceneClock.js` | Display time without a video, for the 3D view. Pure. |
 | `navQuality.js` | Drawing levels of the 3D view and the `?quality=` parameter. Pure. |
+| `streamTiming.js` | Per-scan timing of the point cloud stream for `/lidar?timing=true`: clock offset from pings, matching timing messages by stamp, `window.streamTiming.report()`. Pure except `startStreamTiming()`, which takes the window as an argument. |
 | `grid.js` | Radar point cloud viewer on a polar range/bearing grid with source, colour mode, and elevation controls. |
 | `pointColors.js` | Shared colour helpers (Turbo, distance, cluster ID, diverging speed, theme-aware fixed) for the LiDAR and Radar viewers; re-exports the pure maps from `colorMaps.js`. |
 | `colorMaps.js` | Turbo, distance, neutral grey and diverging colour maps. Pure. |
