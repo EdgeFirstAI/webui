@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import StampBuffer from './StampBuffer.js'
 import { NO_CLASS } from './navCodec.js'
-import { findPeople, publishedPeople } from './peopleLabels.js'
+import { HOLD_MS, findPeople, publishedPeople } from './peopleLabels.js'
 import { personSurface } from './personSurface.js'
 import { PICTURE_REACH_MS } from './pictureReader.js'
 import { parsePointCloud2, readField } from './pointcloud2.js'
@@ -79,9 +79,10 @@ const isBefore = (stampMs, otherMs) => stampMs < otherMs && otherMs - stampMs <=
  *   ignored. Times are header stamps in ms, lengths metres.
  *   `open` {url} connects to a point cloud topic in place of any connection before it.
  *   `message` {buffer} is one point cloud message, as from the connection.
- *   `view` {displayMs, frame, floorZ, mapStamp, poses} asks for the scan at a time in the grid's frame; floorZ is the
- *   height of the floor there and mapStamp the stamp the map began at, null when unknown, and poses are new samples
- *   `{stampMs, p, q}` of the scan's frame in the grid's frame.
+ *   `view` {displayMs, frame, scanFrame, floorZ, mapStamp, poses} asks for the scan at a time in the grid's frame, of
+ *   those in scanFrame; floorZ is the height of the floor there and mapStamp the stamp the map began at, null when
+ *   unknown, and poses are new samples `{stampMs, p, q}` of scanFrame in the grid's frame, and every one after either
+ *   frame changed.
  *   `settings` keeps the fields it carries: `radius` of people, null for none; `personClass`, the `vision_class` of
  *   people, null for none; and `labelsAsPublished`, true to take the labels as they are. After a change of these the
  *   scan to show is sent again. `room` false stops adding to the room of createRoomMap.
@@ -89,14 +90,16 @@ const isBefore = (stampMs, otherMs) => stampMs < otherMs && otherMs - stampMs <=
  *   the scans at most PICTURE_REACH_MS from its stamp; it comes before the `view` that reaches them.
  *   `clearRoom` empties the room.
  *   `close` ends the connection and drops the scans. The room stays.
- *   The page is sent `arrived` {stampMs, frameId} for each scan received, `scan` {stampMs, positions, count, labels}
- *   when the scan to show changes, x, y and z of each point in the grid's frame and its person's place in `people`
- *   plus 1, or 0; `people` {stampMs, people, surfaces} before the scan it belongs to, and for the scan after the shown
- *   one once its pose is known; and `state` {connected, packed, topicHasReflect} on each change of the connection.
+ *   The page is sent `arrived` {stampMs, frameId} for each scan received, `scan` {stampMs, frame, positions, count,
+ *   labels} when the scan to show changes, x, y and z of each point in the grid's frame `frame` and its person's place
+ *   in `people` plus 1, or 0; `people` {stampMs, frame, people, surfaces} before the scan it belongs to, and for the
+ *   scan after the shown one once its pose is known; and `state` {connected, packed, topicHasReflect} on each change of
+ *   the connection.
  *   people are `{id, x, y, radius, held}`: the centre in the grid's frame, and whether the person is kept without
  *   labels. radius is null when the labels are as published: when asked for, without a radius, without a floor height
  *   or when finding the people fails. surfaces are `{id, positions, indices}` from personSurface. A scan without
- *   people is sent no `people` when the newest sent at or before its stamp had none.
+ *   people is sent no `people` when the newest sent at or before its stamp had none, except the first after a change of
+ *   either frame. `closed` answers each `close`: what comes after it is from after the close.
  *   Each scan the display time has passed is added to the room, without the points of people as findPeople gives them
  *   and those from PERSON_FROM_M to PERSON_TO_M above the floor within the radius and BESIDE_PERSON_M of their centre,
  *   or any point with a class while `personClass` is null, while the frame is fixed to the floor and the floor's height
@@ -123,6 +126,7 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
     let socket = null
     let frame = null
     let floorZ = null
+    let scanFrame = null
     let shown = null
     let followed = { stampMs: -Infinity, known: [] }
     let placedMs = -Infinity
@@ -130,6 +134,9 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
     let roomSent = 0
     /** How many people the page was sent for each scan. */
     const peopleSent = new StampBuffer({ capacity: SCANS_KEPT })
+    /** Whether the page may have people of scans that are not in peopleSent. */
+    let peopleUnknown = false
+    let lowestId = 0
 
     function setState(change) {
         const next = { ...state, ...change }
@@ -144,7 +151,7 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
             const { stampMs, frameId } = readHeader(buffer)
             post({ type: 'arrived', stampMs, frameId })
             const cloud = parsePointCloud2(buffer)
-            scans.push(stampMs, decodePoints(cloud))
+            scans.push(stampMs, { ...decodePoints(cloud), frameId })
             setState({ topicHasReflect: 'reflect' in cloud.fieldMap })
             warned = false
         } catch (error) {
@@ -178,7 +185,7 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
 
     function cleanedPeople(scan) {
         const before = followed.stampMs < scan.stampMs ? followed.known : []
-        const { people, known } = findPeople(scan, { radius: settings.radius, floorZ, known: before })
+        const { people, known } = findPeople(scan, { radius: settings.radius, floorZ, known: before, newId: () => --lowestId })
         followed = { stampMs: scan.stampMs, known }
         return people
     }
@@ -235,11 +242,14 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
     }
 
     function sendPeople(stampMs, { people, surfaces, radius }) {
-        if (people.length === 0 && !peopleSent.atOrBefore(stampMs, Infinity)?.value) return
+        const before = peopleSent.atOrBefore(stampMs, Infinity)
+        if (people.length === 0 && (before ? before.value === 0 : !peopleUnknown)) return
         peopleSent.push(stampMs, people.length)
+        peopleUnknown = false
         post({
             type: 'people',
             stampMs,
+            frame,
             people: people.map(({ id, x, y, held }) => ({ id, x, y, radius, held })),
             surfaces,
         }, surfaces.flatMap(({ positions, indices }) => [positions.buffer, indices.buffer]))
@@ -294,7 +304,7 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
         for (const entry of scans.entries) {
             const { stampMs, value } = entry
             if (stampMs > displayMs) return
-            if (value.inRoom || beforeRoom(stampMs) || (!value.placed && isBefore(stampMs, placedMs))) continue
+            if (value.frameId !== scanFrame || value.inRoom || beforeRoom(stampMs) || (!value.placed && isBefore(stampMs, placedMs))) continue
             const pose = poseOf(stampMs)
             if (!pose) continue
             const { positions, people } = place(entry, pose)
@@ -314,25 +324,36 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
         }
     }
 
+    /** Follow the people through the scans up to one that were not placed yet, as far back as they are remembered. */
+    function followUpTo(stampMs) {
+        for (const entry of scans.entries) {
+            if (entry.stampMs >= stampMs) return
+            if (entry.value.frameId !== scanFrame || entry.value.placed || entry.stampMs <= followed.stampMs || stampMs - entry.stampMs > HOLD_MS) continue
+            const pose = poseOf(entry.stampMs)
+            if (pose) place(entry, pose)
+        }
+    }
+
     function show(displayMs) {
         const { entries } = scans
         for (let i = entries.length - 1; i >= 0; i--) {
             const { stampMs, value } = entries[i]
-            if (stampMs > displayMs) continue
+            if (stampMs > displayMs || value.frameId !== scanFrame) continue
             if (stampMs === shown) return
             const pose = poseOf(stampMs)
             if (!pose) continue
+            followUpTo(stampMs)
             const { positions, labels } = place(entries[i], pose)
             value.inRoom = true
             shown = stampMs
             scans.dropBefore(stampMs)
-            post({ type: 'scan', stampMs, positions, count: value.count, labels }, [positions.buffer, labels.buffer])
+            post({ type: 'scan', stampMs, frame, positions, count: value.count, labels }, [positions.buffer, labels.buffer])
             return
         }
     }
 
     function prepareNext() {
-        const next = scans.entries.find(({ stampMs }) => stampMs > shown)
+        const next = scans.entries.find(({ stampMs, value }) => stampMs > shown && value.frameId === scanFrame)
         if (shown === null || !next || next.value.placed) return
         const pose = poseOf(next.stampMs)
         if (pose && !(isFixedFrame(frame) && pose.pastMs > 0)) place(next, pose)
@@ -358,10 +379,13 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
         view(view) {
             const cleared = watchRoom(view)
             if (cleared) clearRoom(cleared.reason, cleared.fromMs)
-            if (view.frame !== frame) {
+            if (view.frame !== frame || view.scanFrame !== scanFrame) {
                 frame = view.frame
+                scanFrame = view.scanFrame
                 poses.clear()
                 pictures.clear()
+                peopleUnknown ||= peopleSent.size > 0
+                peopleSent.clear()
                 forget()
             }
             if ((view.floorZ === null) !== (floorZ === null)) forget()
@@ -386,6 +410,7 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
         close() {
             disconnect()
             setState({ connected: false, packed: false })
+            post({ type: 'closed' })
         },
     }
 
