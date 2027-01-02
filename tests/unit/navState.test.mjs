@@ -793,6 +793,16 @@ function poseMessage(ms, frameId, x, y, yaw, z = 0) {
     return { header: header(ms, frameId), pose: { position: { x, y, z }, orientation: { x: 0, y: 0, z: Math.sin(yaw / 2), w: Math.cos(yaw / 2) } } }
 }
 
+test('the start of the newest map is known without a view', () => {
+    const { state, feed } = setup()
+    assert.equal(state.newestMapStampMs, null)
+    const status = (ms, mapStamp) => ({ ...costmapStatusMessage(ms, 0), mapStamp })
+    feed('costmap/status', status(BASE_MS, { sec: 7, nanosec: 0 }))
+    assert.equal(state.newestMapStampMs, 7000)
+    feed('costmap/status', status(BASE_MS + 100, { sec: 0, nanosec: 0 }))
+    assert.equal(state.newestMapStampMs, 7000)
+})
+
 test('the pose sent with the grid places the module', () => {
     const { state, feed } = setup()
     feed('tf', staticTf(BASE_MS, 'odom', 'base_link', 5, 5))

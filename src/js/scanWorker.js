@@ -1,36 +1,38 @@
 // Copyright (C) 2025 Au-Zone Technologies Inc. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
-import { CdrReader } from './Cdr.js'
 import StampBuffer from './StampBuffer.js'
 import { NO_CLASS } from './navCodec.js'
 import { HOLD_MS, findPeople, publishedPeople } from './peopleLabels.js'
 import { personSurface } from './personSurface.js'
+import { PICTURE_REACH_MS } from './pictureReader.js'
 import { parsePointCloud2, readField } from './pointcloud2.js'
 import { CARRY_MS, applyPose, createPoseTrack, isFixedFrame } from './poseTrack.js'
 import createReconnectingSocket from './reconnectingSocket.js'
-import { stampToMs } from './stamp.js'
+import { createRoomMap, createRoomWatch } from './roomMap.js'
+import { DISCONTINUITY_MS, readHeader } from './stamp.js'
 
 // Web Worker that receives whole LiDAR scans, over its own connection or as messages from the page, and answers
 // each display time with the scan to show. No DOM or three.js dependency.
 
 const SCANS_KEPT = 32
 const MOST_PEOPLE = 255
-
-function readHeader(buffer) {
-    const reader = new CdrReader(new DataView(buffer))
-    const stampMs = stampToMs(reader.uint32(), reader.uint32())
-    return { stampMs, frameId: reader.string() }
-}
+/** How far past the radius of a person the room is left empty, metres. */
+const BESIDE_PERSON_M = 0.15
+/** The heights above the floor between which it is, metres. */
+const PERSON_FROM_M = 0.05
+const PERSON_TO_M = 2.2
+const PICTURES_KEPT = 16
 
 /** The points of a cloud that have a position, in the cloud's own frame, and their labels. */
 function decodePoints(cloud) {
-    const { x, y, z, vision_class: visionClass, instance_id: instance, track_id: track } = cloud.fieldMap
+    const { x, y, z, vision_class: visionClass, instance_id: instance, track_id: track, reflect } = cloud.fieldMap
     if (!x || !y || !z) throw new RangeError('point position')
     const positions = new Float32Array(cloud.totalPoints * 3)
     const ranges = new Float32Array(cloud.totalPoints)
     const classes = new Uint16Array(cloud.totalPoints).fill(NO_CLASS)
     const instances = new Uint32Array(cloud.totalPoints)
     const tracks = new Uint32Array(cloud.totalPoints)
+    const reflects = reflect ? new Uint8ClampedArray(cloud.totalPoints) : null
     let count = 0
     for (let i = 0; i < cloud.totalPoints; i++) {
         const px = readField(cloud, i, x)
@@ -44,9 +46,10 @@ function decodePoints(cloud) {
         if (visionClass) classes[count] = readField(cloud, i, visionClass)
         if (instance) instances[count] = readField(cloud, i, instance)
         if (track) tracks[count] = readField(cloud, i, track)
+        if (reflect) reflects[count] = readField(cloud, i, reflect)
         count++
     }
-    return { positions, ranges, classes, instances, tracks, count }
+    return { positions, ranges, classes, instances, tracks, reflect: reflects, count }
 }
 
 function placed({ positions, count }, pose) {
@@ -73,13 +76,17 @@ function placed({ positions, count }, pose) {
  *   ignored. Times are header stamps in ms, lengths metres.
  *   `open` {url} connects to a point cloud topic in place of any connection before it.
  *   `message` {buffer} is one point cloud message, as from the connection.
- *   `view` {displayMs, frame, scanFrame, floorZ, poses} asks for the scan at a time in the grid's frame, of those in
- *   scanFrame; floorZ is the height of the floor there, null when unknown, and poses are new samples `{stampMs, p, q}`
- *   of scanFrame in the grid's frame, and every one after either frame changed.
+ *   `view` {displayMs, frame, scanFrame, floorZ, mapStamp, poses} asks for the scan at a time in the grid's frame, of
+ *   those in scanFrame; floorZ is the height of the floor there and mapStamp the stamp the map began at, null when
+ *   unknown, and poses are new samples `{stampMs, p, q}` of scanFrame in the grid's frame, and every one after either
+ *   frame changed.
  *   `settings` keeps the fields it carries: `radius` of people, null for none; `personClass`, the `vision_class` of
  *   people, null for none; and `labelsAsPublished`, true to take the labels as they are. After a change of these the
- *   scan to show is sent again.
- *   `close` ends the connection and drops the scans.
+ *   scan to show is sent again. `room` false stops adding to the room of createRoomMap.
+ *   `frame` {stampMs, width, height, pixels, calibration} is a picture of the camera, as createCameraView takes it, for
+ *   the scans at most PICTURE_REACH_MS from its stamp; it comes before the `view` that reaches them.
+ *   `clearRoom` empties the room.
+ *   `close` ends the connection and drops the scans. The room stays.
  *   The page is sent `arrived` {stampMs, frameId} for each scan received, `scan` {stampMs, frame, positions, count,
  *   labels} when the scan to show changes, x, y and z of each point in the grid's frame `frame` and its person's place
  *   in `people` plus 1, or 0; `people` {stampMs, frame, people, surfaces} before the scan it belongs to, and for the
@@ -90,13 +97,25 @@ function placed({ positions, count }, pose) {
  *   or when finding the people fails. surfaces are `{id, positions, indices}` from personSurface. A scan without
  *   people is sent no `people` when the newest sent at or before its stamp had none, except the first after a change of
  *   either frame. `closed` answers each `close`: what comes after it is from after the close.
+ *   Each scan the display time has passed is added to the room, without the points of people as findPeople gives them
+ *   and those from PERSON_FROM_M to PERSON_TO_M above the floor within the radius and BESIDE_PERSON_M of their centre,
+ *   or any point with a class while `personClass` is null, while the frame is fixed to the floor and the floor's height
+ *   is known. After the scan the page is sent `room` {frame, mapStamp, first, count, positions, colors, total} for each
+ *   run of takeRuns, frame and mapStamp being the last ones of a view and total the points of the room the page has
+ *   after that message. It is sent `roomCleared` {reason} when the room was emptied: `button` for `clearRoom`, or a reason of createRoomWatch, after which scans from before its fromMs are
+ *   not added.
  *   The scan to show is the newest at or before the display time that has a pose no more than CARRY_MS from a
  *   sample; in a frame that moves with the robot any pose will do.
  */
 export function createScanWorker(post, { openSocket = createReconnectingSocket } = {}) {
     const scans = new StampBuffer({ capacity: SCANS_KEPT })
     const poses = createPoseTrack()
-    const settings = { radius: null, personClass: null, labelsAsPublished: false }
+    const pictures = new StampBuffer({ capacity: PICTURES_KEPT })
+    const watchRoom = createRoomWatch()
+    const settings = { radius: null, personClass: null, labelsAsPublished: false, room: true }
+    let room = null
+    let roomFailed = false
+    let roomFromMs = -Infinity
     let state = { connected: false, packed: false, topicHasReflect: false }
     let stateSent = false
     let warned = false
@@ -107,6 +126,14 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
     let scanFrame = null
     let shown = null
     let followed = { stampMs: -Infinity, known: [] }
+    /** Stamp of the newest scan added to the room. */
+    let roomedMs = -Infinity
+    /** Stamp of the last scan received, null before one. */
+    let receivedMs = null
+    /** The last map stamp of a view that had one. */
+    let mapStamp = null
+    /** Points of the room the page has. */
+    let roomSent = 0
     /** How many people the page was sent for each scan. */
     const peopleSent = new StampBuffer({ capacity: SCANS_KEPT })
     /** Whether the page may have people of scans that are not in peopleSent. */
@@ -121,12 +148,22 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
         post({ type: 'state', ...state })
     }
 
+    /** Keep a scan. When the clock went back, the scans and the room's limits from before it do not count. */
+    function keep(stampMs, scan) {
+        if ((receivedMs ?? roomFromMs) - stampMs > DISCONTINUITY_MS) {
+            roomFromMs = -Infinity
+            roomedMs = -Infinity
+        }
+        receivedMs = stampMs
+        scans.push(stampMs, scan)
+    }
+
     function receive(buffer) {
         try {
             const { stampMs, frameId } = readHeader(buffer)
             post({ type: 'arrived', stampMs, frameId })
             const cloud = parsePointCloud2(buffer)
-            scans.push(stampMs, { ...decodePoints(cloud), frameId })
+            keep(stampMs, { ...decodePoints(cloud), frameId })
             setState({ topicHasReflect: 'reflect' in cloud.fieldMap })
             warned = false
         } catch (error) {
@@ -138,6 +175,7 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
     function forget() {
         shown = null
         followed = { stampMs: -Infinity, known: [] }
+        roomedMs = -Infinity
         for (const { value } of scans.entries) value.placed = null
     }
 
@@ -145,6 +183,7 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
         socket?.stop()
         socket = null
         scans.clear()
+        pictures.clear()
         forget()
     }
 
@@ -154,30 +193,64 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
         return pose ?? poses.entries[0]?.value ?? null
     }
 
-    /** The people of a scan with their points and surfaces. radius is null for the labels as published. */
-    function cleanedPeople(scan, points, pose) {
-        const { radius } = settings
+    const roomOpen = () => settings.room && !roomFailed && isFixedFrame(frame) && floorZ !== null
+
+    function cleanedPeople(scan) {
         const before = followed.stampMs < scan.stampMs ? followed.known : []
-        const { people, known } = findPeople(scan, { radius, floorZ, known: before, newId: () => --lowestId })
+        const { people, known } = findPeople(scan, { radius: settings.radius, floorZ, known: before, newId: () => --lowestId })
+        followed = { stampMs: scan.stampMs, known }
+        return people
+    }
+
+    function surfacesOf(people, points, pose) {
         const surfaces = []
         for (const { id, indices } of people.slice(0, MOST_PEOPLE)) {
             const surface = personSurface(points.positions, indices, pose)
             if (surface) surfaces.push({ id, ...surface })
         }
-        followed = { stampMs: scan.stampMs, known }
-        return { people, surfaces, radius }
+        return surfaces
     }
 
+    /**
+     * The people of a scan as the page shows them, with their surfaces; radius is null for the labels as published.
+     * `cleaned` are those the room leaves out, null when finding them failed.
+     */
     function peopleOf(scan, points, pose) {
-        if (!settings.labelsAsPublished && settings.radius !== null && floorZ !== null) {
-            try {
-                return cleanedPeople(scan, points, pose)
-            } catch (error) {
-                if (!peopleFailed) console.error('LiDAR people not found, labels shown as published:', error)
-                peopleFailed = true
+        const { labelsAsPublished, radius } = settings
+        const published = () => ({ people: publishedPeople(scan), surfaces: [], radius: null })
+        if (radius === null || floorZ === null) {
+            const shownAs = published()
+            return { ...shownAs, cleaned: shownAs.people }
+        }
+        if (labelsAsPublished && !roomOpen()) return { ...published(), cleaned: null }
+        try {
+            const people = cleanedPeople(scan)
+            if (labelsAsPublished) return { ...published(), cleaned: people }
+            return { people, surfaces: surfacesOf(people, points, pose), radius, cleaned: people }
+        } catch (error) {
+            if (!peopleFailed) console.error('LiDAR people not found, labels shown as published:', error)
+            peopleFailed = true
+            return { ...published(), cleaned: null }
+        }
+    }
+
+    /**
+     * 1 for each point the room leaves out: those of the people and what stands around them, and each point with a class
+     * while the class of people is not known.
+     */
+    function pointsLeftOut(people, positions, { classes, count }) {
+        const marks = new Uint8Array(count)
+        for (const { indices } of people) for (const i of indices) marks[i] = 1
+        if (people.length > 0 && settings.radius !== null && floorZ !== null) {
+            const reach = settings.radius + BESIDE_PERSON_M
+            for (let i = 0; i < count; i++) {
+                const height = positions[i * 3 + 2] - floorZ
+                if (height < PERSON_FROM_M || height > PERSON_TO_M) continue
+                if (people.some(({ x, y }) => Math.hypot(positions[i * 3] - x, positions[i * 3 + 1] - y) <= reach)) marks[i] = 1
             }
         }
-        return { people: publishedPeople(scan), surfaces: [], radius: null }
+        if (settings.personClass === null) for (let i = 0; i < count; i++) if (classes[i] !== NO_CLASS) marks[i] = 1
+        return marks
     }
 
     function sendPeople(stampMs, { people, surfaces, radius }) {
@@ -205,8 +278,60 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
             for (const i of indices) labels[i] = k + 1
         })
         sendPeople(stampMs, result)
-        value.placed = { positions, labels }
+        value.placed = { positions, labels, cleaned: result.cleaned }
         return value.placed
+    }
+
+    function clearRoom(reason, fromMs) {
+        roomFromMs = receivedMs !== null && fromMs - receivedMs > DISCONTINUITY_MS ? -Infinity : fromMs
+        if (!room || room.empty) return
+        room.clear()
+        roomSent = 0
+        post({ type: 'roomCleared', reason })
+    }
+
+    function pictureFor(stampMs) {
+        const picture = pictures.nearest(stampMs, PICTURE_REACH_MS)
+        return picture && picture.stampMs >= roomFromMs ? picture.value : null
+    }
+
+    function makeRoom() {
+        try {
+            room = createRoomMap()
+        } catch (error) {
+            console.error('No memory for the room:', error)
+            roomFailed = true
+        }
+    }
+
+    /** Add the scans the display time has passed to the room, each once and in order. */
+    function addToRoom(displayMs) {
+        if (!room && roomOpen()) makeRoom()
+        if (!roomOpen()) return
+        for (const entry of scans.entries) {
+            const { stampMs, value } = entry
+            if (stampMs > displayMs) return
+            if (value.frameId !== scanFrame || value.inRoom || stampMs < roomFromMs || stampMs < roomedMs) continue
+            const pose = poseOf(stampMs)
+            if (!pose) continue
+            const { positions, cleaned } = place(entry, pose)
+            value.inRoom = true
+            roomedMs = stampMs
+            if (!cleaned) continue
+            const { count, ranges, reflect } = value
+            const people = pointsLeftOut(cleaned, positions, value)
+            room.add({ count, positions, ranges, reflect, people, floorZ }, pictureFor(stampMs))
+        }
+    }
+
+    /** Send the changed points of the room, lowest slots first. */
+    function sendRoom() {
+        if (!room) return
+        for (const run of room.takeRuns()) {
+            roomSent = Math.max(roomSent, run.first + run.count)
+            const buffers = [run.positions, run.colors].flatMap((values) => values?.buffer ?? [])
+            post({ type: 'room', frame, mapStamp, ...run, total: roomSent }, buffers)
+        }
     }
 
     /** Follow the people through the scans up to one that were not placed yet, as far back as they are remembered. */
@@ -229,6 +354,7 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
             if (!pose) continue
             followUpTo(stampMs)
             const { positions, labels } = place(entries[i], pose)
+            value.inRoom = true
             shown = stampMs
             scans.dropBefore(stampMs)
             post({ type: 'scan', stampMs, frame, positions, count: value.count, labels }, [positions.buffer, labels.buffer])
@@ -261,19 +387,31 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
             receive(buffer)
         },
         view(view) {
+            const cleared = watchRoom(view)
+            if (cleared) clearRoom(cleared.reason, cleared.fromMs)
             if (view.frame !== frame || view.scanFrame !== scanFrame) {
                 frame = view.frame
                 scanFrame = view.scanFrame
                 poses.clear()
+                pictures.clear()
                 peopleUnknown ||= peopleSent.size > 0
                 peopleSent.clear()
                 forget()
             }
             if ((view.floorZ === null) !== (floorZ === null)) forget()
             floorZ = view.floorZ
+            mapStamp = view.mapStamp ?? mapStamp
             for (const { stampMs, p, q } of view.poses) poses.push(stampMs, { p, q })
+            addToRoom(view.displayMs)
             show(view.displayMs)
             prepareNext()
+            sendRoom()
+        },
+        frame({ stampMs, ...picture }) {
+            pictures.push(stampMs, picture)
+        },
+        clearRoom() {
+            clearRoom('button', roomFromMs)
         },
         settings(changed) {
             const now = { ...settings, ...changed }

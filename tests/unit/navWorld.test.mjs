@@ -574,3 +574,30 @@ test('publishing the whole scan changes nothing else the world publishes', () =>
     }
     assert.deepEqual(run(castScan), run(null))
 })
+
+const WALL = { from: { x: 2, y: -2 }, to: { x: 2, y: 2 }, heightM: 2.4, colors: ['#123456'] }
+
+test('the floor behind a wall is not observed, and the wall is occupied', () => {
+    const world = createWorld(makeScene({ walls: [WALL], people: [] }))
+    const grid = find(world.step(), 'costmap/costmap')
+    assert.equal(costAt(grid, 1, 0), 0)
+    assert.equal(costAt(grid, 3, 0), -1)
+    assert.ok(costAt(grid, 1.95, 0.5) >= 98)
+    assert.deepEqual(world.truth().walls, [WALL])
+})
+
+test('an odometry jump moves the robot and all around it, and empties the grid', () => {
+    const scene = makeScene({
+        gridFrameId: 'odom', walls: [WALL], people: [standing(2, 1)], robot: { speed: 0, waypoints: [{ x: 0, y: 0 }] },
+        events: [{ atS: 0.3, type: 'odometryJump', x: 1.5, y: -1 }],
+    })
+    const world = createWorld(scene)
+    world.step()
+    const before = world.truth()
+    world.step()
+    world.step()
+    const after = world.truth()
+    assert.deepEqual([after.robot.x - before.robot.x, after.robot.y - before.robot.y], [1.5, -1])
+    assert.deepEqual([after.discs[0].x, after.discs[0].y], [3.5, 0])
+    assert.deepEqual([after.walls[0].from, after.walls[0].to], [{ x: 3.5, y: -3 }, { x: 3.5, y: 1 }])
+})

@@ -51,6 +51,7 @@ const COLOR_PROPERTIES = {
     sceneRobot: '--color-nav-3d-robot',
     sceneEdge: '--color-nav-3d-edge',
     scenePerson: '--color-nav-3d-person',
+    sceneRoom: '--color-nav-3d-room',
     sceneText: '--color-nav-3d-text',
 }
 
@@ -159,8 +160,11 @@ const mapNotes = document.querySelectorAll('[data-note="map"]')
 const scanNote = document.getElementById('navigation-note-scan')
 const cameraNote = document.getElementById('navigation-note-camera')
 const layoutNote = document.getElementById('navigation-note-3d')
-const trailNote = document.getElementById('navigation-note-trail')
-const trailToggle = document.querySelector('input[data-layer="trail"]')
+const odometryLayers = ['trail', 'room'].map((name) => ({
+    note: document.getElementById(`navigation-note-${name}`),
+    toggle: document.querySelector(`input[data-layer="${name}"]`),
+}))
+const clearRoomButton = document.getElementById('navigation-button-clear-room')
 const viewpointButtons = document.querySelectorAll('button[data-viewpoint]')
 const sceneCanvas = document.getElementById('navigation-canvas-3d')
 const pathPanel = document.querySelector('.nav-path')
@@ -202,6 +206,7 @@ async function start3d() {
             viewpointButtons,
             transport,
             source,
+            picture: backdrop.picture,
             video: video && { observe: video.observe, forget: video.forget, displayStampMs: backdrop.displayStampMs },
             state,
             quality: params.get('quality'),
@@ -291,6 +296,7 @@ function bindControls() {
             applyLayout()
         })
     }
+    clearRoomButton.addEventListener('click', () => layout3d?.clearRoom())
     const modes = modeCommands(source, (mode) =>
         controllerWatch.holdsAfter((controller) => controller.driveMode === mode, CONTROLLER_REPLY_MS),
     )
@@ -397,10 +403,13 @@ function updateSceneNotes(vm) {
     scanNote.hidden = layout3d.scanShown
     cameraNote.hidden = vm.camera !== null
     const needsOdometry = vm.grid !== null && !layout3d.trailAvailable
-    if (trailToggle.disabled === needsOdometry) return
-    trailToggle.disabled = needsOdometry
-    trailNote.hidden = !needsOdometry
-    trailToggle.closest('label').classList.toggle('nav-toggle-off', needsOdometry)
+    if (clearRoomButton.disabled === needsOdometry) return
+    clearRoomButton.disabled = needsOdometry
+    for (const { note, toggle } of odometryLayers) {
+        toggle.disabled = needsOdometry
+        note.hidden = !needsOdometry
+        toggle.closest('label').classList.toggle('nav-toggle-off', needsOdometry)
+    }
 }
 
 function updatePanels(timeMs, fps) {

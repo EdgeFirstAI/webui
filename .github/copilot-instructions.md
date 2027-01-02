@@ -77,7 +77,10 @@ The WebSRV backend subscribes to Zenoh topics and bridges them to WebSocket endp
 | `layout3d.js` | `createLayout3d()`: the part of the Navigation page only its 3D layout uses. `navigation.js` imports it when the layout is first chosen; nothing else that `navigation.js` imports may import the 3D modules. |
 | `nav3d.js` | `createNav3d()`: the Navigation page's 3D view: scene, viewpoints and the floor point under a click. Draws with `floorLayer.js`, `robotLayer.js`, `routeLayer.js`, `pointLayer.js` and `glowPass.js`. |
 | `glowPass.js` | `createGlowPass()`: draws a scene in linear light with a glow around its bright parts. |
-| `scanWorker.js` | Web Worker with its own connection to `fusion/lidar` or `lidar/points`: decodes whole scans, keeps them by stamp, places the one to show in the grid's frame and finds the people in it. No DOM or Three.js. |
+| `scanWorker.js` | Web Worker with its own connection to `fusion/lidar` or `lidar/points`: decodes whole scans, keeps them by stamp, places the one to show in the grid's frame, finds the people in it and runs `roomMap.js`. No DOM or Three.js. |
+| `roomMap.js` | `createRoomMap()`: one coloured point for each 3 cm cell that scans have hit, up to 1.2 million; `createRoomWatch()`: when it must be cleared. A picture for the 3D view only: nothing else may read it. Pure. |
+| `roomLayer.js` | `createRoomLayer()`: the room's points in one Three.js `Points` object, uploaded by changed range. |
+| `pictureReader.js` | `createPictureReader()`: reads the video back at 480 x 270 for each scan, or fewer when that takes over 4 ms a scan. Pure (canvas and clock injectable). |
 | `peopleLabels.js` | `findPeople()`: the points of each labelled person in a scan, cleaned within the label radius; `parseClassRadius()`: a radius from fusion's `CLASS_RADIUS`. Pure. |
 | `personSurface.js` | `personSurface()`: triangles through one person's points, with gaps where the scan has none. Pure. |
 | `peopleTrack.js` | `createPeopleTrack()`: the people of each scan and their places between scans. Pure. |

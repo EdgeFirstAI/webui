@@ -7,13 +7,15 @@ import { createQuality, qualityParam } from './navQuality.js'
 import { createPeopleLayer } from './peopleLayer.js'
 import { DEFAULT_RADIUS_M, PERSON_LABEL, parseClassRadius } from './peopleLabels.js'
 import { createPeopleTrack } from './peopleTrack.js'
-import { headingOf } from './poseTrack.js'
+import { createPictureReader, PICTURE_SIZE } from './pictureReader.js'
+import { CARRY_MS, headingOf, isFixedFrame } from './poseTrack.js'
+import { invertRigidTransform, tfToMatrix } from './projection.js'
 import { loadRobotModel } from './robotModel.js'
 import { createScanFeed } from './scanFeed.js'
 import { createScanTopicWatch } from './scanTopic.js'
 import { createSceneClock } from './sceneClock.js'
 import { moduleAt } from './scenePose.js'
-import { DISCONTINUITY_MS } from './stamp.js'
+import { DISCONTINUITY_MS, readHeader } from './stamp.js'
 import { createTfTracks } from './tfTracks.js'
 import { createViewGestures } from './viewGestures.js'
 
@@ -24,6 +26,14 @@ const FUSION_SETTINGS_PATH = '/api/config/fusion'
 const TRAIL_GAP_MS = 250
 /** Most poses kept for the trail until the display reaches them. */
 const MOST_WAITING = 1024
+
+function pictureContext() {
+    const { width, height } = PICTURE_SIZE
+    const canvas = globalThis.OffscreenCanvas ? new OffscreenCanvas(width, height) : Object.assign(document.createElement('canvas'), { width, height })
+    const context = canvas.getContext('2d')
+    context.imageSmoothingQuality = 'medium'
+    return context
+}
 
 async function fetchStatus(url) {
     try {
@@ -49,6 +59,8 @@ function settingText(value) {
  *   now: function(): number}} options.source
  * @param {{observe: function(string, number): void, forget: function(string): void,
  *   displayStampMs: function(): (number|null)}|null} options.video The camera's video, null without one.
+ * @param {{stampMs: function(): (number|null), draw: function(object, object, object): void}} options.picture The
+ *   `picture` of a createLiveBackdrop or createMockBackdrop.
  * @param {object} options.state A createNavState that already receives the messages of `source`.
  * @param {string|null} options.quality Text of the `quality` page parameter.
  * @param {function(): boolean} options.still Whether to draw without motion of its own.
@@ -62,12 +74,13 @@ function settingText(value) {
  *   `draw(viewModel, displayMs, timeMs, settings, colors)` draws a frame. `resize(widthPx, heightPx)` sets the
  *   canvas's size in CSS pixels. `reset(state)` starts again with another createNavState. `scanShown` is whether
  *   the last frame had a scan and `trailAvailable` whether the grid's frame allows a trail. The trail goes on while
- *   the layout is hidden. `overImage` is `{object, count}` with the people of the last frame, for createRouteOverlay's
- *   draw, null without a scan. `readRadius()` reads the radius of people from fusion's settings again. `dispose()`
- *   ends the layout for good. `nav3d`, `quality`, `scanFeed` and `view`, what nav3d's last draw returned, are the parts.
+ *   the layout is hidden. `clearRoom()` empties the room, which is kept while the layout is hidden. `overImage` is
+ *   `{object, count}` with the people of the last frame, for createRouteOverlay's draw, null without a scan.
+ *   `readRadius()` reads the radius of people from fusion's settings again. `dispose()` ends the layout
+ *   for good. `nav3d`, `quality`, `scanFeed`, `pictureReader` and `view`, what nav3d's last draw returned, are the parts.
  */
 export function createLayout3d({
-    canvas, viewpointButtons, transport, source, video, state, quality: qualityText, still, onWorking, onFailed, onGoal,
+    canvas, viewpointButtons, transport, source, video, picture, state, quality: qualityText, still, onWorking, onFailed, onGoal,
 }) {
     const quality = createQuality({ screenDensity: () => window.devicePixelRatio, pinned: qualityParam(qualityText) })
     const clock = createSceneClock()
@@ -75,6 +88,7 @@ export function createLayout3d({
     let tracks = null
     let floor = { frameId: null, mapStampMs: null, floorZ: 0 }
     let view = null
+    let hiddenFrame = null
     let poses = { revision: 0, waiting: [] }
     let trailMs = -Infinity
     let shownPeople = []
@@ -104,12 +118,16 @@ export function createLayout3d({
             overImage.show(scan, found)
         },
         onPeople: people.push,
+        onRoom: nav3d.updateRoom,
+        onRoomCleared: nav3d.clearRoom,
         onArrived(topic, stampMs) {
             scanArrivedMs = source.now()
             video?.observe(topic, stampMs)
+            pictureReader.arrived(stampMs)
         },
         onFailed,
     })
+    const pictureReader = createPictureReader({ createContext: pictureContext })
 
     function follow(next) {
         state = next
@@ -165,11 +183,43 @@ export function createLayout3d({
         if (displayMs >= trailMs) extendTrail(module, displayMs)
     }
 
+    /** Tell the worker where the sensor is while no scan is asked for, in a frame that can have a room or has just changed. */
+    function followHidden(frame) {
+        if (frame === null || state.newestGridMs === null || (frame === floor.frameId && !isFixedFrame(frame))) return
+        const mapStampMs = state.newestMapStampMs ?? floor.mapStampMs
+        scanFeed.view({ ...floor, displayMs: state.newestGridMs, frame, mapStampMs }, tracks)
+    }
+
     const stopTransforms = source.subscribe('tf', () => {
         if (scanFeed.shown) return
         takePoses()
         passPoses(Infinity, true)
+        followHidden(hiddenFrame ?? floor.frameId)
     })
+
+    const stopGrids = source.subscribe('costmap/costmap', (bytes) => {
+        if (scanFeed.shown) return
+        hiddenFrame = readHeader(bytes).frameId
+        followHidden(hiddenFrame)
+    })
+
+    /** Send the worker the camera's picture when it is the one for a scan and the camera's place at its stamp is known. */
+    function sendPicture({ camera, labels }, frameId, colors) {
+        const stampMs = picture.stampMs()
+        if (stampMs === null || camera === null) return
+        const taken = pictureReader.read(stampMs, (context, size) => {
+            const pose = tracks.poseAt(frameId, camera.frameId, stampMs)
+            if (!pose || pose.pastMs > CARRY_MS) return null
+            const [[x, y, z], [qx, qy, qz, qw]] = [pose.p, pose.q]
+            const cameraFromFloor = invertRigidTransform(tfToMatrix({ x, y, z }, { x: qx, y: qy, z: qz, w: qw }))
+            picture.draw(context, size, { camera, cameraFromFloor, labels, colors })
+            const across = size.width / camera.width
+            const down = size.height / camera.height
+            const { fx, fy, cx, cy } = camera.k
+            return { k: { fx: fx * across, fy: fy * down, cx: cx * across, cy: cy * down }, pose: { p: pose.p, q: pose.q } }
+        })
+        if (taken) scanFeed.picture(taken)
+    }
 
     function listen() {
         const gestures = createViewGestures({
@@ -207,6 +257,8 @@ export function createLayout3d({
     function hide() {
         if (!scanFeed.shown) return
         scanFeed.hide()
+        hiddenFrame = null
+        pictureReader.clear()
         forgetScan()
         video?.forget(scanFeed.topic)
         clock.reset()
@@ -233,6 +285,8 @@ export function createLayout3d({
         nav3d,
         quality,
         scanFeed,
+        pictureReader,
+        clearRoom: scanFeed.clearRoom,
         show: scanFeed.show,
         hide,
         displayStampMs(timeMs) {
@@ -255,13 +309,16 @@ export function createLayout3d({
             updateTrail(viewModel, place.module, displayMs)
             const drawing = !known || quality.frame(timeMs)
             if (known) {
+                const roomOpen = settings.layers.room && isFixedFrame(frameId)
                 const personClass = viewModel.labels.findIndex((label) => label.toLowerCase() === PERSON_LABEL)
                 scanFeed.settings({
                     quality: quality.level,
                     radius,
                     personClass: personClass < 0 ? null : personClass,
                     labelsAsPublished: settings.layers.published,
+                    room: roomOpen,
                 })
+                if (roomOpen) sendPicture(viewModel, frameId, colors)
                 scanFeed.view({ displayMs, frame: frameId, floorZ, mapStampMs }, tracks)
             }
             if (colorsSet !== colors) overImage.setColor(colors.scenePerson)
@@ -276,6 +333,8 @@ export function createLayout3d({
             follow(next)
             clock.reset()
             nav3d.reset()
+            pictureReader.clear()
+            scanFeed.clearRoom()
             forgetScan()
             if (!scanFeed.shown) return
             scanFeed.hide()
@@ -283,6 +342,7 @@ export function createLayout3d({
         },
         dispose() {
             stopTransforms()
+            stopGrids()
             window.removeEventListener('focus', readRadius)
             transport.castScans?.(null)
             hide()

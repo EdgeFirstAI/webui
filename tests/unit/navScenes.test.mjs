@@ -199,3 +199,20 @@ test('pair has two people 0.6 m apart', () => {
     const [a, b] = getScene('pair').people.map((p) => p.waypoints[0])
     assert.ok(Math.abs(Math.hypot(a.x - b.x, a.y - b.y) - 0.6) < 1e-9)
 })
+
+for (const name of ['room', 'room-person', 'odometry-jump']) {
+    test(`${name} has walls around the robot, in odometry`, () => {
+        const scene = getScene(name)
+        assert.equal(scene.gridFrameId, 'odom')
+        assert.equal(scene.walls.length, 4)
+        assert.ok(scene.walls.every(({ colors }) => colors.length > 1))
+        assert.ok(seen(run(name).steps).has('following'))
+    })
+}
+
+test('the odometry jumps by more than a drive could', () => {
+    const { steps } = run('odometry-jump')
+    const places = messages(steps, 'costmap/pose').map(({ pose }) => pose.position)
+    const leaps = places.slice(1).filter((p, i) => Math.hypot(p.x - places[i].x, p.y - places[i].y) > 1)
+    assert.equal(leaps.length, 1)
+})

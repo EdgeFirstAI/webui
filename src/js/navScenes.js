@@ -33,6 +33,21 @@ const line = (x, from, to, waitS = 0) => from.map((y, i) => person(
 
 const symmetric = (ys) => [...ys.map((y) => -y).reverse(), ...ys]
 
+const WALL_COLORS = [['#b5533c', '#d9a441'], ['#3f7d58', '#c8c2ae'], ['#4a6fa5', '#d8d3c4'], ['#8a5a83', '#cdb38b']]
+
+/** A room 2.4 m high, its four walls each in two colours. */
+function roomWalls(fromX, toX, fromY, toY) {
+    const corners = [{ x: fromX, y: toY }, { x: toX, y: toY }, { x: toX, y: fromY }, { x: fromX, y: fromY }]
+    return corners.map((from, i) => ({ from, to: corners[(i + 1) % corners.length], heightM: 2.4, colors: WALL_COLORS[i] }))
+}
+
+const inRoom = (extra) => base({
+    gridFrameId: 'odom',
+    walls: roomWalls(-1.5, 8.5, -3, 3),
+    goal: { x: 7, y: 0 },
+    ...extra,
+})
+
 function base(extra) {
     return {
         grid: { resolution: 0.1, width: 200, height: 200, originX: -2, originY: -10 },
@@ -145,6 +160,25 @@ const SCENES = {
         gridFrameId: 'odom',
         robot: { speed: 0.3, waypoints: [{ x: 0, y: 0 }, { x: 4, y: 0 }] },
         people: [person([{ x: 5, y: -2 }, { x: 5, y: 3 }], { speed: 0.6, radius: 0.22, missedS: [[3, 4], [6, 7]] })],
+    }),
+    room: () => inRoom({
+        title: 'Robot driving through a room',
+        checkS: 13,
+        robot: { speed: 0.5, waypoints: [{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: -1.5 }, { x: 0, y: -1.5 }] },
+        people: [box(5.5, 1.6)],
+    }),
+    'room-person': () => inRoom({
+        title: 'Person walking through a room',
+        checkS: 12,
+        robot: { speed: 0.2, waypoints: [{ x: 0, y: 0 }, { x: 2, y: 0 }] },
+        people: [person([{ x: 5, y: -2.4 }, { x: 5, y: 2.4 }], { speed: 0.5, radius: 0.22 })],
+    }),
+    'odometry-jump': () => inRoom({
+        title: 'Odometry jump in a room',
+        checkS: 10,
+        robot: { speed: 0.3, waypoints: [{ x: 0, y: 0 }, { x: 3, y: 0 }] },
+        people: [box(5, 1.6)],
+        events: [{ atS: 7, type: 'odometryJump', x: 1.5, y: 1 }],
     }),
     geometry: () => base({
         title: 'Finer grid, different origin',

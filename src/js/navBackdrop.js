@@ -34,12 +34,15 @@ function paintFrame(ctx, size, image, camera, colors) {
  *   frame, or null before the first one.
  * @param {{now?: function(): number}} [options] Clock in ms, performance.now by default.
  * @returns {{paint: function(CanvasRenderingContext2D, {widthPx: number, heightPx: number}, object, object): boolean,
- *   displayStampMs: function(): (number|null)}} paint(ctx, size, viewModel, colors) fills the canvas: the frame
+ *   displayStampMs: function(): (number|null), picture: {stampMs: function(): (number|null),
+ *   draw: function(CanvasRenderingContext2D, {width: number, height: number}): void}}}
+ *   paint(ctx, size, viewModel, colors) fills the canvas: the frame
  *   scaled to the rectangle the view model's camera image fits, its own size without a camera, or the placeholder
  *   without a frame or while the video is stopped; it returns whether it painted a frame. colors holds `letterbox`
  *   and `overlayText` CSS colours. displayStampMs is the video's, null without a video. The video is stopped,
  *   and displayStampMs null, once displayStampMs has returned one stamp for more than VIDEO_STALL_MS; calls more
- *   than half of that apart start the count again.
+ *   than half of that apart start the count again. picture.draw stretches the frame over a canvas and picture.stampMs is
+ *   its stamp: the last displayStampMs, null without a frame.
  */
 export function createLiveBackdrop(video = null, { now = () => performance.now() } = {}) {
     let stampMs = null
@@ -62,6 +65,12 @@ export function createLiveBackdrop(video = null, { now = () => performance.now()
             stopped = next !== null && t - sinceMs > VIDEO_STALL_MS
             return stopped ? null : next
         },
+        picture: {
+            stampMs: () => (stopped || !video?.frame() ? null : stampMs),
+            draw(ctx, { width, height }) {
+                ctx.drawImage(video.frame(), 0, 0, width, height)
+            },
+        },
     }
 }
 
@@ -70,9 +79,13 @@ export function createLiveBackdrop(video = null, { now = () => performance.now()
  * the transport's latest step.
  * @param {{truth: function(): object, displayStampMs: function(): (number|null)}} transport A mock transport.
  * @returns {{paint: function(CanvasRenderingContext2D, {widthPx: number, heightPx: number}, object, object): boolean,
- *   displayStampMs: function(): (number|null)}} paint(ctx, size, viewModel, colors) fills the canvas, with the
+ *   displayStampMs: function(): (number|null), picture: {stampMs: function(): (number|null),
+ *   draw: function(CanvasRenderingContext2D, {width: number, height: number}, object): void}}}
+ *   paint(ctx, size, viewModel, colors) fills the canvas, with the
  *   placeholder while the view model has no camera, no grid or no transform between them, and returns whether it
- *   painted the scene; colors as for paintMockBackground. displayStampMs is the transport's.
+ *   painted the scene; colors as for paintMockBackground. displayStampMs is the transport's. picture.draw(ctx, size,
+ *   {camera, cameraFromFloor, labels, colors}) fills a canvas with the scene of the stamp picture.stampMs() for a camera
+ *   of the view model, with cameraFromFloor the matrix from the floor's frame to the camera's.
  */
 export function createMockBackdrop(transport) {
     return {
@@ -95,5 +108,12 @@ export function createMockBackdrop(transport) {
             return true
         },
         displayStampMs: () => transport.displayStampMs(),
+        picture: {
+            stampMs: () => transport.displayStampMs(),
+            draw(ctx, { width, height }, { camera, cameraFromFloor, labels, colors }) {
+                const scene = { truth: transport.truth(), cameraFromFloor, k: camera.k, imageWidth: camera.width, imageHeight: camera.height, labels }
+                paintMockBackground(ctx, { widthPx: width, heightPx: height }, scene, colors)
+            },
+        },
     }
 }
