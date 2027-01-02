@@ -1,0 +1,201 @@
+// Copyright (C) 2025 Au-Zone Technologies Inc. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createScanFeed } from '../../src/js/scanFeed.js'
+import { createTfTracks } from '../../src/js/tfTracks.js'
+
+const LEVEL = { x: 0, y: 0, z: 0, w: 1 }
+
+function make({ mock = false } = {}) {
+    const workers = []
+    const subscriptions = []
+    const events = []
+    let chooseTopic = null
+    const feed = createScanFeed({
+        createWorker() {
+            const worker = { posted: [], transfers: [], postMessage(m, t) { this.posted.push(m); this.transfers.push(t) }, terminate() { this.ended = true } }
+            workers.push(worker)
+            return worker
+        },
+        topicWatch: mock ? null : (onTopic) => {
+            chooseTopic = onTopic
+            return { start: () => onTopic('fusion/lidar'), stop: () => events.push('watch stopped') }
+        },
+        subscribe: (key, onBytes) => {
+            const entry = { key, onBytes, open: true }
+            subscriptions.push(entry)
+            return () => { entry.open = false }
+        },
+        location: { protocol: 'https:', host: 'maivin.local' },
+        onScan: (scan) => events.push(['scan', scan.stampMs]),
+        onArrived: (topic, stampMs) => events.push(['arrived', topic, stampMs]),
+        onFailed: (error) => events.push(['failed', error.message]),
+    })
+    const say = (data) => workers[0].onmessage({ data })
+    const posted = (type) => workers.flatMap((w) => w.posted).filter((m) => m.type === type)
+    return { feed, workers, subscriptions, events, say, posted, choose: (topic) => chooseTopic(topic) }
+}
+
+test('nothing is connected until the view shows', () => {
+    const { workers, subscriptions } = make()
+    assert.equal(workers.length, 0)
+    assert.equal(subscriptions.length, 0)
+})
+
+test('showing opens the stream, hiding closes it, and showing again reopens it', () => {
+    const { feed, workers, posted, events } = make()
+    feed.show()
+    feed.show()
+    assert.deepEqual(posted('open'), [
+        { type: 'open', url: 'wss://maivin.local/api/rt/fusion/lidar/?compress=false', device: 'maivin.local' },
+    ])
+    feed.hide()
+    feed.hide()
+    assert.equal(posted('close').length, 1)
+    assert.deepEqual(events, ['watch stopped'])
+    feed.show()
+    assert.equal(posted('open').length, 2)
+    assert.equal(workers.length, 1)
+})
+
+test('another topic opens the stream again', () => {
+    const { feed, posted, choose, events, say } = make()
+    feed.show()
+    choose('lidar/points')
+    assert.ok(posted('open')[1].url.includes('/lidar/points/'))
+    say({ type: 'arrived', stampMs: 5, frameId: 'lidar' })
+    assert.deepEqual(events.at(-1), ['arrived', 'lidar/points', 5])
+    assert.equal(feed.topic, 'lidar/points')
+})
+
+test('messages still on their way after hiding are ignored', () => {
+    const { feed, say, events } = make()
+    feed.show()
+    feed.hide()
+    say({ type: 'arrived', stampMs: 5, frameId: 'lidar' })
+    say({ type: 'scan', stampMs: 5, positions: new Float32Array(3), count: 1 })
+    assert.deepEqual(events, ['watch stopped'])
+    assert.equal(feed.newestMs, null)
+})
+
+test('the simulated source hands its messages to the worker only while shown', () => {
+    const { feed, workers, subscriptions, posted } = make({ mock: true })
+    feed.show()
+    assert.equal(subscriptions[0].key, 'fusion/lidar')
+    const buffer = new ArrayBuffer(8)
+    subscriptions[0].onBytes(buffer)
+    assert.deepEqual(posted('message'), [{ type: 'message', buffer }])
+    assert.deepEqual(workers[0].transfers.at(-1), [buffer])
+    assert.equal(posted('open').length, 0)
+    feed.hide()
+    assert.equal(subscriptions[0].open, false)
+})
+
+test('each view carries the pose samples not sent before, once the scan frame is known', () => {
+    const { feed, say, posted } = make()
+    const tracks = createTfTracks()
+    const view = (displayMs, frame = 'odom') => feed.view({ displayMs, frame, floorZ: 0, mapStampMs: 7 }, tracks)
+    tracks.setStatic('base_link', 'lidar', { x: 0, y: 0, z: 1 }, LEVEL)
+    tracks.push('odom', 'base_link', 1000, { x: 1, y: 0, z: 0 }, LEVEL)
+    feed.show()
+    view(1000)
+    say({ type: 'arrived', stampMs: 1000, frameId: 'lidar' })
+    view(1010)
+    view(1020)
+    tracks.push('odom', 'base_link', 1100, { x: 2, y: 0, z: 0 }, LEVEL)
+    view(1100)
+    assert.deepEqual(posted('view').map((v) => v.poses.map((p) => p.stampMs)), [[], [1000], [], [1100]])
+    assert.deepEqual(posted('view')[1], {
+        type: 'view', displayMs: 1010, frame: 'odom', scanFrame: 'lidar', floorZ: 0, mapStamp: 7,
+        poses: [{ stampMs: 1000, p: [1, 0, 1], q: [0, 0, 0, 1] }],
+    })
+    view(1110, 'base_link')
+    view(1120)
+    assert.deepEqual(posted('view').at(-1).poses.map((p) => p.stampMs), [1000, 1100])
+})
+
+test('a scan placed in another frame than the one asked for is ignored', () => {
+    const { feed, say, events } = make()
+    const scan = (stampMs, frame) => say({ type: 'scan', stampMs, frame, positions: new Float32Array(3), count: 1 })
+    const view = (frame) => feed.view({ displayMs: 5, frame, floorZ: 0, mapStampMs: null }, createTfTracks())
+    feed.show()
+    view('odom')
+    scan(1, 'odom')
+    view('map')
+    scan(2, 'odom')
+    scan(3, 'map')
+    assert.deepEqual(events, [['scan', 1], ['scan', 3]])
+})
+
+test('a worker that fails before it answers is reported, and one that fails later is not', () => {
+    const { error } = console
+    console.error = () => {}
+    try {
+        const { feed, workers, say, events } = make()
+        feed.show()
+        workers[0].onerror({})
+        assert.deepEqual(events, [['failed', 'the LiDAR worker did not load']])
+        say({ type: 'state', connected: true })
+        workers[0].onerror({ message: 'one message' })
+        assert.equal(events.length, 1)
+    } finally {
+        console.error = error
+    }
+})
+
+test('dispose closes the stream and ends the worker', () => {
+    const { feed, workers, posted } = make()
+    feed.dispose()
+    feed.show()
+    feed.dispose()
+    assert.equal(posted('close').length, 1)
+    assert.equal(workers[0].ended, true)
+    assert.equal(feed.shown, false)
+})
+
+test('new tracks send every sample again', () => {
+    const { feed, say, posted } = make()
+    feed.show()
+    say({ type: 'arrived', stampMs: 1000, frameId: 'lidar' })
+    for (let i = 0; i < 2; i++) {
+        const tracks = createTfTracks()
+        tracks.push('odom', 'lidar', 1000, { x: 1, y: 0, z: 0 }, LEVEL)
+        feed.view({ displayMs: 1000, frame: 'odom', floorZ: 0, mapStampMs: null }, tracks)
+    }
+    assert.deepEqual(posted('view').map((v) => v.poses.length), [1, 1])
+})
+
+test('the newest stamp is known until the topic changes', () => {
+    const { feed, say, choose } = make()
+    feed.show()
+    say({ type: 'arrived', stampMs: 1000, frameId: 'lidar' })
+    say({ type: 'arrived', stampMs: 1100, frameId: 'lidar' })
+    assert.equal(feed.newestMs, 1100)
+    choose('lidar/points')
+    assert.equal(feed.newestMs, null)
+})
+
+test('settings are sent to the worker, and again to one made later', () => {
+    const { feed, posted } = make()
+    feed.settings({ quality: 2 })
+    assert.equal(posted('settings').length, 0)
+    feed.show()
+    feed.settings({ quality: 3 })
+    feed.settings({ quality: 3 })
+    assert.deepEqual(posted('settings'), [{ type: 'settings', quality: 2 }, { type: 'settings', quality: 3 }])
+})
+
+test('a worker that cannot be made leaves the feed closed', () => {
+    const feed = createScanFeed({
+        createWorker: () => { throw new Error('no worker') },
+        topicWatch: null,
+        subscribe: () => assert.fail('subscribed'),
+        location: { protocol: 'http:', host: 'device' },
+        onScan() {},
+        onArrived() {},
+    })
+    assert.throws(feed.show)
+    assert.equal(feed.shown, false)
+    feed.hide()
+})

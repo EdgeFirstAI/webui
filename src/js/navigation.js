@@ -40,9 +40,22 @@ const COLOR_PROPERTIES = {
     edge: '--color-nav-edge',
     overlayText: '--color-nav-banner-text',
     text: '--color-text-primary',
+    sceneBackground: '--color-nav-3d-background',
+    sceneFree: '--color-nav-3d-free',
+    sceneOccupied: '--color-nav-3d-occupied',
+    sceneScan: '--color-nav-3d-scan',
+    scenePulse: '--color-nav-3d-pulse',
+    scenePlan: '--color-nav-3d-plan',
+    sceneGoal: '--color-nav-3d-goal',
+    sceneTrail: '--color-nav-3d-trail',
+    sceneRobot: '--color-nav-3d-robot',
+    sceneEdge: '--color-nav-3d-edge',
+    sceneText: '--color-nav-3d-text',
 }
 
 const PANEL_INTERVAL_MS = 250
+const NO_WEBGL2 = '3D needs WebGL 2, which is not available here. Side by side is shown.'
+const NOT_STARTED = 'The 3D view stopped or could not start. Side by side is shown.'
 
 const params = new URLSearchParams(window.location.search)
 const footprintWidthM = footprintWidthParam(params.get('footprint')) ?? undefined
@@ -62,6 +75,9 @@ function createCameraVideo() {
         frame: () => (video && texture && video.displayedStampMs !== null ? texture.image : null),
         observe(stream, stampMs) {
             if (video) video.clock.observe(stream, stampMs, performance.now())
+        },
+        forget(stream) {
+            if (video) video.clock.remove(stream)
         },
     }
 }
@@ -112,6 +128,7 @@ const viewSettings = () => ({
     curveGain,
 })
 let layout = LAYOUTS.includes(params.get('layout')) ? params.get('layout') : settings.layout
+let mainView = 'scene'
 
 const root = document.getElementById('navigation-root')
 const figuresPanel = document.getElementById('navigation-panel-figures')
@@ -135,9 +152,18 @@ const controllerWatch = createStatusWatch(() => {
     return controllerLines(controllerState, controllerStatus)
 })
 const modeHint = document.getElementById('navigation-hint-mode')
-const pinholeNote = document.getElementById('navigation-note-pinhole')
-const framesNote = document.getElementById('navigation-note-frames')
-const mapNote = document.getElementById('navigation-note-map')
+const pinholeNotes = document.querySelectorAll('[data-note="pinhole"]')
+const framesNotes = document.querySelectorAll('[data-note="frames"]')
+const mapNotes = document.querySelectorAll('[data-note="map"]')
+const scanNote = document.getElementById('navigation-note-scan')
+const cameraNote = document.getElementById('navigation-note-camera')
+const layoutNote = document.getElementById('navigation-note-3d')
+const trailNote = document.getElementById('navigation-note-trail')
+const trailToggle = document.querySelector('input[data-layer="trail"]')
+const viewpointButtons = document.querySelectorAll('button[data-viewpoint]')
+const sceneCanvas = document.getElementById('navigation-canvas-3d')
+const pathPanel = document.querySelector('.nav-path')
+const scenePanel = document.querySelector('.nav-scene')
 const layoutSelect = document.getElementById('navigation-select-layout')
 const tabButtons = document.querySelectorAll('button[data-tab]')
 const updateObstacles = createObstacleList(document.getElementById('navigation-list-obstacles'))
@@ -150,6 +176,8 @@ let pathView = null
 let pathAspect = null
 let panelsAtMs = -Infinity
 const frameRate = createFrameRate()
+let layout3d = null
+let layout3dState = 'unused'
 
 function readColors() {
     const style = getComputedStyle(document.documentElement)
@@ -164,12 +192,72 @@ function writeUrl(name, value) {
     history.replaceState(history.state, '', url)
 }
 
+async function start3d() {
+    layout3dState = 'loading'
+    try {
+        const { createLayout3d } = await import('./layout3d.js')
+        layout3d = createLayout3d({
+            canvas: sceneCanvas,
+            viewpointButtons,
+            transport,
+            source,
+            video: video && { observe: video.observe, forget: video.forget, displayStampMs: backdrop.displayStampMs },
+            state,
+            quality: params.get('quality'),
+            still: () => reducedMotion.matches,
+            onWorking: applyLayout,
+            onFailed: stop3d,
+            onGoal: setGoal,
+        })
+        layout3d.resize(sceneCanvas.clientWidth, sceneCanvas.clientHeight)
+        layout3dState = 'ready'
+    } catch (error) {
+        stop3d(error)
+        return
+    }
+    applyLayout()
+}
+
+function stop3d(error) {
+    console.error('Navigation: the 3D view stopped:', error)
+    const stopped = layout3d
+    layout3d = null
+    layout3dState = 'failed'
+    applyLayout()
+    stopped?.dispose()
+}
+
+function shownLayout() {
+    if (layout !== '3d') return layout
+    return layout3dState === 'failed' || layout3d?.working === false ? 'split' : layout
+}
+
+function followScans() {
+    if (!layout3d) return
+    if (shownLayout() !== '3d' || document.hidden) {
+        layout3d.hide()
+        return
+    }
+    try {
+        layout3d.show()
+    } catch (error) {
+        stop3d(error)
+    }
+}
+
 function applyLayout() {
-    root.dataset.layout = layout
+    if (layout === '3d' && layout3dState === 'unused') start3d()
+    const shown = shownLayout()
+    root.dataset.layout = shown
+    root.dataset.main = mainView
+    setText(layoutNote, shown === layout ? '' : layout3dState === 'failed' ? NOT_STARTED : NO_WEBGL2)
+    const mainPanel = shown === '3d' && mainView === 'scene' ? scenePanel : pathPanel
+    if (figuresPanel.parentElement !== mainPanel) mainPanel.append(figuresPanel)
     root.dataset.tab = settings.tab
     layoutSelect.value = layout
     for (const button of tabButtons) button.setAttribute('aria-selected', String(button.dataset.tab === settings.tab))
     figuresPanel.hidden = !settings.layers.figures
+    followScans()
 }
 
 function bindControls() {
@@ -189,6 +277,10 @@ function bindControls() {
         settings.layout = layout
         saveNavSettings(settings)
         writeUrl('layout', layout)
+        applyLayout()
+    })
+    document.getElementById('navigation-button-swap').addEventListener('click', () => {
+        mainView = mainView === 'scene' ? 'path' : 'scene'
         applyLayout()
     })
     for (const button of tabButtons) {
@@ -289,15 +381,25 @@ function updateNotes(vm) {
         if (banner.hidden === vm.sensorObstructed) banner.hidden = !vm.sensorObstructed
     }
     const pinholeHidden = !vm.camera?.distorted
-    if (pinholeNote.hidden !== pinholeHidden) pinholeNote.hidden = pinholeHidden
-    if (mapNote.hidden === vm.mapStale) mapNote.hidden = !vm.mapStale
+    for (const note of pinholeNotes) if (note.hidden !== pinholeHidden) note.hidden = pinholeHidden
+    for (const note of mapNotes) if (note.hidden === vm.mapStale) note.hidden = !vm.mapStale
     const missing = vm.missingFrames.map(([a, b]) => `${b} to ${a}`).join(', ')
-    setText(framesNote, missing && `No transform from ${missing}`)
+    for (const note of framesNotes) setText(note, missing && `No transform from ${missing}`)
     const aspect = vm.camera ? vm.camera.width / vm.camera.height : null
     if (aspect && aspect !== pathAspect) {
         pathAspect = aspect
         root.style.setProperty('--nav-path-aspect', String(aspect))
     }
+}
+
+function updateSceneNotes(vm) {
+    scanNote.hidden = layout3d.scanShown
+    cameraNote.hidden = vm.camera !== null
+    const needsOdometry = vm.grid !== null && !layout3d.trailAvailable
+    if (trailToggle.disabled === needsOdometry) return
+    trailToggle.disabled = needsOdometry
+    trailNote.hidden = !needsOdometry
+    trailToggle.closest('label').classList.toggle('nav-toggle-off', needsOdometry)
 }
 
 function updatePanels(timeMs, fps) {
@@ -313,19 +415,38 @@ const observer = new ResizeObserver((entries) => {
     for (const entry of entries) {
         if (entry.target === mapCanvas) resize(mapSurface)
         if (entry.target === pathCanvas) resize(pathSurface)
+        if (entry.target === sceneCanvas) layout3d?.resize(sceneCanvas.clientWidth, sceneCanvas.clientHeight)
     }
 })
 observer.observe(mapCanvas)
 observer.observe(pathCanvas)
+observer.observe(sceneCanvas)
+
+document.addEventListener('visibilitychange', followScans)
 
 document.addEventListener('themechange', () => {
     colors = readColors()
 })
 
+/** The view model of a frame in the 3D layout, after drawing it; null when that failed. */
+function draw3d(timeMs) {
+    try {
+        const displayMs = layout3d.displayStampMs(timeMs)
+        const drawn = state.view(displayMs)
+        layout3d.draw(drawn, displayMs, timeMs, viewSettings(), colors)
+        updateSceneNotes(drawn)
+        return drawn
+    } catch (error) {
+        stop3d(error)
+        return null
+    }
+}
+
 function frame(timeMs) {
     requestAnimationFrame(frame)
     const fps = frameRate(timeMs)
-    viewModel = state.view(backdrop.displayStampMs())
+    const scene = layout3d && shownLayout() === '3d' ? draw3d(timeMs) : null
+    viewModel = scene ?? state.view(backdrop.displayStampMs())
     const tabbed = layout === 'tabs'
     if ((!tabbed || settings.tab === 'map') && mapSurface.widthPx > 0 && mapSurface.heightPx > 0) {
         prepare(mapSurface)
@@ -355,13 +476,14 @@ if (transport.controls) {
     transport.controls.onRestart(() => {
         state = createNavState({ now: source.now })
         routeOverlay.reset()
+        layout3d?.reset(state)
     })
 }
 
 listenForGoal(mapSurface, 'map', () => mapView)
 listenForGoal(pathSurface, 'path', () => pathView)
-applyLayout()
 bindControls()
+applyLayout()
 requestAnimationFrame(frame)
 
 window.navDebug = {
@@ -375,5 +497,8 @@ window.navDebug = {
     },
     get pathView() {
         return pathView
+    },
+    get layout3d() {
+        return layout3d
     },
 }

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import {
     COSTMAP_FLAG_OBSTRUCTED, createNavState, OBSTRUCTED_HOLD_MS, STALE_MS, STATE_KEYS, TF_HOLD_MS,
 } from '../../src/js/navState.js'
+import { createTfTracks } from '../../src/js/tfTracks.js'
 import { createMockTransport } from '../../src/js/mockTransport.js'
 import { createTopicSource } from '../../src/js/topicSource.js'
 import { CODECS, GRID_FIELD_TYPE, AGE_NEVER } from '../../src/js/navCodec.js'
@@ -797,10 +798,11 @@ test('the pose sent with the grid places the module', () => {
     feed('tf', staticTf(BASE_MS, 'odom', 'base_link', 5, 5))
     feed('costmap/pose', poseMessage(BASE_MS, 'odom', 2, 1, 0.5, -1.3))
     feed('costmap/costmap', gridMessage(BASE_MS))
-    const { module, missingFrames } = state.view(BASE_MS)
+    const { module, modulePoseMs, missingFrames } = state.view(BASE_MS)
     close(module.x, 2)
     close(module.y, 1)
     close(module.yaw, 0.5)
+    assert.equal(modulePoseMs, BASE_MS)
     assert.deepEqual(missingFrames, [])
 })
 
@@ -810,10 +812,11 @@ test('the pose of an earlier grid does not place the module of a later one', () 
     feed('costmap/pose', poseMessage(BASE_MS, 'odom', 2, 1, 0.5))
     feed('costmap/costmap', gridMessage(BASE_MS))
     feed('costmap/costmap', gridMessage(BASE_MS + 100))
-    const { module } = state.view(BASE_MS + 100)
+    const { module, modulePoseMs } = state.view(BASE_MS + 100)
     close(module.x, 5)
     close(module.y, 5)
     close(module.yaw, 0)
+    assert.equal(modulePoseMs, null)
 })
 
 test('a pose in another frame than the grid\'s does not place the module', () => {
@@ -930,4 +933,41 @@ test('a controller status that does not decode is counted and leaves the state',
 
 test('the controller status is one of the keys the state takes', () => {
     assert.ok(STATE_KEYS.includes('controller/status'))
+})
+
+test('tracks get the transforms kept and the ones received later, until others take their place', () => {
+    const { state, feed } = setup()
+    feed('tf_static', staticTf(BASE_MS, 'base_link', 'lidar', 0.5))
+    feed('tf', staticTf(BASE_MS, 'odom', 'base_link', 1))
+    const tracks = createTfTracks()
+    state.followTransforms(tracks)
+    close(tracks.poseAt('odom', 'lidar', BASE_MS).p[0], 1.5)
+    feed('tf', staticTf(BASE_MS + 100, 'odom', 'base_link', 1.2))
+    close(tracks.poseAt('odom', 'lidar', BASE_MS + 50).p[0], 1.6)
+    feed('tf_static', staticTf(BASE_MS, 'base_link', 'lidar', 0.7))
+    close(tracks.poseAt('odom', 'lidar', BASE_MS + 100).p[0], 1.9)
+    const next = createTfTracks()
+    state.followTransforms(next)
+    feed('tf', staticTf(BASE_MS + 200, 'odom', 'base_link', 1.4))
+    close(next.poseAt('odom', 'lidar', BASE_MS + 200).p[0], 2.1)
+    assert.ok(tracks.poseAt('odom', 'lidar', BASE_MS + 200).pastMs > 0)
+})
+
+test('the newest grid stamp is known as soon as it arrives', () => {
+    const { state, feed } = setup()
+    assert.equal(state.newestGridMs, null)
+    feed('costmap/costmap', gridMessage(BASE_MS))
+    feed('costmap/costmap', gridMessage(BASE_MS + 100))
+    state.view(BASE_MS)
+    assert.equal(state.newestGridMs, BASE_MS + 100)
+})
+
+test('the stamp the map began at is given, and is null when the status has none', () => {
+    for (const [mapStamp, expected] of [[stampOf(BASE_MS - 3000), BASE_MS - 3000], [{ sec: 0, nanosec: 0 }, null]]) {
+        const { state, feed } = setup()
+        feed('costmap/costmap', gridMessage(BASE_MS))
+        assert.equal(state.view(BASE_MS).mapStampMs, null)
+        feed('costmap/status', { ...costmapStatusMessage(BASE_MS, 0), mapStamp })
+        assert.equal(state.view(BASE_MS).mapStampMs, expected)
+    }
 })

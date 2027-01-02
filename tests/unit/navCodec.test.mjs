@@ -302,7 +302,7 @@ test('CODECS has a decoder and an encoder for every key', () => {
     const keys = [
         'costmap/costmap', 'costmap/pose', 'costmap/obstacles', 'costmap/layers', 'costmap/status',
         'planner/plan', 'planner/corridor', 'planner/goal', 'planner/goal_pose', 'planner/status', 'controller/status',
-        'tf', 'tf_static', 'camera/info', 'model/info',
+        'tf', 'tf_static', 'camera/info', 'model/info', 'fusion/lidar',
     ]
     assert.deepEqual(Object.keys(CODECS).sort(), [...keys].sort())
     for (const key of keys) {

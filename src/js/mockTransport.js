@@ -30,10 +30,12 @@ const knownScene = (name) => (sceneNames().includes(name) ? name : DEFAULT_SCENE
  *   now: function(): number,
  *   displayStampMs: function(): (number|null),
  *   truth: function(): object,
+ *   castScans: function((function|null)): void,
  *   controls: object}}
  *   open subscribes to a key; the timer runs from the first open to the last close. now is simulated time in
  *   ms, advancing only when steps run and never going back. displayStampMs is the stamp of the latest step in ms,
- *   or null before one. truth is the current world's truth. request answers POST and DELETE on GOAL_PATH: 200
+ *   or null before one. truth is the current world's truth. castScans takes mockCloud's
+ *   castScan, after which `fusion/lidar` is published, or null. request answers POST and DELETE on GOAL_PATH: 200
  *   with `{frame_id, x, y, yaw}`, 204, 400 with `{error}` for a body without finite x and y, 405 for another
  *   method and 404 for another path; POST on MODE_PATH as answerModeRequest, setting the mode of the
  *   world's controller; and POST and DELETE on STOP_PATH as answerStopRequest, holding and releasing its stop. controls holds `scene`, `setScene(name)`, `restart()`, `loop`,
@@ -65,6 +67,7 @@ export function createMockTransport({
     let speed = 1
     let loop = true
     let loopMs = Infinity
+    let cast = null
     const restartListeners = new Set()
 
     function load(name, keptPolicy = null) {
@@ -73,6 +76,7 @@ export function createMockTransport({
         world = createWorld(definition, { seed, footprintWidthM })
         policy = keptPolicy ?? { memory: 'hold', holdS: 5, planThroughRemembered: true, ...definition.policy }
         world.setPolicy(policy)
+        world.castScans(cast)
         loopMs = definition.loopS * 1000
         displayStampMs = null
         accumulatorMs = 0
@@ -88,10 +92,11 @@ export function createMockTransport({
         const messages = world.step()
         clockMs += STEP_MS
         displayStampMs = world.stampMs
-        for (const { key, message } of messages) {
+        for (const entry of messages) {
+            const { key } = entry
             const listeners = subscribers.get(key)
             if (!listeners || listeners.size === 0) continue
-            const bytes = CODECS[key].encode(message).slice().buffer
+            const bytes = CODECS[key].encode(entry.message).slice().buffer
             for (const onBytes of [...listeners]) onBytes(bytes)
         }
     }
@@ -197,6 +202,10 @@ export function createMockTransport({
         now: () => clockMs,
         displayStampMs: () => displayStampMs,
         truth: () => world.truth(),
+        castScans(next) {
+            cast = next
+            world.castScans(cast)
+        },
         controls,
     }
 }

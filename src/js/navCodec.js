@@ -842,6 +842,7 @@ export function decodeModelLabels(buffer) {
 export const CODECS = {
     'costmap/costmap': { decode: decodeOccupancyGrid, encode: encodeOccupancyGrid },
     'costmap/obstacles': { decode: parsePointCloud2, encode: encodePointCloud2 },
+    'fusion/lidar': { decode: parsePointCloud2, encode: encodePointCloud2 },
     'costmap/layers': { decode: decodeGridLayers, encode: encodeGridLayers },
     'costmap/status': { decode: decodeCostmapStatus, encode: encodeCostmapStatus },
     'costmap/pose': { decode: decodePoseStamped, encode: encodePoseStamped },

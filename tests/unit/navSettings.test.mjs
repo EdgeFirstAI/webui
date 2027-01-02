@@ -23,14 +23,14 @@ const throwingStorage = {
 
 test('defaults when storage is empty', () => {
     assert.equal(NAV_SETTINGS_KEY, 'navigationSettings')
-    assert.deepEqual(LAYOUTS, ['split', 'tabs', 'inset'])
+    assert.deepEqual(LAYOUTS, ['split', 'tabs', 'inset', '3d'])
     assert.deepEqual(loadNavSettings(memoryStorage()), DEFAULT_NAV_SETTINGS)
     assert.deepEqual(DEFAULT_NAV_SETTINGS, {
         layout: 'split',
         tab: 'path',
         layers: {
             obstacles: true, plan: true, corridor: false, goal: true, footprint: true, wedge: true,
-            scale: true, extent: true, hidden: false, points: false, figures: true,
+            scale: true, extent: true, hidden: false, points: false, figures: true, trail: true, pulse: true,
         },
         wedgeFovDeg: 120,
         wedgeRangeM: null,
@@ -42,6 +42,7 @@ test('unknown layout falls back to split', () => {
     assert.equal(normalizeNavSettings({ layout: 'grid' }).layout, 'split')
     assert.equal(normalizeNavSettings({ layout: 7 }).layout, 'split')
     assert.equal(normalizeNavSettings('{"layout":"inset"}').layout, 'inset')
+    assert.equal(normalizeNavSettings('{"layout":"3d"}').layout, '3d')
     assert.deepEqual(normalizeNavSettings('not json'), DEFAULT_NAV_SETTINGS)
     assert.deepEqual(normalizeNavSettings(null), DEFAULT_NAV_SETTINGS)
 })
@@ -105,9 +106,9 @@ test('a simulated page takes every obstacle point', () => {
     for (const points of [false, true]) assert.equal(obstaclePointsKey('mock', { points }), OBSTACLE_POINTS_KEY, String(points))
 })
 
-test('the page offers three layer toggles unless every layer is asked for', () => {
-    assert.deepEqual(layerToggles(null), ['points', 'wedge', 'figures'])
-    assert.deepEqual(layerToggles('some'), ['points', 'wedge', 'figures'])
+test('the page offers five layer toggles unless every layer is asked for', () => {
+    assert.deepEqual(layerToggles(null), ['points', 'wedge', 'figures', 'trail', 'pulse'])
+    assert.deepEqual(layerToggles('some'), ['points', 'wedge', 'figures', 'trail', 'pulse'])
     assert.deepEqual(layerToggles('all'), Object.keys(DEFAULT_NAV_SETTINGS.layers))
 })
 

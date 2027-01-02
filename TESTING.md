@@ -201,7 +201,7 @@ The Navigation page runs without a device on simulated data. Serve `src/` with a
 cd src && python3 -m http.server 8000 --bind 127.0.0.1
 ```
 
-Choose the scene in the bar at the top, or with `&scene=` in the address. Repeat in both themes and in the three layouts:
+Choose the scene in the bar at the top, or with `&scene=` in the address. Repeat in both themes and in the layouts Side by side, Tabs and Map inset:
 
 1. "Empty floor": the path has bright edges and pulses that move toward the goal
 2. "Box placed on the plan": while replanning the pulses stop and the path past the box is faded; then the new route sweeps out from the robot and the old one fades to blue
@@ -216,6 +216,25 @@ Choose the scene in the bar at the top, or with `&scene=` in the address. Repeat
 11. Resize the window to a wide and to a tall shape, and move it to a screen with another pixel ratio; the path stays on the floor between the module and the goal, and nothing of it is drawn outside the image
 12. In the developer tools, override `js/routeLayer.js` with a copy whose `void main() {` lines are misspelt and reload; the console reports the shader and the flat ribbon is drawn
 13. Start the browser with WebGL off (Chrome: `--disable-gpu --disable-3d-apis`); the flat ribbon is drawn
+
+### Navigation 3D Testing
+
+Serve `src/` as above and open `/navigation.html?source=mock&layout=3d`. Repeat in both themes; the scene is dark in both and the controls follow the theme.
+
+1. "Robot turning a corner": the scan, the map and the path move smoothly with the robot, a trail of thin dots follows it, and a wave runs through the scan about every two seconds
+2. Choose Chase, Above and Close-up; drag to orbit, and turn the wheel or pinch to zoom; choosing a viewpoint again resets the view
+3. Click the floor; the goal moves to the click. Drag and come back to where the drag began; the goal stays
+4. Swap; the path view fills the area with the banners and notes over it and the 3D view is inset
+5. Open the legend; every colour in the scene is explained
+6. "Person crossing the plan": the Trail control is disabled with "Needs odometry"
+7. "Planner stops publishing": the banner reads "Stale" and the path disappears
+8. Choose another layout; the browser's network view shows no scan stream on a device. Choose 3D again; the scan returns
+9. Add `&quality=0` to `&quality=4`; the image gets coarser and from 3 on has no glow
+10. In the browser console, run `document.getElementById('navigation-canvas-3d').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()`; the side by side layout is shown with a note
+11. Turn on the system's reduced-motion setting; the wave, the pulses and the ring do not move
+12. Clear the site's stored data and open `/navigation.html?source=mock` with the browser's network view open; none of `layout3d.js`, `nav3d.js` and `scanWorker.js` is requested until 3D is chosen
+13. Block requests for `layout3d.js` in the browser's developer tools and open the 3D layout; the side by side layout is shown with a note, and Stop, Preview, Drive and Clear goal work
+14. With "Robot turning a corner", choose another layout for three seconds and then 3D again; the trail has no gap
 
 ### Configuration Pages Testing
 
@@ -336,6 +355,8 @@ node --test "tests/unit/*.test.mjs"
 ```
 
 `pointLayer.js`, `lidarOverlay.js`, `routeLayer.js` and `routeOverlay.js` import Three.js, which loads in Node.js without a browser; their tests check the buffers, the uniforms, the matrices and the pixels the points land on, not the shaders. `tests/unit/fixtures/pointCloud.mjs` encodes PointCloud2 messages for them.
+
+`tests/unit/navigationPage.test.mjs` runs `navigation.js` on `navigation.html` with simulated data, in the stand-in for a browser in `tests/unit/fixtures/page.mjs`. It checks the notes, the controls, the scan stream and the modules loaded, not the images.
 
 Quote the glob; Node 24 does not accept a bare directory argument.
 
@@ -479,6 +500,18 @@ data-testid="<page>-<element>-<name>"
 **Navigation Page (`navigation.html`):**
 - `navigation-canvas-path` - Camera image with the goal, corridor and obstacle points; takes the goal clicks
 - `navigation-canvas-route` - Animated path over it; passes clicks through, hidden while WebGL 2 is not available
+- `navigation-select-layout` - Layout: `split`, `tabs`, `inset` or `3d`
+- `navigation-note-3d` - Note under the layout when 3D is chosen and cannot be shown: WebGL 2 is not available, or the view stopped or could not start
+- `navigation-canvas-3d` - 3D view; dragged, zoomed and clicked for a goal
+- `navigation-switch-viewpoint` - Group of the viewpoint buttons
+- `navigation-button-viewpoint-chase`, `navigation-button-viewpoint-above`, `navigation-button-viewpoint-close` - Viewpoints; `aria-pressed` marks the last one chosen
+- `navigation-button-swap` - Swaps the 3D view and the path view
+- `navigation-legend-3d` - Legend, closed by default; `navigation-button-legend` opens it
+- `navigation-toggle-trail` - Trail of the module; disabled without odometry, when `navigation-note-trail` reads "Needs odometry"
+- `navigation-toggle-pulse` - Wave through the scan
+- `navigation-banner-obstructed-3d`, `navigation-banner-state-3d`, `navigation-note-advisory-3d`, `navigation-note-controller-3d`, `navigation-note-map-3d`, `navigation-note-pinhole-3d`, `navigation-note-frames-3d` - Banners and notes of the 3D layout, over whichever view is the main one, with the texts of those over the path view and the map
+- `navigation-note-scan` - "No live scan"
+- `navigation-note-camera` - "No camera"
 
 **Settings Page (`config/settings.html`):**
 - `settings-card-recorder`
