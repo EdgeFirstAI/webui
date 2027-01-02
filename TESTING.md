@@ -147,6 +147,9 @@ Accept the self-signed certificate when prompted.
 - Overlay toggles show/hide each layer independently
 - Bounding boxes track objects correctly
 - Labels show class names and confidence
+- LiDAR points are round, larger when nearer, sharp on a high-density screen, and lie under the bounding boxes
+- LiDAR points stay on the same objects when the view is mirrored and when the window is resized while streaming
+- The video stays sharp at a browser zoom of 80%, after a resize, and after the window moves to a screen with another pixel ratio
 - LiDAR points in cluster mode: noise (id=0) renders grey, not a hue color
 - In non-cluster modes, noise/ground points are NOT filtered even if checkboxes were unchecked
 - Radar points are larger than LiDAR dots; turning the radar overlay off clears them and removes `radar` from the statistics box, and `window.overlaySync.radarDeltaMs` becomes `null`
@@ -183,10 +186,84 @@ Accept the self-signed certificate when prompted.
 - LiDAR card only appears on home page when `lidarpub` is enabled
 - "LiDAR Unavailable" overlay when `lidarpub` is enabled but not running
 - Smooth 3D navigation with orbit controls
-- Distance mode: Turbo colourmap based on point distance from origin
+- Points are round, larger when nearer, and sharp on a high-density screen
+- Distance mode: Turbo colourmap over a fixed 0 to 30 m; the colour of a still object does not change from scan to scan
+- Memory in the browser's task manager stays steady over 10 minutes of streaming
 - Fixed mode: Single colour (lavender dark / deep purple light)
 - Cluster mode: Distinct colours per cluster ID (requires cluster topic)
 - Vision Class mode: Segmentation mask colours per class (requires fusion topic)
+
+### Stream Timing Testing
+
+1. Open `/lidar?timing=true` with the LiDAR publishing
+2. After about 5 s, run `window.streamTiming.report()` in the browser console
+3. Run `window.streamTiming.reset()`, then `report()` again
+4. Open `/lidar` without the parameter
+
+**Expected behaviour:**
+- `scans` has one entry per scan received, with `arrivedMs` ≤ `decodedMs` ≤ `drawnMs`; `drawnMs` is `null` for a scan replaced before it was drawn
+- With a websrv that supports `timing=true`, `receivedNs` and `writtenNs` are set and `offset.samples` rises by one a second up to 60; with an older one they stay `null` and 0, and the page draws as usual
+- After `reset()`, `startedMs` is the time of the reset and `scans` holds only later scans
+- Without the parameter `window.streamTiming` is undefined, the connection address has no `timing` and the page sends no messages on it
+
+### Navigation Path Testing
+
+The Navigation page runs without a device on simulated data. Serve `src/` with any static file server and open `/navigation.html?source=mock&layout=split`:
+
+```bash
+cd src && python3 -m http.server 8000 --bind 127.0.0.1
+```
+
+Choose the scene in the bar at the top, or with `&scene=` in the address. Repeat in both themes and in the layouts Side by side, Tabs and Map inset:
+
+1. "Empty floor": the path has bright edges and pulses that move toward the goal
+2. "Box placed on the plan": while replanning the pulses stop and the path past the box is faded; then the new route sweeps out from the robot and the old one fades to blue
+3. "Goal behind a standing person": the path stops short of the goal and has no pulses
+4. "Person crossing the plan": edges are dashed where the path crosses remembered floor
+5. "Robot turning a corner": the pulses do not jump while the robot drives
+6. "Planner stops publishing": the path disappears when the banner reads "Stale". Click "Clear goal" in another scene: the path disappears at once
+7. Click the floor on the path, beside it and near the left, right and bottom edges of the image; the goal moves to each click. In the browser console, `getComputedStyle(document.getElementById('navigation-canvas-route')).pointerEvents` is `none`
+8. Turn on the system's reduced-motion setting; the path is drawn whole and nothing on it moves
+9. In the browser console, run `document.getElementById('navigation-canvas-route').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()`; the flat gold ribbon replaces the animated path
+10. Reload and run `lose = document.getElementById('navigation-canvas-route').getContext('webgl2').getExtension('WEBGL_lose_context')`, then `lose.loseContext()` and `lose.restoreContext()`; the ribbon appears, then the animated path returns and follows new plans
+11. Resize the window to a wide and to a tall shape, and move it to a screen with another pixel ratio; the path stays on the floor between the module and the goal, and nothing of it is drawn outside the image
+12. In the developer tools, override `js/routeLayer.js` with a copy whose `void main() {` lines are misspelt and reload; the console reports the shader and the flat ribbon is drawn
+13. Start the browser with WebGL off (Chrome: `--disable-gpu --disable-3d-apis`); the flat ribbon is drawn
+
+### Navigation 3D Testing
+
+Serve `src/` as above and open `/navigation.html?source=mock&layout=3d`. Repeat in both themes; the scene is dark in both and the controls follow the theme.
+
+1. "Robot turning a corner": the scan, the map and the path move smoothly with the robot, a trail of thin dots follows it, and a wave runs through the scan about every two seconds
+2. Choose Chase, Above and Close-up; drag to orbit, and turn the wheel or pinch to zoom; choosing a viewpoint again resets the view
+3. Click the floor; the goal moves to the click. Drag and come back to where the drag began; the goal stays
+4. Swap; the path view fills the area with the banners and notes over it and the 3D view is inset
+5. Open the legend; every colour in the scene is explained
+6. "Person crossing the plan": the Trail control is disabled with "Needs odometry"
+7. "Planner stops publishing": the banner reads "Stale" and the path disappears
+8. Choose another layout; the browser's network view shows no scan stream on a device. Choose 3D again; the scan returns
+9. Add `&quality=0` to `&quality=4`; the image gets coarser and from 3 on has no glow
+10. In the browser console, run `document.getElementById('navigation-canvas-3d').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()`; the side by side layout is shown with a note
+11. Turn on the system's reduced-motion setting; the wave, the pulses and the ring do not move
+12. Clear the site's stored data and open `/navigation.html?source=mock`; the 3D layout is shown. Choose Side by side and open the same address again; side by side is shown, and with the browser's network view open none of `layout3d.js`, `nav3d.js` and `scanWorker.js` is requested until 3D is chosen. Add `&layout=3d`; the 3D layout is shown
+13. Block requests for `layout3d.js` in the browser's developer tools and open the 3D layout; the side by side layout is shown with a note, and Stop, Preview, Drive and Clear goal work
+14. With "Robot turning a corner", choose another layout for three seconds and then 3D again; the trail has no gap
+15. "Person beside a chair" and "Person in front of a wall": the person is a red surface with red points and a red ring on the floor; the chair and the wall stay teal. Turn on "Labels as published": there is no ring or surface, and the points behind and under the person turn red too
+16. "Two people 0.6 m apart": there are two people, each with a ring
+17. "Person the camera misses for a second": the person keeps their colour and ring from 3 to 4 s and from 6 to 7 s, while the list of obstacles reads "unknown"
+18. Swap with "Person standing on the plan": people are see-through red over the camera, the path passes behind them, and the ring is on the floor. Turn "Label radius" off; the rings go in both views
+19. On a device, save `CLASS_RADIUS` as `person=0.8` and come back to the page; the rings are 0.8 m in radius. With `none` there are no rings
+20. "Robot driving through a room": the walls and the floor fill in behind the live scan in the colours of the walls over the camera, stay when the scan has moved on, and are soft blue where the camera has not looked
+21. "Person walking through a room": nothing of the person stays where they have walked
+22. "Odometry jump in a room": at 7 s the room goes and a new one fills in where the walls are now
+23. "Robot driving through a room", paused at 10 s: switch "Room" off and on, choose another layout and then 3D again, and hide the page and come back; the room is as before. Click "Clear room"; it goes, and fills in again once the scene runs
+24. "Person crossing the plan": the Room control and "Clear room" are disabled, with "Needs odometry", and there is no room
+25. "Robot driving through a room" with "Loop" off, at 12 s: reload the page; the whole room is there within a second of the first scan, in the same colours. Click "Clear room" and reload at once; only what the scans show now is there
+26. Reload as in step 25 after choosing "Block all cookies" for the site in the browser; the room fills in from the start and the console says that it is not kept
+27. On a device, let the room fill in and reload; it is back at once. Restart the costmap service and reload; it is not
+28. With the browser console open on step 20, `navDebug.layout3d.pictureReader.readMs` is the average time of reading the picture; when it is over 4, `scansPerRead` is more than 1
+29. On a device, open the 3D layout with the browser's network view open; the address of the scan stream ends in `?format=packed`, its binary messages start with `PCPK`, and a text message with `ack` follows each. With a WebSRV that doesn't pack scans that stream ends after its first scan and a second one is opened whose address ends in `?compress=false`; its messages are larger, no `ack` is sent, and the view looks the same
+30. On a device that stands still with a map that is fixed to the floor, stop the model service, stand in view for five seconds and walk away; your shape in the room is gone about a second after you left, and the walls and the furniture stay
 
 ### Configuration Pages Testing
 
@@ -300,11 +377,17 @@ Test on supported browsers:
 
 ## Unit Tests
 
-The stamp, buffer, clock, frame and tile modules, and the overlay modules (`projection.js`, `radarOverlay.js`, `colorMaps.js`, `reconnectingSocket.js`, `topicGate.js`, `serviceGate.js`, `viewMirror.js`), are pure and covered by `node --test` unit tests in `tests/unit/`. They need Node.js 22 or later and no `npm install`:
+The stamp, buffer, clock, frame and tile modules, and the overlay modules (`projection.js`, `radarOverlay.js`, `colorMaps.js`, `reconnectingSocket.js`, `topicGate.js`, `serviceGate.js`, `viewMirror.js`, `lidarColors.js`, `drawingBuffer.js`, `routeStrip.js`) and `streamTiming.js`, are pure and covered by `node --test` unit tests in `tests/unit/`. They need Node.js 22 or later and no `npm install`:
 
 ```bash
 node --test "tests/unit/*.test.mjs"
 ```
+
+`pointLayer.js`, `lidarOverlay.js`, `routeLayer.js` and `routeOverlay.js` import Three.js, which loads in Node.js without a browser; their tests check the buffers, the uniforms, the matrices and the pixels the points land on, not the shaders. `tests/unit/fixtures/pointCloud.mjs` encodes PointCloud2 messages for them.
+
+`tests/unit/fixtures/packed/` holds point clouds as published (`.cdr`) and packed (`.packed`, `.deflated.packed`), the same files as in WebSRV's tests. `packedCloud.test.mjs` decodes them and checks them against `SHA256SUMS`; don't change them on one side only. Two of its tests need a Node.js that rejects bytes after a compressed stream, as browsers do, and are skipped on Node.js 22. `tests/unit/fixtures/packedCloud.mjs` packs other clouds for the tests.
+
+`tests/unit/navigationPage.test.mjs` runs `navigation.js` on `navigation.html` with simulated data, in the stand-in for a browser in `tests/unit/fixtures/page.mjs`. It checks the notes, the controls, the scan stream and the modules loaded, not the images.
 
 Quote the glob; Node 24 does not accept a bare directory argument.
 
@@ -355,9 +438,8 @@ data-testid="<page>-<element>-<name>"
 **Camera Page (`camera.html`):**
 - `camera-viewport` - Main viewport container
 - `camera-stage` - Container of the video and overlay canvases (mirrored by the Mirror option)
-- `camera-player` - Video canvas
+- `camera-player` - Video canvas, which also holds the LiDAR points
 - `camera-boxes` - Bounding box overlay canvas
-- `camera-lidar-overlay` - LiDAR projection overlay canvas
 - `camera-radar-overlay` - Radar projection overlay canvas
 - `camera-controls` - Overlay control panel
 - `camera-controls-header` - Control panel header
@@ -446,6 +528,26 @@ data-testid="<page>-<element>-<name>"
 - `grid-fusion-warning` - Hint banner when the selected source is not publishing
 - `grid-unavailable` - Overlay when radar data is not being received
 
+**Navigation Page (`navigation.html`):**
+- `navigation-canvas-path` - Camera image with the goal, corridor and obstacle points; takes the goal clicks
+- `navigation-canvas-route` - Animated path over it; passes clicks through, hidden while WebGL 2 is not available
+- `navigation-select-layout` - Layout: `split`, `tabs`, `inset` or `3d`
+- `navigation-note-3d` - Note under the layout when 3D is chosen and cannot be shown: WebGL 2 is not available, or the view stopped or could not start
+- `navigation-canvas-3d` - 3D view; dragged, zoomed and clicked for a goal
+- `navigation-switch-viewpoint` - Group of the viewpoint buttons
+- `navigation-button-viewpoint-chase`, `navigation-button-viewpoint-above`, `navigation-button-viewpoint-close` - Viewpoints; `aria-pressed` marks the last one chosen
+- `navigation-button-swap` - Swaps the 3D view and the path view
+- `navigation-legend-3d` - Legend, closed by default; `navigation-button-legend` opens it
+- `navigation-toggle-trail` - Trail of the module; disabled without odometry, when `navigation-note-trail` reads "Needs odometry"
+- `navigation-toggle-pulse` - Wave through the scan
+- `navigation-toggle-rings` - "Label radius": rings around people in the 3D layout, on by default
+- `navigation-toggle-published` - "Labels as published": people's points as labelled, without cleaning or rings; off by default
+- `navigation-toggle-room` - "Room": surfaces seen since the room was cleared, on by default; disabled without odometry, when `navigation-note-room` reads "Needs odometry"
+- `navigation-button-clear-room` - Empties the room; disabled without odometry
+- `navigation-banner-obstructed-3d`, `navigation-banner-state-3d`, `navigation-note-advisory-3d`, `navigation-note-controller-3d`, `navigation-note-map-3d`, `navigation-note-pinhole-3d`, `navigation-note-frames-3d` - Banners and notes of the 3D layout, over whichever view is the main one, with the texts of those over the path view and the map
+- `navigation-note-scan` - "No live scan"
+- `navigation-note-camera` - "No camera"
+
 **Settings Page (`config/settings.html`):**
 - `settings-card-recorder`
 - `settings-card-camera`
@@ -459,6 +561,8 @@ data-testid="<page>-<element>-<name>"
 **Fusion Configuration Page (`config/fusion.html`):**
 - `fusion-input-source` - Late fusion input preset (radar, LiDAR, both, custom)
 - `fusion-lidar-warning` - Banner when LiDAR fusion is selected but `lidarpub` is not enabled
+- `fusion-class-radius` - Class radius per label, in metres
+- `fusion-class-radius-error` - Why the entered class radius is refused; empty when it is accepted
 - `#saveConfig` - Save button (same as other config pages)
 
 Manual checks: load `/config/fusion` with fusion enabled; confirm GET fills

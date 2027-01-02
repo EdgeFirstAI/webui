@@ -7,6 +7,7 @@ const LOOP_AFTER_CHECK_S = 3
 
 const PERSON = 0
 const BOX = 2
+const UNLABELLED = 255
 
 const GOAL = { x: 10, y: 0 }
 const deg = (d) => (d * Math.PI) / 180
@@ -19,6 +20,11 @@ const box = (x, y, extra = {}) => ({
     classId: BOX, radius: 0.4, heightM: 0.6, speed: 0, waypoints: [{ x, y }], loop: false, static: true, ...extra,
 })
 
+/** Something the camera has no label for. */
+const thing = (x, y, radius, heightM) => ({ classId: UNLABELLED, radius, heightM, speed: 0, waypoints: [{ x, y }], loop: false, static: true })
+const chair = (x, y) => [thing(x, y, 0.24, 0.45), thing(x + 0.2, y, 0.06, 0.9)]
+const wall = (x, fromY, toY) => Array.from({ length: Math.round((toY - fromY) / 0.12) + 1 }, (_, i) => thing(x, fromY + i * 0.12, 0.1, 2.4))
+
 /** A line of people across the floor at x, each waiting waitS at its y in `from`, then walking to its y in `to`. */
 const line = (x, from, to, waitS = 0) => from.map((y, i) => person(
     [{ x, y, waitS }, { x, y: to[i] }],
@@ -26,6 +32,21 @@ const line = (x, from, to, waitS = 0) => from.map((y, i) => person(
 ))
 
 const symmetric = (ys) => [...ys.map((y) => -y).reverse(), ...ys]
+
+const WALL_COLORS = [['#b5533c', '#d9a441'], ['#3f7d58', '#c8c2ae'], ['#4a6fa5', '#d8d3c4'], ['#8a5a83', '#cdb38b']]
+
+/** A room 2.4 m high, its four walls each in two colours. */
+function roomWalls(fromX, toX, fromY, toY) {
+    const corners = [{ x: fromX, y: toY }, { x: toX, y: toY }, { x: toX, y: fromY }, { x: fromX, y: fromY }]
+    return corners.map((from, i) => ({ from, to: corners[(i + 1) % corners.length], heightM: 2.4, colors: WALL_COLORS[i] }))
+}
+
+const inRoom = (extra) => base({
+    gridFrameId: 'odom',
+    walls: roomWalls(-1.5, 8.5, -3, 3),
+    goal: { x: 7, y: 0 },
+    ...extra,
+})
 
 function base(extra) {
     return {
@@ -116,6 +137,48 @@ const SCENES = {
         robot: { speed: 1, waypoints: [{ x: 0, y: 0 }, { x: 6, y: 0 }, { x: 6, y: 5 }, { x: 12, y: 5 }] },
         goal: { x: 14, y: 5 },
         people: [box(9, 1.5)],
+    }),
+    chair: () => base({
+        title: 'Person beside a chair',
+        checkS: 5,
+        people: [standing(4, 0.8, { radius: 0.22 }), ...chair(4, 0.25)],
+    }),
+    wall: () => base({
+        title: 'Person in front of a wall',
+        checkS: 5,
+        goal: { x: 3.5, y: -2 },
+        people: [standing(4, 0, { radius: 0.22 }), ...wall(4.65, -1.5, 1.5)],
+    }),
+    pair: () => base({
+        title: 'Two people 0.6 m apart',
+        checkS: 5,
+        people: [standing(4, 1.1, { radius: 0.2 }), standing(4, 0.5, { radius: 0.2, heightM: 1.6 })],
+    }),
+    missed: () => base({
+        title: 'Person the camera misses for a second',
+        checkS: 8,
+        gridFrameId: 'odom',
+        robot: { speed: 0.3, waypoints: [{ x: 0, y: 0 }, { x: 4, y: 0 }] },
+        people: [person([{ x: 5, y: -2 }, { x: 5, y: 3 }], { speed: 0.6, radius: 0.22, missedS: [[3, 4], [6, 7]] })],
+    }),
+    room: () => inRoom({
+        title: 'Robot driving through a room',
+        checkS: 13,
+        robot: { speed: 0.5, waypoints: [{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: -1.5 }, { x: 0, y: -1.5 }] },
+        people: [box(5.5, 1.6)],
+    }),
+    'room-person': () => inRoom({
+        title: 'Person walking through a room',
+        checkS: 12,
+        robot: { speed: 0.2, waypoints: [{ x: 0, y: 0 }, { x: 2, y: 0 }] },
+        people: [person([{ x: 5, y: -2.4 }, { x: 5, y: 2.4 }], { speed: 0.5, radius: 0.22 })],
+    }),
+    'odometry-jump': () => inRoom({
+        title: 'Odometry jump in a room',
+        checkS: 10,
+        robot: { speed: 0.3, waypoints: [{ x: 0, y: 0 }, { x: 3, y: 0 }] },
+        people: [box(5, 1.6)],
+        events: [{ atS: 7, type: 'odometryJump', x: 1.5, y: 1 }],
     }),
     geometry: () => base({
         title: 'Finer grid, different origin',

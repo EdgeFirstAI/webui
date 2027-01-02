@@ -227,7 +227,7 @@
   --color-nav-corridor: #1fa0a8;
   --color-nav-goal: #16a34a;
   --color-nav-wedge: #2563eb;
-  --color-nav-person: #ea580c;
+  --color-nav-person: #d94f4f;
   --color-nav-other: #7c3aed;
   --color-nav-sky: #dbe7f3;
   --color-nav-ground: #b9b4a6;
@@ -236,6 +236,21 @@
   --color-nav-edge: #1a1726;
   --color-nav-banner-bg: rgba(26, 23, 38, 0.82);
   --color-nav-banner-text: #ffffff;
+
+  /* 3D view, the same in every theme */
+  --color-nav-3d-background: #07050c;
+  --color-nav-3d-free: #1fa0a8;
+  --color-nav-3d-occupied: #8fa3d4;
+  --color-nav-3d-scan: #1fa0a8;
+  --color-nav-3d-pulse: #8fa3d4;
+  --color-nav-3d-plan: #e8b820;
+  --color-nav-3d-goal: #e8b820;
+  --color-nav-3d-trail: #c99a14;
+  --color-nav-3d-robot: #3e3371;
+  --color-nav-3d-edge: #8fa3d4;
+  --color-nav-3d-person: #d94f4f;
+  --color-nav-3d-room: #8fa3d4;
+  --color-nav-3d-text: #f6f7f8;
 }
 
 [data-theme="dark"] {
@@ -247,7 +262,7 @@
   --color-nav-corridor: #2dd4bf;
   --color-nav-goal: #4ade80;
   --color-nav-wedge: #60a5fa;
-  --color-nav-person: #fb923c;
+  --color-nav-person: #d94f4f;
   --color-nav-other: #a78bfa;
   --color-nav-sky: #1d2433;
   --color-nav-ground: #3a3644;
@@ -268,7 +283,7 @@
     --color-nav-corridor: #2dd4bf;
     --color-nav-goal: #4ade80;
     --color-nav-wedge: #60a5fa;
-    --color-nav-person: #fb923c;
+    --color-nav-person: #d94f4f;
     --color-nav-other: #a78bfa;
     --color-nav-sky: #1d2433;
     --color-nav-ground: #3a3644;

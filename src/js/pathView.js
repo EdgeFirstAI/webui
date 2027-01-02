@@ -4,6 +4,7 @@ import { imageToFloor, projectPolygon, projectPolyline, projectToImage } from '.
 import { cleanPath, curveShift, ribbonQuads, splitPath } from './ribbon.js'
 import { isRemembered } from './gridImage.js'
 import { reasonLines } from './navReasons.js'
+import { solidLength } from './routeStrip.js'
 
 const SOLID_ALPHA = 0.75
 const FADED_ALPHA = 0.3
@@ -106,7 +107,13 @@ function addPolylines(ctx, fit, runs) {
     }
 }
 
-function rememberedTest(viewModel) {
+/**
+ * Whether the floor at a point is seen now or only remembered.
+ * @param {object} viewModel From navState's view.
+ * @returns {function({x: number, y: number}): string} 'remembered' or 'seen', for a point in the grid's frame,
+ *   metres; 'seen' outside the grid.
+ */
+export function rememberedTest(viewModel) {
     const { age, grid, gridInfoFrame } = viewModel
     if (!gridInfoFrame) return () => 'seen'
     return (p) => {
@@ -151,15 +158,12 @@ function drawRibbonPart(ctx, s, points, alpha) {
 }
 
 function drawRibbon(ctx, s) {
-    const { plan, plannerState, planIncomplete, clearLength } = s.vm
-    if (plan.length < 2) return
-    if (plannerState === 'following' || plannerState === 'no_goal' || planIncomplete) {
-        drawRibbonPart(ctx, s, plan, SOLID_ALPHA)
-    } else if (plannerState === 'replanning') {
-        const { head, tail } = splitPath(plan, clearLength)
-        if (head.length > 1) drawRibbonPart(ctx, s, head, SOLID_ALPHA)
-        if (tail.length > 1) drawRibbonPart(ctx, s, tail, FADED_ALPHA)
-    }
+    const { plan } = s.vm
+    const solidM = solidLength(s.vm)
+    if (plan.length < 2 || solidM === null) return
+    const { head, tail } = splitPath(plan, solidM)
+    if (head.length > 1) drawRibbonPart(ctx, s, head, SOLID_ALPHA)
+    if (tail.length > 1) drawRibbonPart(ctx, s, tail, FADED_ALPHA)
 }
 
 function drawCorridor(ctx, s) {
@@ -203,8 +207,8 @@ function drawGoal(ctx, s) {
  * @param {{widthPx: number, heightPx: number}} size Canvas size in those units.
  * @param {object} viewModel From navState's view, positions in metres in the grid's frame. The plan, corridor
  *   and goal are drawn at the height floorZ (0 when absent); obstacle points at their own.
- * @param {{layers: Object<string, boolean>, curveGain?: number}} settings Plan, goal, corridor and points
- *   toggles; how many times as far from the straight line between its ends the plan's ribbon is drawn
+ * @param {{layers: Object<string, boolean>, curveGain?: number, ribbon?: boolean}} settings Plan, goal, corridor
+ *   and points toggles; false in `ribbon` leaves out the plan's ribbon (drawn by default); how many times as far from the straight line between its ends the plan's ribbon is drawn
  *   (CURVE_GAIN by default), each point moved by no more than CURVE_ADDED_MAX_M. The ribbon is RIBBON_WIDTH_M
  *   wide; floor remembered or seen is taken where the plan is.
  * @param {{plan: string, corridor: string, goal: string, person: string, other: string, text: string}} colors
@@ -232,7 +236,7 @@ export function drawPath(ctx, size, viewModel, settings, colors) {
     ctx.clip()
     ctx.lineJoin = 'round'
     if (settings.layers.corridor) drawCorridor(ctx, s)
-    if (settings.layers.plan) drawRibbon(ctx, s)
+    if (settings.layers.plan && settings.ribbon !== false) drawRibbon(ctx, s)
     if (settings.layers.goal) drawGoal(ctx, s)
     if (settings.layers.points) drawPoints(ctx, s)
     ctx.restore()

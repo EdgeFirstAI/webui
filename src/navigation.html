@@ -165,9 +165,18 @@
         .nav-map { grid-area: map; }
 
         #navigation-canvas-map,
-        #navigation-canvas-path {
+        #navigation-canvas-path,
+        #navigation-canvas-3d {
             cursor: crosshair;
             touch-action: none;
+        }
+
+        #navigation-canvas-route {
+            pointer-events: none;
+        }
+
+        #navigation-canvas-route[hidden] {
+            display: none;
         }
 
         .nav-side {
@@ -368,6 +377,101 @@
             opacity: 0.75;
         }
 
+        .nav-scene {
+            display: none;
+            background-color: var(--color-nav-3d-background);
+        }
+
+        .nav-notes-3d {
+            display: none;
+            position: relative;
+            grid-area: view;
+            align-self: start;
+            inset: auto;
+            margin: 60px 16px 0;
+        }
+
+        .nav-scene-bar {
+            position: absolute;
+            top: 12px;
+            left: 12px;
+            right: 12px;
+            z-index: 6;
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            gap: 12px;
+            pointer-events: none;
+        }
+
+        .nav-scene-bar > * {
+            pointer-events: auto;
+        }
+
+        .nav-scene-bar .nav-switch {
+            margin-bottom: 0;
+        }
+
+        .nav-legend {
+            max-width: 21rem;
+            border: 1px solid var(--color-border);
+            border-radius: 6px;
+            background-color: var(--color-bg-surface);
+            color: var(--color-text-primary);
+            font-size: 13px;
+        }
+
+        .nav-legend summary {
+            padding: 4px 10px;
+            cursor: pointer;
+        }
+
+        .nav-legend summary:focus-visible {
+            outline: 2px solid var(--brand-gold);
+            outline-offset: 2px;
+        }
+
+        .nav-legend ul {
+            margin: 0;
+            padding: 4px 12px 10px;
+            list-style: none;
+        }
+
+        .nav-legend li {
+            display: flex;
+            align-items: baseline;
+            gap: 8px;
+            padding: 2px 0;
+        }
+
+        .nav-swatch {
+            flex: none;
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            box-shadow: 0 0 0 1px var(--color-border);
+        }
+
+        #navigation-button-swap,
+        #navigation-root[data-layout="3d"] [data-map-layer],
+        #navigation-root:not([data-layout="3d"]) [data-scene-layer] {
+            display: none;
+        }
+
+        .nav-toggles label.nav-toggle-off {
+            opacity: 0.6;
+            cursor: default;
+        }
+
+        .nav-toggle-note {
+            font-size: 11px;
+            color: var(--color-text-muted);
+        }
+
+        #navigation-note-3d[hidden] {
+            display: none;
+        }
+
         #navigation-root[data-layout="tabs"] .nav-tabs {
             display: flex;
         }
@@ -436,6 +540,58 @@
             z-index: 6;
             box-shadow: 0 4px 12px var(--color-shadow);
         }
+
+        #navigation-root[data-layout="3d"] .nav-views {
+            --scene-area-w: calc(100cqw - 18rem - 8px);
+            --scene-inset-w: min(calc(var(--scene-area-w) * 0.3), 460px);
+            --scene-inset-h: calc(var(--scene-inset-w) / var(--nav-path-aspect));
+            grid-template-columns: minmax(0, 1fr) 18rem;
+            grid-template-rows: minmax(0, 1fr);
+            grid-template-areas: "view side";
+        }
+
+        #navigation-root[data-layout="3d"] .nav-map {
+            display: none;
+        }
+
+        #navigation-root[data-layout="3d"] .nav-scene {
+            display: block;
+        }
+
+        #navigation-root[data-layout="3d"] .nav-scene,
+        #navigation-root[data-layout="3d"] .nav-path {
+            grid-area: view;
+        }
+
+        #navigation-root[data-layout="3d"][data-main="scene"] .nav-path,
+        #navigation-root[data-layout="3d"][data-main="path"] .nav-scene {
+            align-self: end;
+            justify-self: end;
+            width: var(--scene-inset-w);
+            height: var(--scene-inset-h);
+            margin: 0 12px 12px 0;
+            z-index: 6;
+            box-shadow: 0 4px 12px var(--color-shadow);
+        }
+
+        #navigation-root[data-layout="3d"] .nav-path .nav-notes,
+        #navigation-root[data-layout="3d"][data-main="path"] .nav-scene-bar {
+            display: none;
+        }
+
+        #navigation-root[data-layout="3d"] .nav-notes-3d {
+            display: flex;
+        }
+
+        #navigation-root[data-layout="3d"] #navigation-button-swap {
+            display: block;
+            grid-area: view;
+            align-self: end;
+            justify-self: end;
+            min-width: 0;
+            margin: 0 20px calc(var(--scene-inset-h) - 24px) 0;
+            z-index: 7;
+        }
     </style>
 </head>
 
@@ -446,7 +602,7 @@
             NeuralMesh.init();
         });
     </script>
-    <main id="navigation-root" data-testid="navigation-root" data-layout="split" data-tab="path" class="bg-neural">
+    <main id="navigation-root" data-testid="navigation-root" data-layout="split" data-tab="path" data-main="scene" class="bg-neural">
         <div id="navigation-bar-demo" data-testid="navigation-bar-demo" role="toolbar" aria-label="Simulation"></div>
         <div class="nav-tabs" role="tablist" aria-label="Views">
             <button type="button" role="tab" data-tab="path" data-testid="navigation-tab-path">Path view</button>
@@ -455,13 +611,14 @@
         <div class="nav-views">
             <section class="nav-panel nav-path" aria-label="Path view">
                 <canvas id="navigation-canvas-path" data-testid="navigation-canvas-path"></canvas>
+                <canvas id="navigation-canvas-route" data-testid="navigation-canvas-route" aria-hidden="true"></canvas>
                 <div class="nav-notes">
                     <div class="nav-banner nav-banner-warning" data-banner="obstructed" data-testid="navigation-banner-obstructed-path" role="alert" hidden>Sensor obstructed: something close to the module is blocking its view</div>
                     <div class="nav-banner" data-banner="state" data-testid="navigation-banner-state" role="status" hidden></div>
                     <div class="nav-note nav-note-advisory" data-banner="advisory" data-testid="navigation-note-advisory" role="status" hidden></div>
                     <div class="nav-note nav-note-advisory" data-banner="controller" data-testid="navigation-note-controller" role="status" hidden></div>
-                    <div id="navigation-note-pinhole" class="nav-note" data-testid="navigation-note-pinhole" hidden>Lens distortion not applied: the overlay is approximate toward the image edges</div>
-                    <div id="navigation-note-frames" class="nav-note" data-testid="navigation-note-frames" hidden></div>
+                    <div class="nav-note" data-note="pinhole" data-testid="navigation-note-pinhole" hidden>Lens distortion not applied: the overlay is approximate toward the image edges</div>
+                    <div class="nav-note" data-note="frames" data-testid="navigation-note-frames" hidden></div>
                 </div>
                 <div id="navigation-panel-figures" data-testid="navigation-panel-figures"></div>
             </section>
@@ -472,9 +629,51 @@
                     <div class="nav-banner" data-banner="state" data-testid="navigation-banner-state-map" role="status" hidden></div>
                     <div class="nav-note nav-note-advisory" data-banner="advisory" data-testid="navigation-note-advisory-map" role="status" hidden></div>
                     <div class="nav-note nav-note-advisory" data-banner="controller" data-testid="navigation-note-controller-map" role="status" hidden></div>
-                    <div id="navigation-note-map" class="nav-note" data-testid="navigation-note-map" role="status" hidden>Map stale</div>
+                    <div class="nav-note" data-note="map" data-testid="navigation-note-map" role="status" hidden>Map stale</div>
                 </div>
             </section>
+            <section class="nav-panel nav-scene" aria-label="3D view">
+                <canvas id="navigation-canvas-3d" data-testid="navigation-canvas-3d"></canvas>
+                <div class="nav-scene-bar">
+                    <div class="nav-switch" role="group" aria-label="Viewpoint" data-testid="navigation-switch-viewpoint">
+                        <button type="button" class="nav-control" data-viewpoint="chase" data-testid="navigation-button-viewpoint-chase" aria-pressed="true">Chase</button>
+                        <button type="button" class="nav-control" data-viewpoint="above" data-testid="navigation-button-viewpoint-above" aria-pressed="false">Above</button>
+                        <button type="button" class="nav-control" data-viewpoint="close" data-testid="navigation-button-viewpoint-close" aria-pressed="false">Close-up</button>
+                    </div>
+                    <details id="navigation-legend-3d" class="nav-legend" data-testid="navigation-legend-3d">
+                        <summary data-testid="navigation-button-legend">Legend</summary>
+                        <ul>
+                            <li><span class="nav-swatch" style="background-color: var(--color-nav-3d-plan)"></span>Planned path, with pulses toward the goal while it is followed</li>
+                            <li><span class="nav-swatch" style="background-color: var(--color-nav-3d-text)"></span>Dashes on the path: floor remembered, not seen now</li>
+                            <li><span class="nav-swatch" style="background-color: var(--color-nav-3d-occupied)"></span>Path fading out: the one just replaced</li>
+                            <li><span class="nav-swatch" style="background-color: var(--color-nav-3d-goal)"></span>Ring: goal</li>
+                            <li><span class="nav-swatch" style="background-color: var(--color-nav-3d-free)"></span>Dots on the floor: free, dimmer with cost and distance</li>
+                            <li><span class="nav-swatch" style="background-color: var(--color-nav-3d-occupied)"></span>Dots on the floor: occupied</li>
+                            <li><span class="nav-swatch" style="background-color: var(--color-nav-3d-scan)"></span>Fine points: live LiDAR scan</li>
+                            <li><span class="nav-swatch" style="background: linear-gradient(90deg, #b5651d 33%, #8a9a5b 33% 66%, #c9c0b0 66%)"></span>Points in the camera's colours: the room, surfaces seen since it was cleared</li>
+                            <li><span class="nav-swatch" style="background-color: var(--color-nav-3d-room)"></span>Soft blue points: the room where the camera has not looked</li>
+                            <li><span class="nav-swatch" style="background-color: var(--color-nav-3d-person)"></span>Surfaces and points: people</li>
+                            <li><span class="nav-swatch" style="background-color: var(--color-nav-3d-person)"></span>Label radius: red ring around a person</li>
+                            <li><span class="nav-swatch" style="background-color: var(--color-nav-3d-pulse)"></span>Wave through the points: a new scan has arrived</li>
+                            <li><span class="nav-swatch" style="background-color: var(--color-nav-3d-trail)"></span>Thin dots: where the module has been</li>
+                            <li><span class="nav-swatch" style="background-color: var(--color-nav-3d-robot)"></span>Robot, its front marked by the arrow</li>
+                            <li><span class="nav-swatch" style="background-color: var(--color-nav-3d-scan)"></span>Box on the robot: sensor module</li>
+                        </ul>
+                    </details>
+                </div>
+            </section>
+            <div class="nav-notes nav-notes-3d">
+                <div class="nav-banner nav-banner-warning" data-banner="obstructed" data-testid="navigation-banner-obstructed-3d" role="alert" hidden>Sensor obstructed: something close to the module is blocking its view</div>
+                <div class="nav-banner" data-banner="state" data-testid="navigation-banner-state-3d" role="status" hidden></div>
+                <div class="nav-note nav-note-advisory" data-banner="advisory" data-testid="navigation-note-advisory-3d" role="status" hidden></div>
+                <div class="nav-note nav-note-advisory" data-banner="controller" data-testid="navigation-note-controller-3d" role="status" hidden></div>
+                <div class="nav-note" data-note="map" data-testid="navigation-note-map-3d" role="status" hidden>Map stale</div>
+                <div id="navigation-note-scan" class="nav-note" data-testid="navigation-note-scan" role="status" hidden>No live scan</div>
+                <div id="navigation-note-camera" class="nav-note" data-testid="navigation-note-camera" role="status" hidden>No camera</div>
+                <div class="nav-note" data-note="pinhole" data-testid="navigation-note-pinhole-3d" hidden>Lens distortion not applied: the overlay is approximate toward the image edges</div>
+                <div class="nav-note" data-note="frames" data-testid="navigation-note-frames-3d" hidden></div>
+            </div>
+            <button type="button" id="navigation-button-swap" class="nav-control" data-testid="navigation-button-swap" title="Swap the 3D view and the path view">Swap</button>
             <aside class="nav-panel nav-side" aria-label="Robot, goal, layout, layers and obstacles">
                 <div id="navigation-panel-mode" data-testid="navigation-panel-mode">
                     <h2 id="navigation-heading-mode">Robot</h2>
@@ -488,7 +687,7 @@
                 </div>
                 <div>
                     <h2>Goal</h2>
-                    <p class="nav-hint">Click the map or the floor in the path view to set a goal.<span id="navigation-hint-drives" data-testid="navigation-hint-drives" hidden> The robot drives to it.</span></p>
+                    <p class="nav-hint">Click the map, or the floor in the path view or in 3D, to set a goal.<span id="navigation-hint-drives" data-testid="navigation-hint-drives" hidden> The robot drives to it.</span></p>
                     <button type="button" id="navigation-button-clear-goal" class="nav-control" data-testid="navigation-button-clear-goal">Clear goal</button>
                 </div>
                 <div>
@@ -497,7 +696,9 @@
                         <option value="split">Side by side</option>
                         <option value="tabs">Tabs</option>
                         <option value="inset">Map inset</option>
+                        <option value="3d">3D</option>
                     </select>
+                    <p id="navigation-note-3d" class="nav-hint" data-testid="navigation-note-3d" role="status" hidden></p>
                 </div>
                 <div class="nav-layers">
                     <h2>Layers</h2>
@@ -508,12 +709,18 @@
                         <label><input type="checkbox" data-layer="corridor" data-testid="navigation-toggle-corridor"> Corridor</label>
                         <label><input type="checkbox" data-layer="goal" data-testid="navigation-toggle-goal"> Goal</label>
                         <label><input type="checkbox" data-layer="footprint" data-testid="navigation-toggle-footprint"> Module</label>
-                        <label><input type="checkbox" data-layer="wedge" data-testid="navigation-toggle-wedge"> View wedge</label>
+                        <label data-map-layer><input type="checkbox" data-layer="wedge" data-testid="navigation-toggle-wedge"> View wedge</label>
                         <label><input type="checkbox" data-layer="scale" data-testid="navigation-toggle-scale"> Range scale</label>
                         <label><input type="checkbox" data-layer="extent" data-testid="navigation-toggle-extent"> Grid extent</label>
                         <label><input type="checkbox" data-layer="hidden" data-testid="navigation-toggle-hidden"> Hidden now</label>
                         <label><input type="checkbox" data-layer="figures" data-testid="navigation-toggle-figures"> Figures</label>
+                        <label data-scene-layer><input type="checkbox" data-layer="trail" data-testid="navigation-toggle-trail"> Trail <span id="navigation-note-trail" class="nav-toggle-note" data-testid="navigation-note-trail" hidden>Needs odometry</span></label>
+                        <label data-scene-layer><input type="checkbox" data-layer="pulse" data-testid="navigation-toggle-pulse"> Scan pulse</label>
+                        <label data-scene-layer><input type="checkbox" data-layer="rings" data-testid="navigation-toggle-rings"> Label radius</label>
+                        <label data-scene-layer><input type="checkbox" data-layer="published" data-testid="navigation-toggle-published"> Labels as published</label>
+                        <label data-scene-layer><input type="checkbox" data-layer="room" data-testid="navigation-toggle-room"> Room <span id="navigation-note-room" class="nav-toggle-note" data-testid="navigation-note-room" hidden>Needs odometry</span></label>
                     </div>
+                    <button type="button" id="navigation-button-clear-room" class="nav-control" data-scene-layer data-testid="navigation-button-clear-room">Clear room</button>
                 </div>
                 <div>
                     <h2>Dynamic obstacles</h2>

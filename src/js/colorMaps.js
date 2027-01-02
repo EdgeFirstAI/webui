@@ -51,6 +51,11 @@ export function distanceColor(t, isDark) {
     }
 }
 
+/** Convert one sRGB channel value in [0, 1] to linear light. */
+export function srgbToLinear(c) {
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+}
+
 /**
  * Neutral grey used for background / unassigned points, as a single channel
  * value (r = g = b).

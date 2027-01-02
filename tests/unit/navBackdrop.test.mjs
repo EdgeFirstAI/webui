@@ -151,3 +151,30 @@ test('paint says whether it painted a picture of the camera\'s view', () => {
     assert.equal(mock.paint(recorder().ctx, SIZE, cameraViewModel(), COLORS), true)
     assert.equal(mock.paint(recorder().ctx, SIZE, { ...cameraViewModel(), camera: null }, COLORS), false)
 })
+
+test('the live picture is the frame stretched over the canvas, with its stamp, until the video stops', () => {
+    const { backdrop, poll } = stoppableVideo()
+    assert.equal(createLiveBackdrop().picture.stampMs(), null)
+    assert.equal(createLiveBackdrop(video(1, null)).picture.stampMs(), null)
+    poll(VIDEO_STALL_MS)
+    assert.equal(backdrop.picture.stampMs(), 1700000000000)
+    const { ctx, calls } = recorder()
+    backdrop.picture.draw(ctx, { width: 480, height: 270 })
+    assert.deepEqual(drawn(calls).map((args) => args.slice(1)), [[0, 0, 480, 270]])
+    poll(VIDEO_STALL_MS + 1)
+    assert.equal(backdrop.picture.stampMs(), null)
+})
+
+test('the simulated picture has the walls in their colours, behind the people', () => {
+    const { camera, labels, frames } = cameraViewModel()
+    const cameraFromFloor = frames.matrix('camera_optical', 'base_footprint')
+    const walls = [{ from: { x: 8, y: -4 }, to: { x: 8, y: 4 }, heightM: 2.4, colors: ['red', 'blue'] }]
+    const transport = mockTransport(5)
+    const { picture } = createMockBackdrop({ ...transport, truth: () => ({ ...transport.truth(), walls }) })
+    assert.equal(picture.stampMs(), 5)
+    const { ctx, calls } = recorder()
+    picture.draw(ctx, { width: 480, height: 270 }, { camera, cameraFromFloor, labels, colors: COLORS })
+    const fills = calls.filter((c) => c.op === 'fill').map((c) => c.fillStyle)
+    assert.ok(fills.filter((f) => f === 'red').length >= 2 && fills.includes('blue'))
+    assert.ok(fills.lastIndexOf('person') > fills.lastIndexOf('blue'))
+})

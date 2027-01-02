@@ -216,11 +216,11 @@
         <div class="form-group">
             <label for="delegate">DELEGATE:</label>
             <select id="delegate">
-                <option value="">CPU only</option>
+                <option value="">Automatic</option>
                 <option value="/usr/lib/libvx_delegate.so">i.MX 8M Plus NPU</option>
                 <option value="/usr/lib/libneutron_delegate.so">i.MX 95 Neutron</option>
             </select>
-            <div class="comment">TFLite delegate shared library. Empty runs inference on the CPU.</div>
+            <div class="comment">TFLite delegate shared library. Automatic runs a .tflite model on the NPU if it can, otherwise on the CPU, and a .dvm model on the Ara240.</div>
         </div>
         <div class="form-group">
             <label for="classes">CLASSES:</label>

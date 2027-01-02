@@ -29,6 +29,7 @@ const POINT_LEVEL_M = 0.2
 const POINTS_PER_LEVEL = 5
 const NOISE_M = 0.02
 const UNCLASSIFIED_SHARE = 0.03
+const SCAN_SEED = 0x9e3779b1
 const SKIP_CHANCE = 0.01
 const CLASS_MISS_CHANCE = 0.02
 const DEFAULT_HEIGHT_M = 1.7
@@ -39,6 +40,9 @@ const { UINT8, UINT16, UINT32, FLOAT32 } = POINT_FIELD_DATATYPE
 const POINT_FIELDS = [
     ['x', FLOAT32], ['y', FLOAT32], ['z', FLOAT32], ['reflect', UINT8], ['vision_class', UINT16],
     ['instance_id', UINT16], ['provenance', UINT8], ['height', FLOAT32], ['cluster_id', UINT32], ['track_id', UINT32],
+].map(([name, datatype]) => ({ name, datatype, count: 1 }))
+const SCAN_FIELDS = [
+    ['x', FLOAT32], ['y', FLOAT32], ['z', FLOAT32], ['vision_class', UINT16], ['instance_id', UINT16], ['track_id', UINT32], ['reflect', UINT8],
 ].map(([name, datatype]) => ({ name, datatype, count: 1 }))
 
 function mulberry32(seed) {
@@ -100,6 +104,8 @@ function createTrack({ waypoints, speed = 0, loop = false, static: fixed = false
     }
 }
 
+const missedAt = ({ missedS = [] }, timeS) => missedS.some(([from, to]) => timeS >= from && timeS < to)
+
 function shadowOf(disc, pose) {
     const dist = Math.hypot(disc.x - pose.x, disc.y - pose.y)
     return {
@@ -119,16 +125,34 @@ function blocks({ disc, bearing, half, dist }, cellBearing, range, x, y) {
     return (x - disc.x) ** 2 + (y - disc.y) ** 2 > disc.radius ** 2
 }
 
+/** Whether a wall stands between a pose and a place. */
+function hides({ from, to }, pose, x, y) {
+    const side = (ax, ay, bx, by, px, py) => (bx - ax) * (py - ay) - (by - ay) * (px - ax)
+    return side(from.x, from.y, to.x, to.y, pose.x, pose.y) * side(from.x, from.y, to.x, to.y, x, y) < 0
+        && side(pose.x, pose.y, x, y, from.x, from.y) * side(pose.x, pose.y, x, y, to.x, to.y) < 0
+}
+
+function distanceToWall({ from, to }, x, y) {
+    const dx = to.x - from.x
+    const dy = to.y - from.y
+    const share = Math.min(1, Math.max(0, ((x - from.x) * dx + (y - from.y) * dy) / (dx * dx + dy * dy)))
+    return Math.hypot(x - from.x - share * dx, y - from.y - share * dy)
+}
+
 /**
  * Simulated floor with people, a sensor and a planner, publishing decoded ROS messages.
  * @param {object} scene Grid geometry and frame, sensor wedge, camera, people, optional robot,
  *   initial goal, scripted events, memory policy and optional `planner: {planningUpdates, replanningUpdates}`
- *   (createPlanner options; 3 and 6 by default). Distances in metres, times in seconds.
+ *   (createPlanner options; 3 and 6 by default). Distances in metres, times in seconds. A person's `missedS` lists
+ *   the times [from, to) at which their points have no labels. Optional `walls: [{from: {x, y}, to: {x, y}, heightM,
+ *   colors}]` hide the floor behind them; colors are the CSS colours of their panels, each 1 m wide, repeated.
+ *   An event of type `odometryJump` {x, y} moves the robot, the people and the walls by that much in the grid's
+ *   frame and empties the grid.
  * @param {{seed?: number, footprintWidthM?: number}} [opts] Seed of the world's random generators, and the
  *   planner's footprint width in metres in place of the scene's.
  * @returns {{step: function(): Array<{key: string, message: object}>, timeMs: number, stampMs: number,
  *   setGoal: function({x: number, y: number, yaw?: number}): object, clearGoal: function(): void,
- *   setPolicy: function(object): void, setMode: function(string): void, setStop: function(boolean): void,
+ *   castScans: function((function|null)): void, setPolicy: function(object): void, setMode: function(string): void, setStop: function(boolean): void,
  *   truth: function(): object}}
  *   step() advances STEP_MS and returns the messages of that step, each ready for CODECS[key].encode.
  *   The controller status of a scene with a robot has the robot in its automatic mode, following while a goal
@@ -140,9 +164,10 @@ function blocks({ disc, bearing, half, dist }, cellBearing, range, x, y) {
  *   is idle, owned by the operator's stop, with the operator-stop reason. A goal held when the stop is set, or
  *   set while it is held, is not followed after the release and keeps that reason until another goal is set.
  *   timeMs is simulated time in ms from 0; stampMs is EPOCH_SEC * 1000 + timeMs. setGoal and clearGoal
- *   apply on the next step; setGoal returns the PoseStamped that step publishes. setPolicy takes
+ *   apply on the next step; setGoal returns the PoseStamped that step publishes. castScans takes mockCloud's
+ *   castScan, after which every step has a `fusion/lidar` message, or null. setPolicy takes
  *   {memory: 'forget'|'hold'|'always', holdS = 5, planThroughRemembered = true}. truth() returns
- *   {discs: [{x, y, radius, heightM, classId}], robot: {x, y, yaw}} at timeMs; point cluster_id,
+ *   {discs: [{x, y, radius, heightM, classId}], walls, robot: {x, y, yaw}} at timeMs; point cluster_id,
  *   instance_id and track_id are a person's index in scene.people plus 1.
  */
 export function createWorld(scene, { seed = 1, footprintWidthM } = {}) {
@@ -171,9 +196,14 @@ export function createWorld(scene, { seed = 1, footprintWidthM } = {}) {
         radius: p.radius,
         heightM: p.heightM ?? DEFAULT_HEIGHT_M,
         startMs: (p.startS ?? 0) * 1000,
+        missedS: p.missedS,
         at: createTrack(p),
     }))
-    const robotAt = scene.robot ? createTrack(scene.robot) : () => ({ x: 0, y: 0, yaw: 0 })
+    const jumped = { x: 0, y: 0 }
+    const moved = (p) => ({ ...p, x: p.x + jumped.x, y: p.y + jumped.y })
+    const track = scene.robot ? createTrack(scene.robot) : () => ({ x: 0, y: 0, yaw: 0 })
+    const robotAt = (timeS) => moved(track(timeS))
+    const wallsNow = () => (scene.walls ?? []).map((w) => ({ ...w, from: moved(w.from), to: moved(w.to) }))
     const events = [...(scene.events ?? [])].sort((a, b) => a.atS - b.atS)
     const planner = createPlanner({
         planningUpdates: PLANNING_UPDATES,
@@ -203,12 +233,15 @@ export function createWorld(scene, { seed = 1, footprintWidthM } = {}) {
     let firstStamp = null
     const counters = { scansProcessed: 0, scansSkipped: 0, classMisses: 0, plans: 0, failedChecks: 0 }
 
-    const discsAt = (ms) => people.filter((p) => ms >= p.startMs).map((p) => ({ ...p, ...p.at((ms - p.startMs) / 1000) }))
+    const discsAt = (ms) => people.filter((p) => ms >= p.startMs).map((p) => ({
+        ...p, ...moved(p.at((ms - p.startMs) / 1000)), missed: missedAt(p, ms / 1000),
+    }))
 
     function setPolicy({ memory = 'hold', holdS = 5, planThroughRemembered = true } = {}) {
         policy = { memory, holdS, planThroughRemembered }
     }
     setPolicy(scene.policy)
+    let cast = null
 
     function updateView(pose) {
         if (view && view.x === pose.x && view.y === pose.y && view.yaw === pose.yaw) return
@@ -221,8 +254,18 @@ export function createWorld(scene, { seed = 1, footprintWidthM } = {}) {
         }
     }
 
-    function paintTruth(discs) {
+    function costAt(gap) {
+        if (gap <= 0) return OCCUPIED
+        return gap <= RAMP_M ? Math.round(98 - (97 * gap) / RAMP_M) : 0
+    }
+
+    function paintTruth(discs, walls) {
         truthCost.fill(0)
+        for (const wall of walls) {
+            for (let i = 0; i < cellCount; i++) {
+                truthCost[i] = Math.max(truthCost[i], costAt(distanceToWall(wall, cellX[i], cellY[i]) - resolution / 2))
+            }
+        }
         for (const d of discs) {
             const reach = d.radius + RAMP_M
             const col0 = Math.max(0, Math.floor((d.x - reach - originX) / resolution))
@@ -233,23 +276,21 @@ export function createWorld(scene, { seed = 1, footprintWidthM } = {}) {
                 for (let col = col0; col <= col1; col++) {
                     const i = row * width + col
                     const gap = Math.hypot(cellX[i] - d.x, cellY[i] - d.y) - d.radius
-                    let cost = 0
-                    if (gap <= 0) cost = OCCUPIED
-                    else if (gap <= RAMP_M) cost = Math.round(98 - (97 * gap) / RAMP_M)
-                    if (cost > truthCost[i]) truthCost[i] = cost
+                    truthCost[i] = Math.max(truthCost[i], costAt(gap))
                 }
             }
         }
     }
 
-    function observe(discs, pose) {
+    function observe(discs, walls, pose) {
         updateView(pose)
-        paintTruth(discs)
+        paintTruth(discs, walls)
         const shadows = discs.map((d) => shadowOf(d, pose))
         const { bearing, range, inside } = view
         for (let i = 0; i < cellCount; i++) {
             const seen = range[i] <= FOOTPRINT_CLEAR_M
-                || (inside[i] && !shadows.some((s) => blocks(s, bearing[i], range[i], cellX[i], cellY[i])))
+                || (inside[i] && !shadows.some((s) => blocks(s, bearing[i], range[i], cellX[i], cellY[i]))
+                    && !walls.some((w) => hides(w, pose, cellX[i], cellY[i])))
             if (seen) {
                 lastCost[i] = truthCost[i]
                 unseen[i] = 0
@@ -287,7 +328,7 @@ export function createWorld(scene, { seed = 1, footprintWidthM } = {}) {
                         y: y + NOISE_M * gaussian(rng),
                         z: z + NOISE_M * gaussian(rng),
                         reflect: Math.floor(rng() * 256),
-                        vision_class: rng() < UNCLASSIFIED_SHARE ? NO_CLASS : d.classId,
+                        vision_class: rng() < UNCLASSIFIED_SHARE || d.missed ? NO_CLASS : d.classId,
                         instance_id: d.id,
                         provenance: 0,
                         height: z,
@@ -298,6 +339,23 @@ export function createWorld(scene, { seed = 1, footprintWidthM } = {}) {
             }
         })
         return { header, fields: POINT_FIELDS.map((f) => ({ ...f })), points }
+    }
+
+    /** The whole scan of a step, cast when its message is first read. */
+    function scanMessage(discs, walls, pose, header) {
+        const random = mulberry32(seed + stepCount * SCAN_SEED)
+        let message = null
+        return {
+            key: 'fusion/lidar',
+            get message() {
+                message ??= {
+                    header,
+                    fields: SCAN_FIELDS.map((f) => ({ ...f })),
+                    points: cast({ discs, walls, pose, heightM: camera.heightM, sensor, noClass: NO_CLASS, random }),
+                }
+                return message
+            },
+        }
     }
 
     const goalPose = (g, ms) => goalPoseMessage(g, { stamp: stampOf(ms), frameId: gridFrameId })
@@ -348,6 +406,11 @@ export function createWorld(scene, { seed = 1, footprintWidthM } = {}) {
             } else if (e.type === 'startPlanner') {
                 plannerRunning = true
                 planner.reset()
+            } else if (e.type === 'odometryJump') {
+                jumped.x += e.x
+                jumped.y += e.y
+                lastCost.fill(-1)
+                unseen.fill(-1)
             }
         }
         return changed
@@ -388,7 +451,8 @@ export function createWorld(scene, { seed = 1, footprintWidthM } = {}) {
         if (goalChanged) goalStopped = stopHeld && goal !== null
         const pose = robotAt(timeMs / 1000)
         const discs = discsAt(timeMs)
-        const shadows = observe(discs, pose)
+        const walls = wallsNow()
+        const shadows = observe(discs, walls, pose)
 
         const out = stepCount === 1 || stepCount % STATIC_EVERY === 0 ? staticMessages(header) : []
         const transforms = [{ header: header(BASE_LINK), childFrameId: BASE_FOOTPRINT, translation: { x: 0, y: 0, z: -camera.heightM }, rotation: { ...IDENTITY } }]
@@ -430,6 +494,7 @@ export function createWorld(scene, { seed = 1, footprintWidthM } = {}) {
         }
 
         out.push({ key: 'costmap/obstacles', message: obstaclePoints(discs, shadows, pose, header(gridFrameId)) })
+        if (cast) out.push(scanMessage(discs, walls, pose, header(LIDAR_FRAME)))
         counters.scansProcessed++
         if (counterRng() < SKIP_CHANCE) counters.scansSkipped++
         if (counterRng() < CLASS_MISS_CHANCE) counters.classMisses++
@@ -451,6 +516,7 @@ export function createWorld(scene, { seed = 1, footprintWidthM } = {}) {
                 lidarHealth: 0,
                 cameraHealth: 0,
                 imuHealth: 0,
+                mapStamp: { ...firstStamp },
             },
         })
 
@@ -476,6 +542,9 @@ export function createWorld(scene, { seed = 1, footprintWidthM } = {}) {
             pendingGoal = null
         },
         setPolicy,
+        castScans(next) {
+            cast = next
+        },
         setMode(name) {
             const next = CONTROLLER_MODES[name]
             if (next !== undefined) controllerMode = next
@@ -486,7 +555,7 @@ export function createWorld(scene, { seed = 1, footprintWidthM } = {}) {
         },
         truth() {
             const discs = discsAt(timeMs).map(({ x, y, radius, heightM, classId }) => ({ x, y, radius, heightM, classId }))
-            return { discs, robot: robotAt(timeMs / 1000) }
+            return { discs, walls: wallsNow(), robot: robotAt(timeMs / 1000) }
         },
     }
 }

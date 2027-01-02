@@ -23,14 +23,15 @@ const throwingStorage = {
 
 test('defaults when storage is empty', () => {
     assert.equal(NAV_SETTINGS_KEY, 'navigationSettings')
-    assert.deepEqual(LAYOUTS, ['split', 'tabs', 'inset'])
+    assert.deepEqual(LAYOUTS, ['split', 'tabs', 'inset', '3d'])
     assert.deepEqual(loadNavSettings(memoryStorage()), DEFAULT_NAV_SETTINGS)
     assert.deepEqual(DEFAULT_NAV_SETTINGS, {
-        layout: 'split',
+        layout: '3d',
         tab: 'path',
         layers: {
             obstacles: true, plan: true, corridor: false, goal: true, footprint: true, wedge: true,
-            scale: true, extent: true, hidden: false, points: false, figures: true,
+            scale: true, extent: true, hidden: false, points: false, figures: true, trail: true, pulse: true,
+            rings: true, published: false, room: true,
         },
         wedgeFovDeg: 120,
         wedgeRangeM: null,
@@ -38,10 +39,13 @@ test('defaults when storage is empty', () => {
     })
 })
 
-test('unknown layout falls back to split', () => {
-    assert.equal(normalizeNavSettings({ layout: 'grid' }).layout, 'split')
-    assert.equal(normalizeNavSettings({ layout: 7 }).layout, 'split')
+test('a saved layout is kept and an unknown one becomes 3d', () => {
+    assert.equal(normalizeNavSettings({ layout: 'grid' }).layout, '3d')
+    assert.equal(normalizeNavSettings({ layout: 7 }).layout, '3d')
+    assert.equal(normalizeNavSettings('{"layout":"split"}').layout, 'split')
+    assert.equal(normalizeNavSettings('{"layout":"tabs"}').layout, 'tabs')
     assert.equal(normalizeNavSettings('{"layout":"inset"}').layout, 'inset')
+    assert.equal(normalizeNavSettings('{"layout":"3d"}').layout, '3d')
     assert.deepEqual(normalizeNavSettings('not json'), DEFAULT_NAV_SETTINGS)
     assert.deepEqual(normalizeNavSettings(null), DEFAULT_NAV_SETTINGS)
 })
@@ -105,9 +109,9 @@ test('a simulated page takes every obstacle point', () => {
     for (const points of [false, true]) assert.equal(obstaclePointsKey('mock', { points }), OBSTACLE_POINTS_KEY, String(points))
 })
 
-test('the page offers three layer toggles unless every layer is asked for', () => {
-    assert.deepEqual(layerToggles(null), ['points', 'wedge', 'figures'])
-    assert.deepEqual(layerToggles('some'), ['points', 'wedge', 'figures'])
+test('the page offers eight layer toggles unless every layer is asked for', () => {
+    assert.deepEqual(layerToggles(null), ['points', 'wedge', 'figures', 'trail', 'pulse', 'rings', 'published', 'room'])
+    assert.deepEqual(layerToggles('some'), ['points', 'wedge', 'figures', 'trail', 'pulse', 'rings', 'published', 'room'])
     assert.deepEqual(layerToggles('all'), Object.keys(DEFAULT_NAV_SETTINGS.layers))
 })
 
@@ -123,4 +127,9 @@ test('a curve gain parameter is a number of at least 1', () => {
     assert.equal(curveGainParam('1'), 1)
     assert.equal(curveGainParam('2.5'), 2.5)
     for (const raw of [null, undefined, '', 'big', '0.5', '0', '-2', 'Infinity', 'NaN']) assert.equal(curveGainParam(raw), null, String(raw))
+})
+
+test('the room is drawn unless it was switched off', () => {
+    assert.equal(normalizeNavSettings({ layers: {} }).layers.room, true)
+    assert.equal(normalizeNavSettings({ layers: { room: false } }).layers.room, false)
 })

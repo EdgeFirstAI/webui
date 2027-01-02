@@ -180,3 +180,39 @@ test('turning drives the robot round a corner in odom', () => {
     assert.ok(yaws.some((yaw) => Math.abs(yaw) < 1e-9))
     assert.ok(yaws.some((yaw) => Math.abs(yaw - Math.PI / 2) < 1e-9))
 })
+
+test('missed has a person without labels for a second at a time', () => {
+    const { steps } = run('missed')
+    const labelled = messages(steps, 'costmap/obstacles').map(({ points }) => points.some((p) => p.vision_class === 0))
+    assert.deepEqual([2, 3.5, 5, 6.5, 7.5].map((s) => labelled[(s * 1000) / STEP_MS - 1]), [true, false, true, false, true])
+})
+
+for (const name of ['chair', 'wall']) {
+    test(`${name} has a person and something without a label`, () => {
+        const classes = messages(run(name).steps, 'costmap/obstacles').at(-1).points.map((p) => p.vision_class)
+        assert.ok(classes.includes(0))
+        assert.ok(classes.filter((c) => c === 255).length > classes.filter((c) => c === 0).length * 0.1)
+    })
+}
+
+test('pair has two people 0.6 m apart', () => {
+    const [a, b] = getScene('pair').people.map((p) => p.waypoints[0])
+    assert.ok(Math.abs(Math.hypot(a.x - b.x, a.y - b.y) - 0.6) < 1e-9)
+})
+
+for (const name of ['room', 'room-person', 'odometry-jump']) {
+    test(`${name} has walls around the robot, in odometry`, () => {
+        const scene = getScene(name)
+        assert.equal(scene.gridFrameId, 'odom')
+        assert.equal(scene.walls.length, 4)
+        assert.ok(scene.walls.every(({ colors }) => colors.length > 1))
+        assert.ok(seen(run(name).steps).has('following'))
+    })
+}
+
+test('the odometry jumps by more than a drive could', () => {
+    const { steps } = run('odometry-jump')
+    const places = messages(steps, 'costmap/pose').map(({ pose }) => pose.position)
+    const leaps = places.slice(1).filter((p, i) => Math.hypot(p.x - places[i].x, p.y - places[i].y) > 1)
+    assert.equal(leaps.length, 1)
+})

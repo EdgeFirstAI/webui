@@ -11,6 +11,7 @@ The EdgeFirst WebUI provides web-based access to:
 - **Live Camera Streams** - H.264 video with hardware-accelerated decoding, including tiled 4K
 - **AI Model Outputs** - Object detection bounding boxes and segmentation masks
 - **Sensor Visualization** - Radar and lidar point clouds in 2D grid and 3D views
+- **Navigation** - Planned path over the camera image, a top-down map and a 3D view with the live LiDAR scan
 - **GPS/IMU Display** - Real-time position tracking and orientation visualization
 - **System Configuration** - Service management, model settings, and device configuration
 - **MCAP Recording** - Record, playback, and upload sessions to EdgeFirst Studio
@@ -51,6 +52,12 @@ git clone https://github.com/EdgeFirstAI/webui.git
 
 # No build step required - static files only
 # Copy to device or serve with WebSRV locally
+```
+
+The Navigation page runs without a device on simulated data. Serve `src/` with any static file server and open `/navigation.html?source=mock`. The page opens in the layout saved in the browser, and in the 3D view when none is saved; `&layout=` with `3d`, `split`, `tabs` or `inset` opens another:
+
+```bash
+cd src && python3 -m http.server 8000 --bind 127.0.0.1
 ```
 
 ## Deployment
@@ -109,14 +116,15 @@ webui/
 ## Browser Requirements
 
 - **Chrome 94+** or **Edge 94+** (recommended)
-- **Firefox 97+** (WebCodecs flag may be required)
+- **Firefox 130+** on desktop
 - **Safari 16.4+** (limited WebCodecs support)
 
 Required browser features:
 - WebCodecs API (hardware H.264 decoding)
 - WebGL 2.0 (3D rendering)
 - WebSockets (real-time streaming)
-- ES6 Modules
+- ES6 Modules, also in Web Workers
+- `DecompressionStream` with the `deflate-raw` format (packed LiDAR scans in the Navigation page's 3D view): Chrome 103+, Edge 103+, Firefox 113+ or Safari 16.4+. Without it the 3D view shows plain scans, which take about eight times the bandwidth
 
 ## Documentation
 

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { castScan } from '../../src/js/mockCloud.js'
 import {
     createWorld, STEP_MS, EPOCH_SEC, UNCLASSIFIED, MODEL_LABELS, FOOTPRINT_CLEAR_M,
 } from '../../src/js/navWorld.js'
@@ -241,6 +242,7 @@ test('a person in the shadow of another gives no points', () => {
 
 test('every message encodes with its codec', () => {
     const world = createWorld(makeScene({ gridFrameId: 'odom', robot: { speed: 1, waypoints: [{ x: 0, y: 0 }, { x: 0, y: 1 }] } }))
+    world.castScans(castScan)
     const keys = new Set()
     for (let i = 0; i < 31; i++) {
         for (const { key, message } of world.step()) {
@@ -415,7 +417,8 @@ test('status figures the world does not model carry the unknown value', () => {
     assert.ok(Number.isNaN(planner.speedLimit))
     assert.ok(Number.isNaN(planner.timeToCollision))
     assert.equal(planner.speedLimitTerm, 0)
-    const { header, resetStamp, scansProcessed, scansSkipped, classMisses, trustedRange, ...rest } = find(messages, 'costmap/status')
+    const { header, resetStamp, scansProcessed, scansSkipped, classMisses, trustedRange, mapStamp, ...rest } = find(messages, 'costmap/status')
+    assert.deepEqual(mapStamp, resetStamp)
     assert.deepEqual(header.stamp, find(messages, 'costmap/costmap').header.stamp)
     assert.deepEqual(resetStamp, header.stamp)
     assert.equal(scansProcessed, 1)
@@ -548,4 +551,54 @@ test('a released stop with no goal leaves no reason, and a held stop wins over p
     world.setStop(true)
     const held = find(world.step(), 'controller/status')
     assert.deepEqual([held.mode, held.owner, held.reason.code], [CONTROLLER_MODE.PREVIEW, CONTROLLER_OWNER.OPERATOR_STOP, REASON_CODE.OPERATOR_STOP])
+})
+
+test('the whole scan has the fields of the fusion topic, in the frame of the sensor', () => {
+    const world = createWorld(makeScene())
+    world.castScans(castScan)
+    const [messages] = steps(world, 1)
+    const scan = find(messages, 'fusion/lidar')
+    assert.equal(scan.header.frameId, 'lidar')
+    assert.deepEqual(scan.header.stamp, find(messages, 'costmap/costmap').header.stamp)
+    assert.deepEqual(scan.fields.map((f) => f.name), ['x', 'y', 'z', 'vision_class', 'instance_id', 'track_id', 'reflect'])
+    assert.ok(scan.points.length > 5000)
+})
+
+test('publishing the whole scan changes nothing else the world publishes', () => {
+    const run = (cast) => {
+        const world = createWorld(makeScene())
+        world.castScans(cast)
+        return steps(world, 5).map((messages) => {
+            assert.equal((find(messages, 'fusion/lidar')?.points.length ?? 0) > 0, cast !== null)
+            return messages.filter((m) => m.key !== 'fusion/lidar').map((m) => m.message)
+        })
+    }
+    assert.deepEqual(run(castScan), run(null))
+})
+
+const WALL = { from: { x: 2, y: -2 }, to: { x: 2, y: 2 }, heightM: 2.4, colors: ['#123456'] }
+
+test('the floor behind a wall is not observed, and the wall is occupied', () => {
+    const world = createWorld(makeScene({ walls: [WALL], people: [] }))
+    const grid = find(world.step(), 'costmap/costmap')
+    assert.equal(costAt(grid, 1, 0), 0)
+    assert.equal(costAt(grid, 3, 0), -1)
+    assert.ok(costAt(grid, 1.95, 0.5) >= 98)
+    assert.deepEqual(world.truth().walls, [WALL])
+})
+
+test('an odometry jump moves the robot and all around it, and empties the grid', () => {
+    const scene = makeScene({
+        gridFrameId: 'odom', walls: [WALL], people: [standing(2, 1)], robot: { speed: 0, waypoints: [{ x: 0, y: 0 }] },
+        events: [{ atS: 0.3, type: 'odometryJump', x: 1.5, y: -1 }],
+    })
+    const world = createWorld(scene)
+    world.step()
+    const before = world.truth()
+    world.step()
+    world.step()
+    const after = world.truth()
+    assert.deepEqual([after.robot.x - before.robot.x, after.robot.y - before.robot.y], [1.5, -1])
+    assert.deepEqual([after.discs[0].x, after.discs[0].y], [3.5, 0])
+    assert.deepEqual([after.walls[0].from, after.walls[0].to], [{ x: 3.5, y: -3 }, { x: 3.5, y: 1 }])
 })
