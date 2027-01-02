@@ -5,15 +5,24 @@ const MERGE_EPS = 1e-6
 const MAX_MITRE_FACTOR = 2
 
 /**
- * A strip of floor along a path: a left and a right vertex for each point, joined by mitred corners.
+ * Whether two paths have the same points.
+ * @param {{x: number, y: number}[]} a
+ * @param {{x: number, y: number}[]} b
+ * @returns {boolean}
+ */
+export const samePoints = (a, b) => a.length === b.length && a.every((p, i) => p.x === b[i].x && p.y === b[i].y)
+
+/**
+ * A strip of floor along a path: a left and a right vertex for each point, joined by mitred corners. A point where the
+ * path turns straight back has two such pairs, one for each of its segments.
  * @param {{x: number, y: number, z?: number}[]} points Metres; z is 0 when absent. A point within 1e-6 m of the
  *   one kept before it is left out.
  * @param {number} widthM Width of the strip in metres.
  * @param {{x: number, y: number}[]} [measured] The path `along` is measured on, one point for each of `points`;
  *   `points` itself by default.
- * @returns {{positions: Float32Array, side: Float32Array, along: Float32Array}} For each vertex: x, y and z in
- *   metres; 1 on the left edge and -1 on the right; metres from the start. All empty when fewer than two distinct
- *   points remain.
+ * @returns {{positions: Float32Array, side: Float32Array, along: Float32Array, point: Uint32Array}} For each vertex:
+ *   x, y and z in metres; 1 on the left edge and -1 on the right; metres from the start. For each pair of vertices:
+ *   the index of its point in `points`. All empty when fewer than two distinct points remain.
  */
 export function buildStrip(points, widthM, measured = points) {
     const kept = []
@@ -21,13 +30,13 @@ export function buildStrip(points, widthM, measured = points) {
         const last = points[kept.at(-1)]
         if (!last || Math.hypot(p.x - last.x, p.y - last.y) >= MERGE_EPS) kept.push(i)
     })
-    const n = kept.length < 2 ? 0 : kept.length
-    const positions = new Float32Array(n * 6)
-    const side = new Float32Array(n * 2)
-    const along = new Float32Array(n * 2)
+    const positions = []
+    const side = []
+    const along = []
+    const point = []
     let metres = 0
     let before = null
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; kept.length > 1 && i < kept.length; i++) {
         const p = points[kept[i]]
         const next = points[kept[i + 1]]
         let after = null
@@ -35,29 +44,39 @@ export function buildStrip(points, widthM, measured = points) {
             const length = Math.hypot(next.x - p.x, next.y - p.y)
             after = { x: -(next.y - p.y) / length, y: (next.x - p.x) / length }
         }
-        const offset = cornerOffset(before ?? after, after ?? before, widthM / 2)
-        before = after
         if (i > 0) {
             const a = measured[kept[i - 1]]
             const b = measured[kept[i]]
             metres += Math.hypot(b.x - a.x, b.y - a.y)
         }
-        positions.set([p.x + offset.x, p.y + offset.y, p.z ?? 0, p.x - offset.x, p.y - offset.y, p.z ?? 0], i * 6)
-        side.set([1, -1], i * 2)
-        along.fill(metres, i * 2, i * 2 + 2)
+        for (const { x, y } of cornerOffsets(before ?? after, after ?? before, widthM / 2)) {
+            positions.push(p.x + x, p.y + y, p.z ?? 0, p.x - x, p.y - y, p.z ?? 0)
+            side.push(1, -1)
+            along.push(metres, metres)
+            point.push(kept[i])
+        }
+        before = after
     }
-    return { positions, side, along }
+    return {
+        positions: new Float32Array(positions),
+        side: new Float32Array(side),
+        along: new Float32Array(along),
+        point: new Uint32Array(point),
+    }
 }
 
-/** The left edge's offset from a corner between segments with the given left normals. */
-function cornerOffset(before, after, half) {
+/**
+ * The left edge's offsets from a corner between segments with the given left normals: one shared by both, or one for
+ * each where the second goes straight back.
+ */
+function cornerOffsets(before, after, half) {
     const x = before.x + after.x
     const y = before.y + after.y
     const length = Math.hypot(x, y)
-    if (length < MERGE_EPS) return { x: before.x * half, y: before.y * half }
+    if (length < MERGE_EPS) return [before, after].map((n) => ({ x: n.x * half, y: n.y * half }))
     const cosHalf = length / 2
     const mitre = half * Math.min(1 / cosHalf, MAX_MITRE_FACTOR)
-    return { x: (x / length) * mitre, y: (y / length) * mitre }
+    return [{ x: (x / length) * mitre, y: (y / length) * mitre }]
 }
 
 /** The distance of a point from a path, and the metres along the path of the place nearest to it. */
