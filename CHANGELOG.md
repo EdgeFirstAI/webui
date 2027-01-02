@@ -46,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Cluster and Track ID modes on the LiDAR and Radar pages colour IDs of 2147483648 and above instead of drawing them grey.
 - Points hidden by the Noise and Ground filters on the LiDAR page return at once on a change to Distance or Fixed mode.
+- The Model settings page describes the empty `DELEGATE` choice as "Automatic" and no longer as "CPU only". With it, the model service runs a `.tflite` model on the NPU if it can, otherwise on the CPU, and a `.dvm` model on the Ara240.
 
 ## [4.8.1] - 2026-10-21
 
