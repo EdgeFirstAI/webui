@@ -432,7 +432,12 @@ observer.observe(mapCanvas)
 observer.observe(pathCanvas)
 observer.observe(sceneCanvas)
 
-document.addEventListener('visibilitychange', followScans)
+document.addEventListener('visibilitychange', () => {
+    if (document.hidden) layout3d?.saveRoom()
+    followScans()
+})
+
+window.addEventListener('beforeunload', () => layout3d?.saveRoom())
 
 document.addEventListener('themechange', () => {
     colors = readColors()

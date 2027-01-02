@@ -3,9 +3,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createPeopleTrack } from '../../src/js/peopleTrack.js'
+import { createRoomCache } from '../../src/js/roomCache.js'
 import { createRoomLayer } from '../../src/js/roomLayer.js'
 import { createScanWorker } from '../../src/js/scanWorker.js'
 import { encodePointCloud2 } from '../../src/js/navCodec.js'
+import { createIndexedDb, settled } from './fixtures/indexedDb.mjs'
 import { LAYOUTS } from './fixtures/pointCloud.mjs'
 
 const EPOCH_S = 1700000000
@@ -16,7 +18,7 @@ const LEFT = [0, 0, Math.SQRT1_2, Math.SQRT1_2]
 function cloud(ms, points = [{ x: 1, y: 0, z: 0 }], { layout = 'fusion', frameId = 'lidar' } = {}) {
     const fields = LAYOUTS[layout].map(([name, datatype]) => ({ name, datatype, count: 1 }))
     const filled = points.map((p) => Object.fromEntries(fields.map(({ name }) => [name, p[name] ?? 0])))
-    const header = { stamp: { sec: EPOCH_S, nanosec: ms * 1e6 }, frameId }
+    const header = { stamp: { sec: EPOCH_S + Math.floor(ms / 1000), nanosec: (ms % 1000) * 1e6 }, frameId }
     return encodePointCloud2({ header, fields, points: filled }).slice().buffer
 }
 
@@ -898,3 +900,294 @@ test('there is no room in a frame that moves with the robot, nor before the floo
         assert.deepEqual([of('room').length, of('roomCleared').length], [0, 0])
     }
 })
+
+const DEVICE = 'maivin.local'
+const NOW = 1_800_000_000_000
+/** Two walls, 1.21 m above the floor. */
+const WALLS = [...row(3, 40), ...row(5, 40)]
+
+/** The points over and over, at least 500 of them. */
+const repeated = (points) => Array.from({ length: Math.ceil(500 / points.length) }, () => points).flat()
+
+/** A page's visit to a device whose rooms are kept in `storage`: a scan each 100 ms, all shown as they come. */
+function visit(storage, { place = {}, base = 0, clock = { ms: NOW }, open = true } = {}) {
+    const sent = []
+    const layer = createRoomLayer({ capacity: 2000 })
+    const cache = createRoomCache({ storage: () => storage, now: () => clock.ms })
+    const worker = createScanWorker((message) => {
+        sent.push(message)
+        if (message.type === 'roomCleared') layer.clear()
+        if (message.type === 'room') layer.update(message)
+    }, { openSocket: () => ({ stop() {} }), cache })
+    worker({ type: 'settings', radius: 0.5, personClass: 0 })
+    if (open) worker({ type: 'open', url: '', device: DEVICE })
+    let ms = 0
+    const visited = {
+        worker, sent, clock, base, layer, facing: LEVEL,
+        of: (type) => sent.filter((m) => m.type === type),
+        async drive(times, points = WALLS, extra = {}, message = {}) {
+            for (let i = 0; i < times; i++) {
+                ms += 100
+                clock.ms += 100
+                worker({ type: 'message', buffer: cloud(ms, repeated(points)), ...message })
+                const pose = { stampMs: MS + ms, p: [visited.base, 0, 1], q: visited.facing }
+                worker({ type: 'view', displayMs: MS + ms, frame: 'odom', scanFrame: 'lidar', floorZ: 0, mapStamp: 1, poses: [pose], ...place, ...extra })
+                await settled()
+            }
+        },
+    }
+    return visited
+}
+
+/** A storage with the room of WALLS, which a visit left there as its page was hidden. */
+async function leftRoom({ points } = {}) {
+    const storage = createIndexedDb()
+    const before = visit(storage)
+    await before.drive(4, points)
+    before.worker({ type: 'hidden' })
+    await settled()
+    assert.equal(storage.writes, 1)
+    return storage
+}
+
+const keptRooms = (storage) => [...(storage.kept.get('rooms')?.values() ?? [])]
+
+test('after a reload the whole room is sent once three scans have matched it', async () => {
+    const storage = await leftRoom()
+    const { drive, of, layer } = visit(storage)
+    await drive(3, row(3, 40))
+    assert.equal(of('room').at(-1).total, 40)
+    await drive(1, row(3, 40))
+    assert.deepEqual(of('roomCleared'), [{ type: 'roomCleared', reason: 'saved' }])
+    const { first, count, total } = of('room').at(-1)
+    assert.deepEqual({ first, count, total }, { first: 0, count: 80, total: 80 })
+    assert.equal(layer.count, 80)
+    await drive(3, row(7, 5))
+    assert.equal(of('room').at(-1).total, 85)
+    assert.equal(of('roomCleared').length, 1)
+})
+
+test('a saved room comes without a clear when the page has no points', async () => {
+    const storage = await leftRoom()
+    const { worker, drive, of } = visit(storage)
+    worker({ type: 'view', displayMs: MS, frame: 'odom', scanFrame: 'lidar', floorZ: 0, mapStamp: 1, poses: [] })
+    await settled()
+    await drive(3)
+    assert.equal(of('room').at(-1).total, 80)
+    assert.equal(of('roomCleared').length, 0)
+})
+
+for (const [name, options] of [
+    ['a new map stamp', { place: { mapStamp: 2 } }],
+    ['a new frame', { place: { frame: 'map' } }],
+    ['a room over a day old', { clock: { ms: NOW + 25 * 60 * 60 * 1000 } }],
+    ['odometry that began again with the same map stamp', { base: 1.5 }],
+    ['odometry that began again 30 cm away', { base: 0.3 }],
+]) {
+    test(`${name}: the saved room is never sent and a new one is built and saved`, async () => {
+        const storage = await leftRoom()
+        const { worker, drive, of } = visit(storage, options)
+        await drive(6, row(3, 30))
+        assert.deepEqual(of('roomCleared'), [])
+        assert.deepEqual(of('room').map(({ total }) => total), [30])
+        assert.deepEqual(keptRooms(storage), [])
+        worker({ type: 'hidden' })
+        await settled()
+        assert.deepEqual(keptRooms(storage).map(({ positions }) => positions.length), [90])
+    })
+}
+
+test('another device does not get the saved room', async () => {
+    const storage = await leftRoom()
+    const { worker, drive, of } = visit(storage, { open: false })
+    worker({ type: 'open', url: '', device: '10.0.0.7' })
+    await drive(6, row(3, 30))
+    assert.deepEqual(of('room').map(({ total }) => total), [30])
+    assert.equal(keptRooms(storage).length, 1)
+})
+
+test('messages of the page name the device as well', async () => {
+    const storage = createIndexedDb()
+    const before = visit(storage, { open: false })
+    await before.drive(4, WALLS, {}, { device: 'simulated' })
+    before.worker({ type: 'hidden' })
+    await settled()
+    assert.deepEqual(keptRooms(storage).map(({ device }) => device), ['simulated'])
+})
+
+test('messages without a device leave the storage alone', async () => {
+    const storage = await leftRoom()
+    const { open } = storage
+    let opened = 0
+    storage.open = (...given) => {
+        opened++
+        return open(...given)
+    }
+    const { worker, drive, of } = visit(storage, { open: false })
+    await drive(110, row(3, 30))
+    worker({ type: 'hidden' })
+    worker({ type: 'clearRoom' })
+    await drive(5, row(3, 30))
+    worker({ type: 'hidden' })
+    await settled()
+    assert.equal(opened, 0)
+    assert.equal(storage.writes, 1)
+    assert.equal(keptRooms(storage).length, 1)
+    assert.deepEqual(of('room').map(({ total }) => total), [30, 30])
+    assert.deepEqual(of('roomCleared').map(({ reason }) => reason), ['button'])
+})
+
+test('the saved room waits for the floor, for a frame fixed to it and for the room to be switched on', async () => {
+    const storage = await leftRoom()
+    const { worker, drive, of } = visit(storage)
+    await drive(3, WALLS, { frame: 'base_footprint' })
+    await drive(3, WALLS, { floorZ: null })
+    worker({ type: 'settings', room: false })
+    await drive(3)
+    assert.equal(keptRooms(storage).length, 1)
+    worker({ type: 'settings', room: true })
+    await drive(4)
+    assert.equal(of('room').at(-1).total, 80)
+    assert.equal(of('roomCleared').at(-1)?.reason, 'saved')
+})
+
+test('a saved room turned by 2 degrees about the sensor is dropped', async () => {
+    const round = [
+        ...Array.from({ length: 100 }, (_, i) => [3, i * 0.03]),
+        ...Array.from({ length: 30 }, (_, i) => [5 + i * 0.03, 1]),
+    ].map(([metres, angle]) => ({ x: metres * Math.cos(angle), y: metres * Math.sin(angle), z: 0.21, vision_class: 255 }))
+    for (const [degrees, given] of [[0, true], [2, false], [-2, false]]) {
+        const storage = createIndexedDb()
+        const before = visit(storage, { base: 4 })
+        await before.drive(4, round)
+        before.worker({ type: 'hidden' })
+        await settled()
+        const next = visit(storage, { base: 4 })
+        const half = (degrees * Math.PI) / 360
+        next.facing = [0, 0, Math.sin(half), Math.cos(half)]
+        await next.drive(4, round)
+        assert.equal(keptRooms(storage).length, given ? 1 : 0, `${degrees} degrees`)
+        assert.equal(next.of('roomCleared').some(({ reason }) => reason === 'saved'), given, `${degrees} degrees`)
+    }
+})
+
+test('people do not count when scans are compared with the saved room', async () => {
+    const storage = await leftRoom()
+    const { drive, of } = visit(storage)
+    const crowd = Array.from({ length: 60 }, (_, i) => ({ x: 2, y: -1 + i * 0.002, z: 0.2, vision_class: 0, instance_id: 1, track_id: 7 }))
+    await drive(4, [...repeated(row(3, 40)), ...repeated(crowd)])
+    assert.equal(of('room').at(-1).total, 80)
+})
+
+test('a jump while the saved room is compared drops it', async () => {
+    const storage = await leftRoom()
+    const visited = visit(storage)
+    await visited.drive(2)
+    visited.base = 1.5
+    await visited.drive(1)
+    assert.deepEqual(keptRooms(storage), [])
+    visited.base = 0
+    await visited.drive(5)
+    assert.equal(visited.of('roomCleared').some(({ reason }) => reason === 'saved'), false)
+})
+
+for (const [name, place] of [['map stamp', { mapStamp: 2 }], ['frame', { frame: 'map' }]]) {
+    test(`a new ${name} while the saved room is loaded or compared drops it`, async () => {
+        for (const scans of [0, 1, 2]) {
+            const storage = await leftRoom()
+            const { worker, drive, of } = visit(storage)
+            worker({ type: 'view', displayMs: MS, frame: 'odom', scanFrame: 'lidar', floorZ: 0, mapStamp: 1, poses: [] })
+            if (scans > 0) await settled()
+            await drive(scans)
+            await drive(6, WALLS, place)
+            assert.deepEqual(keptRooms(storage), [], `after ${scans} scans`)
+            assert.equal(of('roomCleared').some(({ reason }) => reason === 'saved'), false, `after ${scans} scans`)
+        }
+    })
+}
+
+test('a saved room with fewer points than the page has takes their place', async () => {
+    const storage = await leftRoom({ points: [...row(3, 40), ...row(5, 20)] })
+    const { drive, of, layer } = visit(storage)
+    await drive(4, WALLS, { mapStamp: null })
+    assert.equal(layer.count, 80)
+    await drive(4)
+    assert.deepEqual(of('room').map(({ total }) => total).slice(0, 2), [80, 60])
+})
+
+test('nothing is saved when the page is hidden after Clear room', async () => {
+    const storage = createIndexedDb()
+    const { worker, drive } = visit(storage)
+    await drive(4)
+    worker({ type: 'clearRoom' })
+    worker({ type: 'hidden' })
+    await settled()
+    assert.equal(storage.writes, 0)
+})
+
+test('Clear room clears the saved room, also before the page has points', async () => {
+    for (const scans of [1, 6]) {
+        const storage = await leftRoom()
+        const first = visit(storage)
+        await first.drive(scans)
+        first.worker({ type: 'clearRoom' })
+        await settled()
+        assert.deepEqual(keptRooms(storage), [], `after ${scans} scans`)
+        const next = visit(storage)
+        await next.drive(3, row(7, 5))
+        assert.equal(next.of('room').at(-1).total, 5)
+    }
+})
+
+test('Clear room deletes the saved room of a device whose room was never switched on', async () => {
+    const storage = await leftRoom()
+    const page = visit(storage)
+    page.worker({ type: 'settings', room: false })
+    await page.drive(2)
+    page.worker({ type: 'clearRoom' })
+    await settled()
+    assert.deepEqual(keptRooms(storage), [])
+})
+
+test('the room is saved every 10 s while it is hit, and as the page is hidden', async () => {
+    const storage = createIndexedDb()
+    const { worker, drive } = visit(storage)
+    await drive(100)
+    assert.equal(storage.writes, 0)
+    await drive(2)
+    assert.equal(storage.writes, 1)
+    await drive(98)
+    assert.equal(storage.writes, 1)
+    await drive(2)
+    assert.equal(storage.writes, 2)
+    await drive(5)
+    worker({ type: 'hidden' })
+    await settled()
+    assert.equal(storage.writes, 3)
+    worker({ type: 'hidden' })
+    worker({ type: 'settings', room: false })
+    await drive(120)
+    assert.equal(storage.writes, 3)
+})
+
+for (const fault of ['refused', 'blocked', 'silent', 'full', 'aborted', 'cut']) {
+    test(`with storage ${fault} the page is sent the same as without a saved room`, async () => {
+        const { warn } = console
+        console.warn = () => {}
+        try {
+            const run = async (storage) => {
+                const { worker, drive, sent } = visit(storage)
+                await drive(110)
+                worker({ type: 'hidden' })
+                worker({ type: 'close' })
+                await drive(5)
+                worker({ type: 'clearRoom' })
+                await drive(5)
+                return sent
+            }
+            assert.deepEqual(await run(Object.assign(createIndexedDb(), { fault })), await run(createIndexedDb()))
+        } finally {
+            console.warn = warn
+        }
+    })
+}

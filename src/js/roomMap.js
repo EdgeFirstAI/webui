@@ -21,6 +21,12 @@ export const COLOR_SHARE = 0.2
 const EVEN_BRIGHTNESS = 255
 /** Changed slots at most this far apart are given in one run. */
 const RUN_GAP = 64
+/** Points compared with a room are more than this above the floor, metres. */
+const COMPARED_FROM_M = 0.25
+/** How far from a point of the room a compared point matches it, metres. */
+const MATCH_M = 0.06
+/** One in this many of the compared points of a scan is compared at several places. */
+const COMPARED_EVERY = 8
 
 const CELLS_A_SIDE = 2 ** 17
 const HALF_SIDE = CELLS_A_SIDE / 2
@@ -30,14 +36,25 @@ const COVER_PX = 8
 
 const NONE = -1
 
+const MATCH_CELLS = Math.ceil(MATCH_M / CELL_M)
+/** Added to the number of a cell, the numbers of the cells that a match can be in, nearest first. */
+const MATCH_STEPS = (() => {
+    const side = Array.from({ length: 2 * MATCH_CELLS + 1 }, (_, i) => i - MATCH_CELLS)
+    const steps = side.flatMap((x) => side.flatMap((y) => side.map((z) => [x, y, z])))
+    steps.sort((a, b) => Math.hypot(...a) - Math.hypot(...b))
+    return steps.map(([x, y, z]) => (x * CELLS_A_SIDE + y) * CELLS_A_SIDE + z)
+})()
+
 /** Slots `first` to `end` in the order they were last touched. */
 function createQueue(first, end, older, newer) {
     let oldest = NONE
     let newest = NONE
     let next = first
     let freed = NONE
+    let linked = 0
 
     function link(slot) {
+        linked++
         older[slot] = newest
         newer[slot] = NONE
         if (newest === NONE) oldest = slot
@@ -46,6 +63,7 @@ function createQueue(first, end, older, newer) {
     }
 
     function unlink(slot) {
+        linked--
         if (older[slot] === NONE) oldest = newer[slot]
         else newer[older[slot]] = newer[slot]
         if (newer[slot] === NONE) newest = older[slot]
@@ -55,6 +73,12 @@ function createQueue(first, end, older, newer) {
     return {
         get used() {
             return next - first
+        },
+        /** The slots that are taken, the oldest first. */
+        slots() {
+            const slots = new Int32Array(linked)
+            for (let slot = oldest, i = 0; slot !== NONE; slot = newer[slot]) slots[i++] = slot
+            return slots
         },
         /** A slot, now the newest. `replaced` is called with the oldest one before it is taken again. */
         take(replaced) {
@@ -86,6 +110,7 @@ function createQueue(first, end, older, newer) {
             newest = NONE
             next = first
             freed = NONE
+            linked = 0
         },
     }
 }
@@ -222,13 +247,18 @@ export function createCameraView({ width, height, calibration: { k, pose } }, { 
     }
 }
 
+/** Whether the room takes a point at a distance from the sensor and a height above the floor, metres. */
+const isInReach = (range, height) => range > NEAREST_M && height <= HIGHEST_M
+
 /**
  * The room: at most `capacity` points, the first one found in each 3 cm cell in the SCANS_TO_ADD-th scan that hits it.
  * A full room replaces the point whose cell was hit longest ago. Of the cells without a point the last `waiting` hit are
  * remembered.
- * @param {{capacity?: number, waiting?: number}} [options]
- * @returns {{add: function(object, (object|null)=): void, takeRuns: function(): object[], clear: function(): void,
- *   count: number, empty: boolean}}
+ * @param {{capacity?: number, waiting?: number, saved?: object}} [options] `saved` is what `save` of another room gave,
+ *   which the room starts with, all its points new.
+ * @returns {{add: function(object, (object|null)=): void, takeRuns: function(): object[], save: function(): object,
+ *   compare: function(object): {compared: number, matched: number},
+ *   compareMoved: function(object, number[][]): number[], clear: function(): void, count: number, empty: boolean}}
  *   add({count, positions, ranges, reflect, people, floorZ}, picture) takes a scan: x, y and z of each point in a frame
  *   fixed to the floor with z up, and its distance from the sensor, metres; its reflectivity 0 to 255, or null for a
  *   cloud without; 1 in `people` for the points left out for people; and the height of the floor. Points up to NEAREST_M
@@ -238,11 +268,22 @@ export function createCameraView({ width, height, calibration: { k, pose } }, { 
  *   takeRuns gives the points that are new or recoloured since the last call, `{first, count, positions, colors}` for
  *   each run of the point slots: x, y and z, and red, green, blue and brightness 0 to 255 of each. Slots at most
  *   RUN_GAP apart are in one run, with the unchanged points between them, and the runs are in the order of the slots.
- *   positions is null for a run without a new point. Red, green and blue are 0 until the camera
- *   has seen the cell and at least 1 after that. Brightness is the reflectivity of the point, 255 without.
+ *   positions is null for a run without a new point. Red, green and blue are 0 until the camera has seen the cell and at
+ *   least 1 after that. Brightness is the reflectivity of the point, 255 without.
+ *   save gives a copy of the room, longest ago hit first: `positions`, x, y and z of each point; `colors`, red, green,
+ *   blue and brightness of each; `cells`, a number for each cell without a point; and `hits`, red, green and blue of each
+ *   of those cells and the scans that hit it.
+ *   compare takes a scan as add does and leaves the room as it is. `compared` is the number of its points that the room
+ *   takes and that are more than COMPARED_FROM_M above the floor, and `matched` that of those at most MATCH_M from a point
+ *   of the room.
+ *   compareMoved(scan, moves) gives, for each [x, y, turn] of `moves`, the `matched` of the scan's points turned by it about
+ *   the sensor and then moved, of every COMPARED_EVERY-th point that compare counts. x and y are in metres and turn, 0 when
+ *   left out, in degrees counterclockwise. The points compared are the same for every move. The scan also has `sensor`,
+ *   the x, y and z of the sensor, metres.
  *   count is the number of points, in slots 0 to count - 1. empty is whether no cell was hit since the last clear.
+ * @throws {RangeError} When `saved` is not whole or does not fit, or there is no memory for the room.
  */
-export function createRoomMap({ capacity = ROOM_CAPACITY, waiting = WAITING_CAPACITY } = {}) {
+export function createRoomMap({ capacity = ROOM_CAPACITY, waiting = WAITING_CAPACITY, saved = null } = {}) {
     const size = capacity + waiting
     const older = new Int32Array(size)
     const newer = new Int32Array(size)
@@ -297,7 +338,7 @@ export function createRoomMap({ capacity = ROOM_CAPACITY, waiting = WAITING_CAPA
             const x = at[i * 3]
             const y = at[i * 3 + 1]
             const z = at[i * 3 + 2]
-            if (people[i] || ranges[i] <= NEAREST_M || z - floorZ > HIGHEST_M) continue
+            if (people[i] || !isInReach(ranges[i], z - floorZ)) continue
             const cell = cellOf(x, y, z)
             if (!(cell >= 0)) continue
             let slot = index.find(cell)
@@ -343,9 +384,107 @@ export function createRoomMap({ capacity = ROOM_CAPACITY, waiting = WAITING_CAPA
         return runs
     }
 
+    function save() {
+        const slots = points.slots()
+        const cellSlots = others.slots()
+        const copy = {
+            positions: new Float32Array(slots.length * 3),
+            colors: new Uint8Array(slots.length * 4),
+            cells: new Float64Array(cellSlots.length),
+            hits: new Uint8Array(cellSlots.length * 4),
+        }
+        slots.forEach((slot, i) => {
+            for (let k = 0; k < 3; k++) copy.positions[i * 3 + k] = positions[slot * 3 + k]
+            for (let k = 0; k < 4; k++) copy.colors[i * 4 + k] = colors[slot * 4 + k]
+        })
+        cellSlots.forEach((slot, i) => {
+            copy.cells[i] = cells[slot]
+            for (let k = 0; k < 3; k++) copy.hits[i * 4 + k] = colors[slot * 4 + k]
+            copy.hits[i * 4 + 3] = scansHit[slot - capacity]
+        })
+        return copy
+    }
+
+    function takeCell(queue, cell) {
+        if (!(cell >= 0) || index.find(cell) !== NONE) throw new RangeError('saved cell')
+        const slot = queue.take(drop)
+        index.add(slot, cell)
+        return slot
+    }
+
+    function load(from) {
+        const count = from.colors?.length / 4
+        const cellCount = from.cells?.length
+        if (!(count <= capacity && cellCount <= waiting) || from.positions?.length !== count * 3 || from.hits?.length !== cellCount * 4) {
+            throw new RangeError('saved room')
+        }
+        positions.set(from.positions)
+        colors.set(from.colors)
+        for (let i = 0; i < count; i++) {
+            changes.add(takeCell(points, cellOf(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2])), MOVED)
+        }
+        for (let i = 0; i < cellCount; i++) {
+            const slot = takeCell(others, from.cells[i])
+            for (let k = 0; k < 3; k++) colors[slot * 4 + k] = from.hits[i * 4 + k]
+            scansHit[slot - capacity] = from.hits[i * 4 + 3]
+        }
+    }
+
+    function isNearPoint(x, y, z) {
+        const cell = cellOf(x, y, z)
+        for (const step of MATCH_STEPS) {
+            const slot = index.find(cell + step)
+            if (slot === NONE || slot >= capacity) continue
+            const at = slot * 3
+            if ((positions[at] - x) ** 2 + (positions[at + 1] - y) ** 2 + (positions[at + 2] - z) ** 2 <= MATCH_M ** 2) return true
+        }
+        return false
+    }
+
+    function isCompared({ positions: at, ranges, people, floorZ }, i) {
+        const height = at[i * 3 + 2] - floorZ
+        return !people[i] && height > COMPARED_FROM_M && isInReach(ranges[i], height)
+    }
+
+    function compare(scan) {
+        const { count, positions: at } = scan
+        let compared = 0
+        let matched = 0
+        for (let i = 0; i < count; i++) {
+            if (!isCompared(scan, i)) continue
+            compared++
+            if (isNearPoint(at[i * 3], at[i * 3 + 1], at[i * 3 + 2])) matched++
+        }
+        return { compared, matched }
+    }
+
+    function compareMoved(scan, moves) {
+        const { count, positions: at, sensor: [sensorX, sensorY] } = scan
+        const steps = moves.map(([x, y, turn = 0]) => {
+            const angle = (turn * Math.PI) / 180
+            return { x: sensorX + x, y: sensorY + y, cos: Math.cos(angle), sin: Math.sin(angle) }
+        })
+        const matched = moves.map(() => 0)
+        let compared = 0
+        for (let i = 0; i < count; i++) {
+            if (!isCompared(scan, i) || compared++ % COMPARED_EVERY !== 0) continue
+            const fromX = at[i * 3] - sensorX
+            const fromY = at[i * 3 + 1] - sensorY
+            steps.forEach(({ x, y, cos, sin }, k) => {
+                if (isNearPoint(x + cos * fromX - sin * fromY, y + sin * fromX + cos * fromY, at[i * 3 + 2])) matched[k]++
+            })
+        }
+        return matched
+    }
+
+    if (saved) load(saved)
+
     return {
         add,
         takeRuns,
+        save,
+        compare,
+        compareMoved,
         clear() {
             points.clear()
             others.clear()

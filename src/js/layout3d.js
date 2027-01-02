@@ -74,10 +74,11 @@ function settingText(value) {
  *   `draw(viewModel, displayMs, timeMs, settings, colors)` draws a frame. `resize(widthPx, heightPx)` sets the
  *   canvas's size in CSS pixels. `reset(state)` starts again with another createNavState. `scanShown` is whether
  *   the last frame had a scan and `trailAvailable` whether the grid's frame allows a trail. The trail goes on while
- *   the layout is hidden. `clearRoom()` empties the room, which is kept while the layout is hidden. `overImage` is
- *   `{object, count}` with the people of the last frame, for createRouteOverlay's draw, null without a scan.
- *   `readRadius()` reads the radius of people from fusion's settings again. `dispose()` ends the layout
- *   for good. `nav3d`, `quality`, `scanFeed`, `pictureReader` and `view`, what nav3d's last draw returned, are the parts.
+ *   the layout is hidden. `clearRoom()` empties the room, which is kept while the layout is hidden, and deletes the
+ *   saved one. `saveRoom()` saves the room now. `overImage` is `{object, count}` with the people of the last
+ *   frame, for createRouteOverlay's draw, null without a scan. `readRadius()` reads the radius of people from fusion's
+ *   settings again. `dispose()` ends the layout for good. `nav3d`, `quality`, `scanFeed`, `pictureReader` and
+ *   `view`, what nav3d's last draw returned, are the parts.
  */
 export function createLayout3d({
     canvas, viewpointButtons, transport, source, video, picture, state, quality: qualityText, still, onWorking, onFailed, onGoal,
@@ -287,6 +288,7 @@ export function createLayout3d({
         scanFeed,
         pictureReader,
         clearRoom: scanFeed.clearRoom,
+        saveRoom: scanFeed.saveRoom,
         show: scanFeed.show,
         hide,
         displayStampMs(timeMs) {

@@ -245,7 +245,10 @@ Serve `src/` as above and open `/navigation.html?source=mock&layout=3d`. Repeat 
 22. "Odometry jump in a room": at 7 s the room goes and a new one fills in where the walls are now
 23. "Robot driving through a room", paused at 10 s: switch "Room" off and on, choose another layout and then 3D again, and hide the page and come back; the room is as before. Click "Clear room"; it goes, and fills in again once the scene runs
 24. "Person crossing the plan": the Room control and "Clear room" are disabled, with "Needs odometry", and there is no room
-25. With the browser console open on step 20, `navDebug.layout3d.pictureReader.readMs` is the average time of reading the picture; when it is over 4, `scansPerRead` is more than 1
+25. "Robot driving through a room" with "Loop" off, at 12 s: reload the page; the whole room is there within a second of the first scan, in the same colours. Click "Clear room" and reload at once; only what the scans show now is there
+26. Reload as in step 25 after choosing "Block all cookies" for the site in the browser; the room fills in from the start and the console says that it is not kept
+27. On a device, let the room fill in and reload; it is back at once. Restart the costmap service and reload; it is not
+28. With the browser console open on step 20, `navDebug.layout3d.pictureReader.readMs` is the average time of reading the picture; when it is over 4, `scansPerRead` is more than 1
 
 ### Configuration Pages Testing
 
