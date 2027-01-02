@@ -94,6 +94,9 @@ class Element {
     closest(selector) { return matches(this, selector) ? this : this.parentElement?.closest(selector) ?? null }
     getBoundingClientRect() { return { left: 0, top: 0, width: this.clientWidth, height: this.clientHeight } }
     setPointerCapture() {}
+    removeEventListener(name, listener) {
+        this.listeners.set(name, (this.listeners.get(name) ?? []).filter((l) => l !== listener))
+    }
     addEventListener(name, listener) {
         if (!this.listeners.has(name)) this.listeners.set(name, [])
         this.listeners.get(name).push(listener)
@@ -204,11 +207,14 @@ export function drawnBy(draw) {
  * @param {'fake'|'none'|'throws'} [options.webgl] What the canvases give for `webgl2`; 'throws' is for the 3D one only.
  * @param {boolean} [options.workerThrows] Whether a Worker cannot be made.
  * @param {IDBFactory} [options.storage] What the page's worker keeps rooms in.
+ * @param {boolean} [options.workerMissing] Whether the script of a Worker cannot be loaded.
  * @returns {Promise<object>} `run(ms)` lets time pass with a frame each 16 ms, `get(testId)` finds an element,
  *   `shown(element)` tells whether it is displayed, `requests` are the source's requests, `workers` the workers made
  *   and `debug` the page's navDebug.
  */
-export async function openPage({ query = '', stored = {}, webgl = 'fake', workerThrows = false, storage: rooms = createIndexedDb() } = {}) {
+export async function openPage({
+    query = '', stored = {}, webgl = 'fake', workerThrows = false, workerMissing = false, storage: rooms = createIndexedDb(),
+} = {}) {
     const [, css] = HTML.match(/<style>([\s\S]*?)<\/style>/)
     const body = parse(HTML.slice(HTML.indexOf('<body>') + 6, HTML.indexOf('</body>')).replace(/<script[\s\S]*?<\/script>/g, ''))
     const rules = hidingRules(css)
@@ -248,16 +254,19 @@ export async function openPage({ query = '', stored = {}, webgl = 'fake', worker
                 cache: createRoomCache({ storage: () => rooms }),
             })
             workers.push(this)
+            if (workerMissing) setImmediate(() => this.onerror({}))
         }
         postMessage(message) {
             this.posted.push(message)
-            this.handle(message)
+            if (!workerMissing) this.handle(message)
         }
+        terminate() { this.terminated = true }
     }
     const location = new URL(`http://127.0.0.1/navigation.html?source=mock${query}`)
     const listeners = new Element('window')
     const window = {
         addEventListener: (name, listener) => listeners.addEventListener(name, listener),
+        removeEventListener: (name, listener) => listeners.removeEventListener(name, listener),
         dispatch: (name) => listeners.dispatch(name),
         location, devicePixelRatio: 1, showToast() {}, matchMedia: () => ({ matches: false, addEventListener() {} }),
     }

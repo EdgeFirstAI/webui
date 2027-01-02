@@ -3,8 +3,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { deflateRawSync } from 'node:zlib'
 import { encodePointCloud2 } from '../../src/js/navCodec.js'
-import { decodePackedAsync } from '../../src/js/packedCloud.js'
+import { decodePackedAsync, readPackedHeader } from '../../src/js/packedCloud.js'
 import createReconnectingSocket from '../../src/js/reconnectingSocket.js'
 import { createScanTiming } from '../../src/js/scanTiming.js'
 import { createScanWorker } from '../../src/js/scanWorker.js'
@@ -80,7 +81,7 @@ function make() {
         return opened.at(-1)
     }
     const view = (ms, extra = {}) => worker({
-        type: 'view', displayMs: MS + ms, frame: 'odom', floorZ: 0, mapStamp: null, poses: [{ stampMs: MS + ms, p: [0, 0, 0], q: [0, 0, 0, 1] }], ...extra,
+        type: 'view', displayMs: MS + ms, frame: 'odom', scanFrame: 'lidar', floorZ: 0, mapStamp: null, poses: [{ stampMs: MS + ms, p: [0, 0, 0], q: [0, 0, 0, 1] }], ...extra,
     })
     const of = (type) => sent.filter((m) => m.type === type)
     return { worker, opened, delays, sent, timers, open, view, of, reconnect: () => { waiting.pop()(); opened.at(-1).onopen(); return opened.at(-1) } }
@@ -345,21 +346,36 @@ for (const [what, damaged] of [
     })
 }
 
-test('every damaged file is rejected and does not stop the worker', async (t) => {
-    const { open, of, view } = make()
-    const ws = open()
-    await warnings(t, async () => {
-        for (const name of ['truncated', 'too-long.deflated', 'short.deflated', 'trailing.deflated']) ws.onmessage({ data: load(`${name}.packed`) })
+const seesTrailing = await new Response(
+    new Blob([deflateRawSync(Buffer.alloc(9)), Buffer.alloc(1)]).stream().pipeThrough(new DecompressionStream('deflate-raw')),
+).arrayBuffer().then(() => false, () => true)
+
+for (const [name, isShown, skip] of [
+    ['fusion-lidar.deflated', true],
+    ['truncated', false],
+    ['too-long.deflated', false],
+    ['short.deflated', false],
+    ['trailing.deflated', false, seesTrailing ? false : 'this Node.js ignores bytes after a compressed stream'],
+]) {
+    test(`the file ${name} is ${isShown ? 'shown' : 'rejected, and the scan after it is shown'}`, { skip: skip ?? false }, async (t) => {
+        const { open, of, view } = make()
+        const ws = open()
+        const buffer = load(`${name}.packed`)
+        const { sec, nanosec } = readPackedHeader(buffer).stamp
+        const atMs = sec * 1000 + nanosec / 1e6 - MS
+        await warnings(t, async () => {
+            ws.onmessage({ data: buffer })
+            await settled()
+        })
+        assert.deepEqual(ws.acks, [{ sec, nanosec }])
+        view(atMs)
+        assert.equal(of('scan').length, isShown ? 1 : 0)
+        ws.onmessage({ data: packed(atMs + 100) })
         await settled()
+        view(atMs + 100)
+        assert.equal(of('scan').at(-1).stampMs, MS + atMs + 100)
     })
-    assert.equal(ws.acks.length, 4)
-    view(100)
-    assert.equal(of('scan').length, 0)
-    ws.onmessage({ data: packed(100) })
-    await settled()
-    view(100)
-    assert.equal(of('scan').length, 1)
-})
+}
 
 test('a packed scan whose stamp cannot be read closes the connection, which opens again', async (t) => {
     const { opened, open, view, of, reconnect } = make()
@@ -375,6 +391,27 @@ test('a packed scan whose stamp cannot be read closes the connection, which open
     view(200)
     assert.equal(of('scan').length, 1)
     assert.deepEqual(next.acks, [stampOf(200)])
+})
+
+test('a scan too short to say its form closes a connection for packed scans, which opens again', async (t) => {
+    for (const before of [[], [packed(100)]]) {
+        const { opened, open, view, of, reconnect } = make()
+        const ws = open()
+        for (const data of before) ws.onmessage({ data })
+        await settled()
+        const said = await warnings(t, () => ws.onmessage({ data: packed(200).slice(0, 3) }))
+        t.mock.restoreAll()
+        assert.equal(said.length, 1)
+        assert.equal(ws.closed, 1)
+        ws.onclose({})
+        const next = reconnect()
+        assert.equal(opened.length, 2)
+        assert.equal(next.url, 'wss://a/fusion/?format=packed')
+        next.onmessage({ data: packed(300) })
+        await settled()
+        view(300)
+        assert.equal(of('scan').at(-1).stampMs, MS + 300)
+    }
 })
 
 test('a server that sends only scans whose stamp cannot be read is connected to once a second', async (t) => {

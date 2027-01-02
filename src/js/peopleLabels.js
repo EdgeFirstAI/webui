@@ -104,7 +104,7 @@ function matchGroups(groups, known, radius) {
     )))
     const matchWhere = (test) => pairs.filter(test).forEach(({ group, person }) => match(group, person))
     pairs.sort((a, b) => a.distance - b.distance)
-    matchWhere(({ group, person }) => group.track !== 0 && group.track === person.id)
+    matchWhere(({ group, person }) => group.track !== 0 && group.track === person.track)
     matchWhere(({ distance }) => distance <= radius)
     return people
 }
@@ -169,14 +169,21 @@ function placeGroups(scan, groups, radius, claims) {
     })
 }
 
+/** Gives negative numbers below the ids of the people known. */
+function idsBelow(known) {
+    let lowest = Math.min(0, ...known.map(({ id }) => id))
+    return () => --lowest
+}
+
 /** The people the groups are. `labelledMs` are the stamps of the scans of the last HOLD_MS that labelled each one. */
-function identify(placed, matches, known, stampMs) {
-    let fresh = Math.min(0, ...known.map(({ id }) => id))
+function identify(placed, matches, known, { stampMs, newId }) {
+    const taken = new Set(known.map(({ id }) => id))
     return placed.map((group) => {
         const { track, x, y } = group
         const before = matches.get(group)
         return {
-            id: track || (before?.id ?? --fresh),
+            id: before?.id ?? (track === 0 || taken.has(track) ? newId() : track),
+            track: track || (before?.track ?? 0),
             x,
             y,
             labelledMs: [...(before?.labelledMs ?? []).filter((ms) => stampMs - ms <= HOLD_MS), stampMs],
@@ -208,7 +215,7 @@ function keepMissed(scan, { outside, labelled, missed, radius }, claims) {
         if (classes[i] === NO_CLASS && claims.inBand(i)) unclassed.push(i)
     }
     const near = ({ x, y }) => labelled.some((p) => Math.hypot(p.x - x, p.y - y) <= radius)
-    const grouped = ({ id }) => outside.some(({ track }) => track === id)
+    const grouped = (person) => outside.some(({ track }) => track !== 0 && track === person.track)
     let kept = labelled.length
     return missed.map((person) => {
         if (person.lost || person.labelledMs.length < MIN_SCANS) return person
@@ -241,12 +248,15 @@ function keepMissed(scan, { outside, labelled, missed, radius }, claims) {
  * @param {number|null} options.radius Metres.
  * @param {number|null} options.floorZ Height of the floor in the frame of the positions, metres.
  * @param {object[]} [options.known] The `known` of the scan before.
+ * @param {function(): number} [options.newId] Gives a negative number for a person who cannot have their track as id, a
+ *   new one each time. By default one that nobody in `known` has.
  * @returns {{people: {id: number, x: number, y: number, indices: number[], held: boolean}[], known: object[]}} `people`
  *   have their centre on the floor, metres; their points, each belonging to one person at most; and whether they are
- *   kept without labels. id is the track, or a negative number that stays while the person is followed. `known` is for
- *   the next scan. Both are empty without a radius or a floor height.
+ *   kept without labels. id stays while the person is followed, also when their track changes: it is the track they were
+ *   first seen with, or a negative number without one or when somebody followed has that id. `known` is for the next
+ *   scan. Both are empty without a radius or a floor height.
  */
-export function findPeople(scan, { radius, floorZ, known = [] }) {
+export function findPeople(scan, { radius, floorZ, known = [], newId = idsBelow(known) }) {
     if (radius === null || floorZ === null) return { people: [], known: [] }
     const { stampMs } = scan
     const claims = createClaims(scan, { radius, floorZ })
@@ -258,7 +268,7 @@ export function findPeople(scan, { radius, floorZ, known = [] }) {
     })
     const placed = placeGroups(scan, groups.filter(({ candidates }) => candidates.length > 0), radius, claims)
     const matches = matchGroups(placed, recent, radius)
-    const labelled = identify(placed, matches, recent, stampMs)
+    const labelled = identify(placed, matches, recent, { stampMs, newId })
     const matched = new Set(matches.values())
     const missed = keepMissed(scan, { outside, labelled, missed: recent.filter((p) => !matched.has(p)), radius }, claims)
     const held = missed.filter((person) => !person.lost && person.labelledMs.length >= MIN_SCANS)

@@ -275,15 +275,83 @@ test('nothing is saved while a saved room is loaded or compared', async () => {
     assert.equal(await page.save(roomOf(wall(5)), { now: true }), true)
 })
 
-test('a save is not started while another one is on its way', async () => {
+test('a save that is due while another one is on its way is not taken', async () => {
     const storage = createIndexedDb()
     const page = visit(storage)
     await page.follow()
     const room = roomOf(wall(5))
     assert.equal(page.cache.save(room, { now: true }), true)
-    assert.equal(page.cache.save(room, { now: true }), false)
+    page.clock.ms += 10000
+    assert.equal(page.cache.save(room), false)
     await settled()
+    assert.equal(storage.writes, 1)
+    assert.equal(page.cache.save(room), true)
+})
+
+test('a save asked for at once while another one is on its way follows it with what the room then holds', async () => {
+    const storage = createIndexedDb()
+    const page = visit(storage)
+    await page.follow()
+    const room = roomOf(wall(5))
     assert.equal(page.cache.save(room, { now: true }), true)
+    for (let i = 0; i < 3; i++) room.add(scanOf(wall(9)))
+    page.clock.ms += 50
+    assert.equal(page.cache.save(room, { now: true }), true)
+    assert.equal(page.cache.save(room, { now: true }), true)
+    await settled()
+    assert.equal(storage.writes, 2)
+    assert.deepEqual(records(storage).map(({ positions, savedMs }) => [positions.length, savedMs]), [[27, NOW + 50]])
+})
+
+test('a save that waits for another one is given up with a clear, and when that one fails', async () => {
+    const storage = createIndexedDb()
+    const page = visit(storage)
+    await page.follow()
+    page.cache.save(roomOf(wall(5)), { now: true })
+    page.cache.save(roomOf(wall(9)), { now: true })
+    page.cache.clear()
+    await settled()
+    assert.equal(storage.writes, 1)
+    assert.deepEqual(records(storage), [])
+    storage.fault = 'full'
+    const said = await warnings(async () => {
+        page.cache.save(roomOf(wall(5)), { now: true })
+        page.cache.save(roomOf(wall(9)), { now: true })
+        await settled()
+    })
+    assert.equal(said.length, 1)
+    assert.equal(storage.writes, 2)
+})
+
+test('a room that another page saves while the loaded one is compared is kept when that one is dropped', async () => {
+    const storage = await savedWall()
+    const other = visit(storage, { clock: { ms: NOW + 5 } })
+    await other.follow()
+    other.compare()
+    const page = visit(storage)
+    await page.follow()
+    page.compare(wall(20, 0.5), 2)
+    await other.save(roomOf(wall(5)), { now: true })
+    assert.deepEqual(page.compare(wall(20, 0.5), 1), [null])
+    await settled()
+    assert.deepEqual(records(storage).map(({ positions }) => positions.length), [15])
+})
+
+test('a room that another page saves while an old one is found too old is kept', async () => {
+    const storage = await savedWall()
+    const other = visit(storage, { clock: { ms: NOW + DAY_MS } })
+    await other.follow()
+    other.compare()
+    let asked = 0
+    const clock = {
+        get ms() {
+            if (asked++ === 0) other.cache.save(roomOf(wall(5)), { now: true })
+            return NOW + DAY_MS + 1
+        },
+    }
+    await visit(storage, { clock }).follow()
+    assert.ok(asked > 0)
+    assert.deepEqual(records(storage).map(({ positions }) => positions.length), [15])
 })
 
 test('one room is kept for a device, the last one saved', async () => {
@@ -327,7 +395,7 @@ test('two pages on one device leave one whole room, that of the last to save', a
     const sizes = [20, 12]
     for (let round = 0; round < 5; round++) {
         pages.forEach(({ cache }, i) => cache.save(roomOf(wall(sizes[i])), { now: true }))
-        pages[round % 2].cache.save(roomOf(wall(3)), { now: true })
+        pages[round % 2].cache.save(roomOf(wall(3)))
         await settled()
         const [record, ...others] = records(storage)
         assert.equal(others.length, 0)

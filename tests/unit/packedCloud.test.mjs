@@ -260,8 +260,26 @@ test('inflating stops soon after the size the header gives', async () => {
     assert.ok(seen.inflated < 20_000_000, `${seen.inflated} bytes inflated`)
 })
 
+test('points without a step are rejected with the stamp, and a cloud without points needs none', async () => {
+    for (const compressed of [true, false]) {
+        const error = await rejection(encodePacked({ ...STAMP, points: [{ x: 0, y: 0, z: 0 }], stepUm: 0 }, { compressed }))
+        assert.deepEqual(error.stamp, STAMP)
+    }
+    assert.equal(decodePacked(encodePacked({ points: [], stepUm: 0 }, { compressed: false })).count, 0)
+})
+
+test('more points or bytes than a scan can have are rejected before inflating, though the body has them', async () => {
+    const wide = [{ name: 'a', datatype: UINT8, count: 255 }]
+    for (const [count, fields, pointWidth] of [[(1 << 20) + 1, [], 6], [300_000, wide, 261]]) {
+        const body = deflateRawSync(Buffer.alloc(count * pointWidth), { level: 9 })
+        const message = arrayBufferOf(Buffer.concat([packedHeader({ ...STAMP, encoding: 1, count, fields }), body]))
+        const seen = await countInflated(async () => assert.deepEqual((await rejection(message)).stamp, STAMP))
+        assert.equal(seen.made, 0)
+    }
+})
+
 test('a size that the compressed bytes cannot reach is rejected before inflating', async () => {
-    const count = 0xffffffff
+    const count = 1_000_000
     const message = arrayBufferOf(Buffer.concat([packedHeader({ ...STAMP, encoding: 1, count }), deflateRawSync(Buffer.alloc(600))]))
     const seen = await countInflated(async () => assert.deepEqual((await rejection(message)).stamp, STAMP))
     assert.equal(seen.made, 0)
@@ -269,11 +287,9 @@ test('a size that the compressed bytes cannot reach is rejected before inflating
 })
 
 test('a body size over 32 bits is not taken for a small one', async () => {
-    const fields = [{ name: 'reflect', datatype: UINT8, count: 2 }]
+    const fields = [{ name: 'a', datatype: FLOAT64, count: 255 }, { name: 'b', datatype: FLOAT64, count: 255 }, { name: 'c', datatype: UINT8, count: 10 }]
     for (const encoding of [0, 1]) {
-        const message = arrayBufferOf(packedHeader({ ...STAMP, encoding, count: 0x80000000, fields }))
-        assert.equal(readPackedHeader(message).bodySize, 0x80000000 * 8)
-        const { stamp } = await rejection(message)
+        const { stamp } = await rejection(arrayBufferOf(packedHeader({ ...STAMP, encoding, count: 1 << 20, fields })))
         assert.deepEqual(stamp, STAMP)
     }
 })

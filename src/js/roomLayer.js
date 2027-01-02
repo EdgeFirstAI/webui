@@ -7,7 +7,7 @@ import { ROOM_CAPACITY } from './roomMap.js'
 const POINT_M = 0.017
 const LEAST_PIXELS = 1.3
 /** People whose surroundings are left empty. */
-const MOST_PEOPLE = 8
+const MOST_PEOPLE = 255
 /** Changed points at most this far apart are uploaded together. */
 const UPLOAD_GAP = 4096
 const MOST_UPLOADS = 64
@@ -16,14 +16,19 @@ const VERTEX_SHADER = `
     uniform float viewportHeight;
     uniform float floorZ;
     uniform vec3 unseen;
-    uniform vec3 people[${MOST_PEOPLE}];
+    /** x, y and radius of each person. */
+    uniform highp sampler2D people;
+    uniform int peopleCount;
     in vec4 tint;
     out vec3 vColor;
 
     const vec4 OUTSIDE = vec4(0.0, 0.0, 2.0, 1.0);
 
     bool besidePerson() {
-        for (int i = 0; i < ${MOST_PEOPLE}; i++) if (distance(position.xy, people[i].xy) < people[i].z) return true;
+        for (int i = 0; i < peopleCount; i++) {
+            vec3 circle = texelFetch(people, ivec2(i, 0), 0).xyz;
+            if (distance(position.xy, circle.xy) < circle.z) return true;
+        }
         return false;
     }
 
@@ -68,18 +73,21 @@ const FRAGMENT_SHADER = `
  * @returns {object}
  *   `object` is the THREE.Points to add to a scene in the grid's frame.
  *   `update({first, count, positions, colors, total})` takes the worker's `room` message: the points of the first `total`
- *   slots are drawn, but none at NOWHERE_M. `clear()` removes every point. `count` is the number of slots held.
+ *   slots are drawn, but none at NOWHERE_M. The points stay where they are when positions is null. `clear()` removes
+ *   every point. `count` is the number of slots held.
  *   `place({floorZ, share, people})` sets the height of the floor, metres; the share of the points to draw, 1 or 0.5;
  *   and the circles `{x, y, radius}` in which nothing above the floor is drawn, metres, of which the first MOST_PEOPLE
  *   are taken. `setColor(color)` takes the CSS colour of points the camera has not seen.
  */
 export function createRoomLayer({ capacity = ROOM_CAPACITY } = {}) {
     const geometry = new THREE.BufferGeometry()
+    const circles = new THREE.DataTexture(new Float32Array(MOST_PEOPLE * 4), MOST_PEOPLE, 1, THREE.RGBAFormat, THREE.FloatType)
     const uniforms = {
         viewportHeight: { value: 1 },
         floorZ: { value: 0 },
         unseen: { value: new THREE.Color() },
-        people: { value: Array.from({ length: MOST_PEOPLE }, () => new THREE.Vector3()) },
+        people: { value: circles },
+        peopleCount: { value: 0 },
     }
     const material = new THREE.ShaderMaterial({ uniforms, vertexShader: VERTEX_SHADER, fragmentShader: FRAGMENT_SHADER, glslVersion: THREE.GLSL3 })
     const object = new THREE.Points(geometry, material)
@@ -90,11 +98,17 @@ export function createRoomLayer({ capacity = ROOM_CAPACITY } = {}) {
     let total = 0
     let share = 1
     let evenSlots = null
-    let changed = []
+    /** Slots changed in each attribute and not uploaded yet, as ranges `[first, end]`. */
+    const changed = { position: [], tint: [] }
+
+    function forgetChanged() {
+        changed.position = []
+        changed.tint = []
+    }
 
     object.onBeforeRender = (renderer) => {
         // The attributes are uploaded by now
-        changed = []
+        forgetChanged()
         renderer.getCurrentViewport(viewport)
         uniforms.viewportHeight.value = viewport.w
         material.uniformsNeedUpdate = true
@@ -117,10 +131,10 @@ export function createRoomLayer({ capacity = ROOM_CAPACITY } = {}) {
         geometry.setDrawRange(0, share < 1 ? Math.ceil(total / 2) : total)
     }
 
-    /** The changed slots as at most MOST_UPLOADS ranges `[first, end]`. */
-    function mergeChanged() {
+    /** Ranges of slots as at most MOST_UPLOADS, in order. */
+    function mergeRanges(ranges) {
         const merged = []
-        for (const [first, end] of changed.sort((a, b) => a[0] - b[0])) {
+        for (const [first, end] of ranges.sort((a, b) => a[0] - b[0])) {
             const last = merged.at(-1)
             if (last && first - last[1] <= UPLOAD_GAP) last[1] = Math.max(last[1], end)
             else merged.push([first, end])
@@ -129,10 +143,12 @@ export function createRoomLayer({ capacity = ROOM_CAPACITY } = {}) {
     }
 
     function upload() {
-        changed = mergeChanged()
-        for (const attribute of [geometry.attributes.position, geometry.attributes.tint]) {
+        for (const name of ['position', 'tint']) {
+            if (changed[name].length === 0) continue
+            const attribute = geometry.attributes[name]
+            changed[name] = mergeRanges(changed[name])
             attribute.clearUpdateRanges()
-            for (const [first, end] of changed) attribute.addUpdateRange(first * attribute.itemSize, (end - first) * attribute.itemSize)
+            for (const [first, end] of changed[name]) attribute.addUpdateRange(first * attribute.itemSize, (end - first) * attribute.itemSize)
             attribute.needsUpdate = true
         }
     }
@@ -145,24 +161,27 @@ export function createRoomLayer({ capacity = ROOM_CAPACITY } = {}) {
         update({ first, count, positions, colors, total: next }) {
             if (!geometry.attributes.position) allocate()
             const { position, tint } = geometry.attributes
-            position.array.set(positions, first * 3)
+            if (positions) {
+                position.array.set(positions, first * 3)
+                changed.position.push([first, first + count])
+            }
             tint.array.set(colors, first * 4)
-            changed.push([first, first + count])
+            changed.tint.push([first, first + count])
             total = next
         },
         clear() {
             total = 0
-            changed = []
+            forgetChanged()
         },
         place({ floorZ, share: nextShare, people }) {
             share = nextShare
             uniforms.floorZ.value = floorZ
-            uniforms.people.value.forEach((circle, k) => {
-                const person = people[k]
-                circle.set(person?.x ?? 0, person?.y ?? 0, person?.radius ?? 0)
-            })
+            const shown = people.slice(0, MOST_PEOPLE)
+            shown.forEach(({ x, y, radius }, k) => circles.image.data.set([x, y, radius], k * 4))
+            circles.needsUpdate = shown.length > 0
+            uniforms.peopleCount.value = shown.length
             fitRange()
-            if (changed.length > 0) upload()
+            upload()
         },
         setColor(color) {
             uniforms.unseen.value.set(color)

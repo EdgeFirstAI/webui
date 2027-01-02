@@ -24,9 +24,13 @@ const MOVES = [[0, 0], ...[0.1, 0.2, 0.3].flatMap((m) => [[m, 0], [-m, 0], [0, m
 const TURNS = [1, 2, 3].flatMap((degrees) => [[0, 0, degrees], [0, 0, -degrees]])
 const PLACES = [...MOVES, ...TURNS]
 
-function answerOf(request) {
+/** The result of a request, given to `act` first, in the request's transaction. */
+function answerOf(request, act = () => {}) {
     return new Promise((resolve, reject) => {
-        request.onsuccess = () => resolve(request.result)
+        request.onsuccess = () => {
+            act(request.result)
+            resolve(request.result)
+        }
         request.onerror = () => reject(request.error)
     })
 }
@@ -47,10 +51,11 @@ const textOf = (error) => [error?.name, error?.message].filter(Boolean).join(': 
  *   compare takes a scan as createRoomMap's compareMoved does. With the SCANS_COMPARED-th scan after the loading it
  *   gives the saved room, or deletes it when one of those scans has fewer than LEAST_POINTS points to compare, less than
  *   LEAST_MATCHED of the points compared match it, or more match it with the scans moved by one of MOVES or turned by one
- *   of TURNS. null otherwise.
+ *   of TURNS. null otherwise. A room that another page has saved since the loading is not deleted with the loaded one.
  *   save stores a createRoomMap, in place of the device's saved room, when the last one was SAVE_EVERY_MS ago or `now` is
- *   true, and gives whether it did. Nothing is saved until the saved room was given or dropped, or while another save is
- *   on its way. A save that fails leaves the saved room as it was, and is the last.
+ *   true, and gives whether it did or will. Nothing is saved until the saved room was given or dropped. While another save
+ *   is on its way only a save with `now` is taken: the room is stored, as it is then, when that one has ended. A save that
+ *   fails leaves the saved room as it was, and is the last.
  *   clear deletes the saved room, and gives up the one that is loaded or compared. moved does the same, but nothing
  *   before the loading has begun.
  *   Without storage nothing is given or saved. Failures are said on the console.
@@ -60,9 +65,11 @@ export function createRoomCache({ storage = () => globalThis.indexedDB, now = Da
     let database = null
     let stage = 'waiting'
     let saved = null
+    let loadedMs = null
     let compared = { scans: 0, points: 0, fewest: Infinity, matched: 0, moved: PLACES.map(() => 0) }
     let savedMs = null
     let saving = false
+    let next = null
     let failed = false
     let removeLater = false
 
@@ -79,14 +86,15 @@ export function createRoomCache({ storage = () => globalThis.indexedDB, now = Da
         return database
     }
 
-    /** Do one thing to the store and wait until it is kept. */
-    async function access(mode, act) {
+    /** Do one thing to the store, and `then` another with its result, and wait until both are kept. */
+    async function access(mode, act, then = () => {}) {
         const transaction = (await opened()).transaction(STORE, mode)
         const done = new Promise((resolve, reject) => {
             transaction.oncomplete = resolve
             transaction.onabort = () => reject(transaction.error)
         })
-        const [result] = await Promise.all([answerOf(act(transaction.objectStore(STORE))), done])
+        const store = transaction.objectStore(STORE)
+        const [result] = await Promise.all([answerOf(act(store), (answer) => then(answer, store)), done])
         return result
     }
 
@@ -103,6 +111,14 @@ export function createRoomCache({ storage = () => globalThis.indexedDB, now = Da
 
     function remove() {
         access('readwrite', (store) => store.delete(place.device)).catch(fail)
+    }
+
+    /** Delete the room that was loaded, unless another one is stored in its place. */
+    function removeLoaded() {
+        const { device } = place
+        access('readwrite', (store) => store.get(device), (record, store) => {
+            if (record?.savedMs === loadedMs) store.delete(device)
+        }).catch(fail)
     }
 
     function isUsable(record) {
@@ -123,6 +139,7 @@ export function createRoomCache({ storage = () => globalThis.indexedDB, now = Da
         try {
             record = await access('readonly', (store) => store.get(place.device))
             if (stage !== 'loading') return
+            loadedMs = record?.savedMs
             if (record && isUsable(record)) {
                 saved = createRoom({ saved: record })
                 stage = 'comparing'
@@ -131,14 +148,15 @@ export function createRoomCache({ storage = () => globalThis.indexedDB, now = Da
         } catch (error) {
             if (stage !== 'loading') return
             console.warn('The saved room cannot be used:', textOf(error))
-            record = error
+            if (!record) remove()
         }
         settle()
-        if (record) remove()
+        if (record) removeLoaded()
     }
 
     async function store(room) {
         saving = true
+        savedMs = now()
         try {
             const record = { ...place, format: FORMAT, savedMs, ...room.save() }
             await access('readwrite', (kept) => kept.put(record))
@@ -146,10 +164,14 @@ export function createRoomCache({ storage = () => globalThis.indexedDB, now = Da
             fail(error)
         }
         saving = false
+        const waiting = next
+        next = null
+        if (waiting && !failed) store(waiting)
     }
 
     function clear() {
         settle()
+        next = null
         if (place.device === null) removeLater = true
         else remove()
     }
@@ -181,15 +203,16 @@ export function createRoomCache({ storage = () => globalThis.indexedDB, now = Da
             settle()
             const matches = compared.fewest >= LEAST_POINTS && compared.matched >= LEAST_MATCHED * compared.points
             if (matches && compared.moved[0] === Math.max(...compared.moved)) return room
-            remove()
+            removeLoaded()
             return null
         },
         save(room, { now: atOnce = false } = {}) {
-            if (stage !== 'settled' || saving || failed) return false
+            if (stage !== 'settled' || failed) return false
             if (Object.values(place).some((part) => part === null)) return false
             if (!atOnce && Math.abs(now() - savedMs) < SAVE_EVERY_MS) return false
-            savedMs = now()
-            store(room)
+            if (saving && !atOnce) return false
+            if (saving) next = room
+            else store(room)
             return true
         },
         clear,

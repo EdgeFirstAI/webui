@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { advanceAlong, buildStrip, isNewRoute, solidLength } from '../../src/js/routeStrip.js'
+import { advanceAlong, buildStrip, isNewRoute, samePoints, solidLength } from '../../src/js/routeStrip.js'
 import { curveShift } from '../../src/js/ribbon.js'
 
 const close = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`)
@@ -35,6 +35,20 @@ test('buildStrip keeps the corners of a sharp turn within the width of the path'
     assert.ok(turn.positions.every(Number.isFinite))
 })
 
+test('buildStrip keeps each edge on one side of both segments where a path turns back on itself', () => {
+    const strip = buildStrip([{ x: 0, y: 0 }, { x: 5, y: 0 }, { x: 2, y: 0 }], 0.5)
+    assert.deepEqual([0, 2, 4, 6].map((i) => vertex(strip, i)), [[0, 0.25, 0], [5, 0.25, 0], [5, -0.25, 0], [2, -0.25, 0]])
+    assert.deepEqual([1, 3, 5, 7].map((i) => vertex(strip, i)), [[0, -0.25, 0], [5, -0.25, 0], [5, 0.25, 0], [2, 0.25, 0]])
+    assert.deepEqual([...strip.along], [0, 0, 5, 5, 5, 5, 8, 8])
+    assert.deepEqual([...strip.side], [1, -1, 1, -1, 1, -1, 1, -1])
+    assert.deepEqual([...strip.point], [0, 1, 1, 2])
+})
+
+test('buildStrip names the point of each pair of vertices', () => {
+    const strip = buildStrip([{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 1 }], 0.3)
+    assert.deepEqual([...strip.point], [0, 2, 3])
+})
+
 test('buildStrip measures along in metres from the start', () => {
     const { along } = buildStrip([{ x: 1, y: 1 }, { x: 4, y: 5 }, { x: 4, y: 7 }], 0.3)
     assert.deepEqual([...along], [0, 0, 5, 5, 7, 7])
@@ -58,6 +72,14 @@ test('buildStrip gives nothing for no points, one point and repeated points', ()
 test('buildStrip leaves out points repeated within a path', () => {
     const strip = buildStrip([{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 0 }], 0.3)
     assert.deepEqual([...strip.along], [0, 0, 1, 1])
+})
+
+test('samePoints compares two paths point by point', () => {
+    const plan = line(0, 2)
+    assert.equal(samePoints(plan, line(0, 2)), true)
+    assert.equal(samePoints(plan, line(0, 1.75)), false)
+    assert.equal(samePoints(plan, line(0, 2, 0.01)), false)
+    assert.equal(samePoints([], []), true)
 })
 
 test('a small change of the plan is not a new route', () => {
