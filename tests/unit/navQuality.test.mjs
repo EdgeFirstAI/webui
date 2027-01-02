@@ -130,6 +130,15 @@ test('it stops at the last level', () => {
     assert.equal(quality.level, 4)
 })
 
+test('at the last level every frame is drawn, however slow', () => {
+    const quality = createQuality({ screenDensity: () => 1 })
+    const { t } = display(quality, 0, 60000, { refreshMs: 1000 / 60, drawMs: 50 })
+    assert.equal(quality.level, QUALITY_LEVELS.length - 1)
+    let undrawn = 0
+    for (let at = t + 36; at < t + 30000; at += 36) if (!quality.frame(at)) undrawn++
+    assert.equal(undrawn, 0)
+})
+
 test('a hidden tab does not count, nor do the first seconds after it', () => {
     const { quality, t: start } = settled()
     let t = run(quality, start + 50, 1500, 50)

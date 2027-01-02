@@ -555,7 +555,7 @@ The scan stream is open only while the layout is shown and the page is visible. 
 | 3 | 1 | No | All |
 | 4 | 1 | No | Half |
 
-The page starts at level 0 and goes to the next level that looks different on the screen when frames take more than 33 ms on average for two seconds. It never goes back. The first 5 seconds after the layout is shown, or after the page becomes visible again, are not measured. When frames are 33 to 40 ms apart, seven frames are left undrawn: if they still come 1/30 s apart, that is the refresh interval of the display, and the limit becomes 1.1 times that interval until the layout or the page is hidden. `?quality=` holds a level.
+The page starts at level 0 and goes to the next level that looks different on the screen when frames take more than 33 ms on average for two seconds. It never goes back. The first 5 seconds after the layout is shown, or after the page becomes visible again, are not measured. At level 4 every frame is drawn. At the other levels, when frames are 33 to 40 ms apart, seven frames are left undrawn: if they still come 1/30 s apart, that is the refresh interval of the display, and the limit becomes 1.1 times that interval until the layout or the page is hidden. `?quality=` holds a level.
 
 Without WebGL 2, while the context is lost, or when a shader does not compile, the page shows the side by side layout with a note, and the saved layout stays 3D. The same happens, until the page is loaded again, when the 3D modules do not load, or when starting or drawing the view throws an error.
 

@@ -47,9 +47,9 @@ export function qualityParam(raw) {
  *   frame takes the time of each frame in ms and gives whether to draw it. When frames take over SLOW_FRAME_MS on
  *   average for two seconds the level goes to the next one that looks different on the screen; it never goes back.
  *   Before that, frames under LONGEST_TRIED_MS apart are tried without drawing for UNDRAWN_FRAMES of them. If they are
- *   1/30 s apart that is the display's own interval, and frames are slow above it by DISPLAY_MARGIN. A second or more
- *   without a frame starts the measurement again, and a call to pause also starts SETTLE_MS again. settings are those
- *   of the level, the density no higher than the screen's.
+ *   1/30 s apart that is the display's own interval, and frames are slow above it by DISPLAY_MARGIN. At the last
+ *   level every frame is drawn. A second or more without a frame starts the measurement again, and a call to pause also
+ *   starts SETTLE_MS again. settings are those of the level, the density no higher than the screen's.
  */
 export function createQuality({ screenDensity, pinned = null }) {
     let level = pinned ?? 0
@@ -90,7 +90,7 @@ export function createQuality({ screenDensity, pinned = null }) {
     }
 
     function frame(timeMs) {
-        if (pinned !== null) return true
+        if (pinned !== null || level === QUALITY_LEVELS.length - 1) return true
         startedMs ??= timeMs
         if (timeMs - startedMs < SETTLE_MS) return true
         if (timeMs - (undrawn ?? times).at(-1) >= PAUSE_MS) {
