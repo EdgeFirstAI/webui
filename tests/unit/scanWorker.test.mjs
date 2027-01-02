@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { createPeopleTrack } from '../../src/js/peopleTrack.js'
 import { createRoomCache } from '../../src/js/roomCache.js'
 import { createRoomLayer } from '../../src/js/roomLayer.js'
+import { NOWHERE_M } from '../../src/js/roomMap.js'
 import { createScanWorker } from '../../src/js/scanWorker.js'
 import { encodePointCloud2 } from '../../src/js/navCodec.js'
 import { createIndexedDb, settled } from './fixtures/indexedDb.mjs'
@@ -501,6 +502,11 @@ test('each close is answered', () => {
 })
 
 const WALL = { x: 3, y: 1.5, z: 0.21, vision_class: 255 }
+/** Returns 6 cm apart on a wall 6 m ahead, between two places to the left and two heights from the sensor, metres. */
+function wallBehind([right, left], [low, high]) {
+    const along = (from, to) => Array.from({ length: Math.round((to - from) / 0.06) + 1 }, (_, i) => from + i * 0.06)
+    return along(right, left).flatMap((y) => along(low, high).map((z) => ({ x: 6, y, z, vision_class: 255 })))
+}
 
 /** A worker whose people and floor are known, with a scan of `points` each 100 ms shown as it comes. */
 function makeRoom(settings = {}, { layout = 'fusion' } = {}) {
@@ -512,8 +518,8 @@ function makeRoom(settings = {}, { layout = 'fusion' } = {}) {
         drive(times, points = [WALL], extra = {}) {
             for (let i = 0; i < times; i++) {
                 ms += 100
-                made.worker({ type: 'message', buffer: cloud(ms % 1000, points, { layout }) })
-                made.view(ms % 1000, { poses: [made.pose(ms % 1000, base)], ...extra })
+                made.worker({ type: 'message', buffer: cloud(ms, points, { layout }) })
+                made.view(ms, { poses: [made.pose(ms, base)], ...extra })
             }
         },
         jump(metres) { base += metres },
@@ -684,6 +690,76 @@ for (const [name, pictureMs, colored, change] of [
         assert.equal(room.of('room').at(-1).colors[0], colored ? 150 : 0)
     })
 }
+
+test('what scans see past is emptied in the room the page has, and the page draws nothing there', () => {
+    const { drive, of, total } = makeRoom()
+    const beyond = wallBehind([2.71, 3.31], [0.13, 0.73])
+    const slots = 2 + beyond.length
+    const beside = { x: 3, y: -1.5, z: 0.21, vision_class: 255 }
+    drive(3, [beside, WALL])
+    assert.equal(total(), 2)
+    drive(4, beyond)
+    assert.equal(of('room').at(-1).positions[0], 6)
+    drive(1, beyond)
+    const emptied = of('room').at(-1)
+    assert.deepEqual([emptied.first, emptied.count, emptied.total], [1, 1, slots])
+    assert.deepEqual([...emptied.positions, ...emptied.colors], [NOWHERE_M, NOWHERE_M, NOWHERE_M, 0, 0, 0, 0])
+    assert.equal(of('roomCleared').length, 0)
+    drive(3, [{ ...WALL, x: 2.8 }])
+    const next = of('room').at(-1)
+    assert.deepEqual([next.first, next.count, next.total], [1, 1, slots])
+    assert.deepEqual([...next.positions], [...Float32Array.from([2.8, 1.5, 1.21])])
+})
+
+test('a person who stood where nobody labelled them is gone half a second after they left', () => {
+    const { drive, of } = makeRoom()
+    const person = unlabelled(0)
+    const behind = wallBehind([-0.5, 0.5], [-1.8, 1.5])
+    const held = () => {
+        const slots = []
+        for (const { first, count, positions } of of('room')) for (let i = 0; i < count; i++) slots[first + i] = positions.slice(i * 3, i * 3 + 3)
+        return slots.filter(([x]) => x < 4).length
+    }
+    drive(5, person)
+    assert.ok(held() > 100, `${held()}`)
+    drive(5, behind)
+    assert.equal(held(), 0)
+})
+
+test('the slots of people who passed are taken again, and an emptied slot is never sent with a colour', () => {
+    const { worker, drive, of, total } = makeRoom()
+    const room = { positions: [], colors: [] }
+    let taken = 0
+    const take = () => {
+        const messages = of('room').slice(taken)
+        taken += messages.length
+        for (const { first, count, positions, colors } of messages) {
+            for (let i = 0; i < count; i++) {
+                room.positions[first + i] = positions[i * 3]
+                room.colors[first + i] = [...colors.subarray(i * 4, i * 4 + 4)]
+            }
+        }
+        const emptied = room.positions.flatMap((x, slot) => (x === NOWHERE_M ? [slot] : []))
+        for (const slot of emptied) assert.deepEqual(room.colors[slot], [0, 0, 0, 0])
+        return emptied.length
+    }
+    const wall = wallBehind([-0.5, 0.5], [-1.8, 1.5])
+    drive(5, wall)
+    let most = 0
+    for (let pass = 0; pass < 40; pass++) {
+        const nearer = 1 - (pass % 7) * 0.05
+        const person = unlabelled(0).map((point) => ({ ...point, x: point.x * nearer, y: point.y * nearer, z: point.z * nearer }))
+        worker(pictureAt(of('scan').at(-1).stampMs - MS + 100))
+        drive(4, person)
+        take()
+        drive(6, wall)
+        const emptied = take()
+        assert.ok(emptied >= 200, `${emptied} in pass ${pass}`)
+        if (pass === 6) most = total()
+    }
+    assert.equal(total(), most)
+    assert.equal(of('roomCleared').length, 0)
+})
 
 /** Points in a row along y, 3 cm apart. */
 const row = (x, count, from = 0) => Array.from({ length: count }, (_, i) => ({ x, y: 1 + (from + i) * 0.03 + 0.01, z: 0.21, vision_class: 255 }))

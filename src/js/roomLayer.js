@@ -72,9 +72,9 @@ const FRAGMENT_SHADER = `
  * @param {{capacity?: number}} [options] Points it can hold.
  * @returns {object}
  *   `object` is the THREE.Points to add to a scene in the grid's frame.
- *   `update({first, count, positions, colors, total})` takes the worker's `room` message: `total` points are drawn. The
- *   points stay where they are when positions is null.
- *   `clear()` removes every point. `count` is the number of points held.
+ *   `update({first, count, positions, colors, total})` takes the worker's `room` message: the points of the first `total`
+ *   slots are drawn, but none at NOWHERE_M. The points stay where they are when positions is null. `clear()` removes
+ *   every point. `count` is the number of slots held.
  *   `place({floorZ, share, people})` sets the height of the floor, metres; the share of the points to draw, 1 or 0.5;
  *   and the circles `{x, y, radius}` in which nothing above the floor is drawn, metres, of which the first MOST_PEOPLE
  *   are taken. `setColor(color)` takes the CSS colour of points the camera has not seen.

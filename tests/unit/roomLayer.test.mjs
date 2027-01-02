@@ -3,6 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createRoomLayer } from '../../src/js/roomLayer.js'
+import { NOWHERE_M } from '../../src/js/roomMap.js'
 
 const PLACE = { floorZ: 0, share: 1, people: [] }
 const run = (first, count, total) => ({
@@ -91,3 +92,30 @@ test('a cleared layer draws nothing until there are points again', () => {
     layer.place(PLACE)
     assert.equal(layer.object.geometry.drawRange.count, 2)
 })
+
+test('the shader fades points out long before NOWHERE_M and leaves out those without light', () => {
+    const { vertexShader } = createRoomLayer({ capacity: 1 }).object.material
+    const [, clear] = vertexShader.match(/float far = pow\(clamp\(1\.0 - metres \/ (\d+\.\d+), 0\.0, 1\.0\), 0\.7\);/)
+    assert.ok(Number(clear) * 1000 < NOWHERE_M, `${clear} m`)
+    const [outside, skip, drawn] = ['gl_Position = OUTSIDE;', 'if (far <= 0.0 ||', 'gl_Position = projectionMatrix'].map((line) => vertexShader.indexOf(line))
+    assert.ok(outside >= 0 && outside < skip && skip < drawn)
+    assert.match(vertexShader.slice(skip, drawn), /^if \(far <= 0\.0 \|\|.*\) return;/)
+    assert.match(vertexShader, /OUTSIDE = vec4\(0\.0, 0\.0, 2\.0, 1\.0\)/)
+})
+
+for (const share of [1, 0.5]) {
+    test(`an emptied slot keeps its place among the others with ${share} of the points drawn`, () => {
+        const layer = createRoomLayer({ capacity: 10 })
+        layer.update(run(0, 6, 6))
+        layer.update({ first: 2, count: 1, positions: new Float32Array(3).fill(NOWHERE_M), colors: new Uint8Array(4), total: 6 })
+        layer.place({ ...PLACE, share })
+        const { attributes: { position }, index, drawRange } = layer.object.geometry
+        const slots = Array.from({ length: drawRange.count }, (_, i) => (index ? index.array[i] : i))
+        assert.deepEqual(slots, share === 1 ? [0, 1, 2, 3, 4, 5] : [0, 2, 4])
+        assert.deepEqual(slots.filter((slot) => position.array[slot * 3] === NOWHERE_M), [2])
+        layer.update(run(2, 1, 6))
+        layer.place({ ...PLACE, share })
+        assert.deepEqual([...position.array.slice(6, 9)], [2, 3, 4])
+        assert.equal(layer.object.geometry.drawRange.count, slots.length)
+    })
+}

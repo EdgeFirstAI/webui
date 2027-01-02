@@ -138,7 +138,7 @@ function placed({ positions, count }, pose) {
  *   and those from PERSON_FROM_M to PERSON_TO_M above the floor within the radius and BESIDE_PERSON_M of their centre,
  *   or any point with a class while `personClass` is null, while the frame is fixed to the floor and the floor's height
  *   is known. After the scan the page is sent `room` {frame, mapStamp, first, count, positions, colors, total} for each
- *   run of takeRuns, frame and mapStamp being the last ones of a view and total the points of the room the page has
+ *   run of takeRuns, frame and mapStamp being the last ones of a view and total the slots of the room the page has
  *   after that message. It is sent `roomCleared` {reason} when the room was emptied: `button` for `clearRoom`, a reason
  *   of createRoomWatch, after which scans from before its fromMs are not added, or `saved` when the saved room of the
  *   cache takes its place, which follows in `room` messages. The room is saved while scans are added to it, as often as
