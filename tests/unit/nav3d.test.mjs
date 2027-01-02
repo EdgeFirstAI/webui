@@ -244,3 +244,15 @@ test('nothing of the room is drawn around the people shown, where they are now',
     roomDrawn(draw, { settings: WITH_ROOM, displayMs: 9000 })
     assert.equal(peopleCount.value, 0)
 })
+
+test('people without a radius are not among those the room leaves space for', () => {
+    const { view, draw } = working()
+    draw()
+    view.updateRoom(roomOf(3))
+    const people = [null, 0.5, null].map((radius, k) => ({ id: k, x: k, y: 2, radius, held: false }))
+    view.showScan({ ...SCAN, labels: new Uint8Array([1]) }, [0, 0, 1], { people, surfaces: [] })
+    const [{ material }] = roomDrawn(draw, { settings: WITH_ROOM, moved: people.map(() => ({ x: 0, y: 0 })) })
+    const { people: circles, peopleCount } = material.uniforms
+    assert.equal(peopleCount.value, 1)
+    assert.deepEqual([...circles.value.image.data.slice(0, 3)], [1, 2, 0.5])
+})

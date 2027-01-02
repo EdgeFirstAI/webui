@@ -299,7 +299,7 @@ export function createNav3d(canvas, { quality, still = () => false, onWorking = 
     function updateRoom({ moved }, { floorZ }, settings) {
         room.object.visible = settings.layers.room && isFixedFrame(frameId) && room.count > 0
         if (!room.object.visible) return
-        const circles = scanShown ? found.map(({ x, y, radius }, k) => ({ x: x + moved[k].x, y: y + moved[k].y, radius: radius ?? 0 })) : []
+        const circles = scanShown ? found.map(({ x, y, radius }, k) => ({ x: x + moved[k].x, y: y + moved[k].y, radius })).filter(({ radius }) => radius > 0) : []
         room.place({ floorZ, share: quality.settings.roomShare, people: circles })
     }
 
