@@ -74,7 +74,7 @@ The WebSRV backend subscribes to Zenoh topics and bridges them to WebSocket endp
 | `routeStrip.js` | Strip of floor along a planned path, new-route detection and the length drawn solid in each planner state. Pure. |
 | `routeLayer.js` | `createRouteLayer()`: the animated planned path as Three.js meshes, from a strip, the planner's state and a clock. Independent of the view. |
 | `routeOverlay.js` | `createRouteOverlay()`: the route layer over the Navigation page's camera image, on a transparent WebGL canvas with a pinhole camera from the calibration. |
-| `layout3d.js` | `createLayout3d()`: the part of the Navigation page only its 3D layout uses. `navigation.js` imports it when the layout is first chosen; nothing else that `navigation.js` imports may import the 3D modules. |
+| `layout3d.js` | `createLayout3d()`: the part of the Navigation page only its 3D layout uses. `navigation.js` imports it when the layout is first shown; nothing else that `navigation.js` imports may import the 3D modules. |
 | `nav3d.js` | `createNav3d()`: the Navigation page's 3D view: scene, viewpoints and the floor point under a click. Draws with `floorLayer.js`, `robotLayer.js`, `routeLayer.js`, `pointLayer.js` and `glowPass.js`. |
 | `glowPass.js` | `createGlowPass()`: draws a scene in linear light with a glow around its bright parts. |
 | `scanWorker.js` | Web Worker with its own connection to `fusion/lidar` or `lidar/points`: decodes whole scans, keeps them by stamp, places the one to show in the grid's frame, finds the people in it and runs `roomMap.js`. No DOM or Three.js. |

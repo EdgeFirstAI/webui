@@ -466,7 +466,7 @@ flowchart LR
 | `sceneClock.js` | Display time without a video | No |
 | `scanPulse.js`, `poseTrail.js`, `navQuality.js`, `viewpoint.js`, `viewGestures.js`, `robotModel.js` | The wave through the scan, the trail, the drawing level, the viewpoint, pointer input and the robot model's format | No |
 
-`navigation.js` imports `layout3d.js` when the layout is first chosen; with another layout the page loads none of the modules in the table. The page's controls are bound before that.
+3D is the default layout. `?layout=` in the address goes before the saved layout, and the saved layout before the default. `navigation.js` imports `layout3d.js` when the layout is first shown; with another layout the page loads none of the modules in the table. The page's controls are bound before that.
 
 The path is drawn by `routeLayer.js` without the exaggerated curve of the path view. The scan and the trail are drawn by `pointLayer.js`, with points that add their light.
 

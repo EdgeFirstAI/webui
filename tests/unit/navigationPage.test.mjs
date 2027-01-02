@@ -109,12 +109,12 @@ async function changing(key, change, body) {
 const swap = (page) => page.get('navigation-button-swap').dispatch('click')
 const root = (page) => page.document.getElementById('navigation-root')
 
-test('the page loads the modules of its first layouts only', () => {
+test('the page itself imports none of the modules of the 3D layout', () => {
     assert.deepEqual([...modulesOf('navigation.js')].sort(), DEFAULT_MODULES)
 })
 
 test('the 3D view is made when its layout is chosen, and not before', async () => {
-    const page = await openPage()
+    const page = await openPage({ query: '&layout=split' })
     await page.run(500)
     assert.equal(page.debug.layout3d, null)
     assert.equal(page.workers.length, 0)
@@ -126,9 +126,40 @@ test('the 3D view is made when its layout is chosen, and not before', async () =
     assert.equal(page.shown(page.get('navigation-canvas-3d')), true)
 })
 
+const savedLayout = (layout) => ({ navigationSettings: JSON.stringify({ layout }) })
+const FIRST_LAYOUTS = [
+    ['no saved settings', {}, '3d'],
+    ['settings saved without a layout', { stored: { navigationSettings: '{"tab":"map"}' } }, '3d'],
+    ...['split', 'tabs', 'inset', '3d'].map((layout) => [`${layout} saved`, { stored: savedLayout(layout) }, layout]),
+    ...['split', 'tabs', 'inset'].map((layout) => [`${layout} in the address`, { query: `&layout=${layout}` }, layout]),
+    ['split saved and 3d in the address', { stored: savedLayout('split'), query: '&layout=3d' }, '3d'],
+    ['3d saved and tabs in the address', { stored: savedLayout('3d'), query: '&layout=tabs' }, 'tabs'],
+]
+
+for (const [name, options, layout] of FIRST_LAYOUTS) {
+    test(`with ${name} the page opens in the ${layout} layout`, async () => {
+        const page = await openPage(options)
+        if (layout === '3d') await page.loaded()
+        await page.run(200)
+        assert.equal(root(page).dataset.layout, layout)
+        assert.equal(page.get('navigation-select-layout').value, layout)
+        assert.equal(page.workers.length, layout === '3d' ? 1 : 0)
+        assert.equal(page.shown(page.get('navigation-note-3d')), false)
+    })
+}
+
+test('with no saved settings and no WebGL 2 the page opens side by side with a note', () => quietly(async () => {
+    const page = await openPage({ webgl: 'none' })
+    await page.loaded()
+    await page.run(200)
+    assert.equal(root(page).dataset.layout, 'split')
+    assert.equal(page.shown(page.get('navigation-canvas-map')), true)
+    assert.match(page.get('navigation-note-3d').textContent, /needs WebGL 2/)
+}))
+
 for (const scene of ['room', 'odometry-jump']) {
     test(`without the 3D layout the ${scene} scene starts no worker, shown or hidden`, async () => {
-        const page = await openPage({ query: `&scene=${scene}` })
+        const page = await openPage({ query: `&layout=split&scene=${scene}` })
         await page.run(4000)
         hide(page, true)
         await page.run(4000, { drawing: false })
@@ -391,7 +422,7 @@ for (const [name, leave, back] of ABSENCES) {
 }
 
 test('the clock of the video gets the stamps of the scans, until the layout is left', async () => {
-    const page = await openPage()
+    const page = await openPage({ query: '&layout=split' })
     const { source, transport } = page.debug
     const state = createNavState({ now: source.now })
     for (const key of STATE_KEYS) source.subscribe(key, (bytes) => state.ingest(key, bytes))
@@ -457,7 +488,7 @@ test('an answer that comes after the answer to a later reading of the radius is 
 
 test('the radius is read as the 3D view opens and never by the other layouts', async () => {
     const reads = (page) => page.requests.filter(({ path }) => path === '/api/config/fusion').length
-    const page = await openPage({ query: '&scene=pair' })
+    const page = await openPage({ query: '&layout=split&scene=pair' })
     await page.run(300)
     globalThis.window.dispatch('focus')
     await page.run(100)
@@ -692,7 +723,7 @@ test('a picture goes out before the view of the same frame, with the camera matr
 })
 
 test('no picture goes out once the place of the camera is more than 100 ms old', async () => {
-    const page = await openPage({ query: '&scene=room' })
+    const page = await openPage({ query: '&layout=split&scene=room' })
     const { state } = page.debug
     const { followTransforms } = state
     let newestMs = 0

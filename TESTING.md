@@ -195,7 +195,7 @@ Accept the self-signed certificate when prompted.
 
 ### Navigation Path Testing
 
-The Navigation page runs without a device on simulated data. Serve `src/` with any static file server and open `/navigation.html?source=mock`:
+The Navigation page runs without a device on simulated data. Serve `src/` with any static file server and open `/navigation.html?source=mock&layout=split`:
 
 ```bash
 cd src && python3 -m http.server 8000 --bind 127.0.0.1
@@ -232,7 +232,7 @@ Serve `src/` as above and open `/navigation.html?source=mock&layout=3d`. Repeat 
 9. Add `&quality=0` to `&quality=4`; the image gets coarser and from 3 on has no glow
 10. In the browser console, run `document.getElementById('navigation-canvas-3d').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()`; the side by side layout is shown with a note
 11. Turn on the system's reduced-motion setting; the wave, the pulses and the ring do not move
-12. Clear the site's stored data and open `/navigation.html?source=mock` with the browser's network view open; none of `layout3d.js`, `nav3d.js` and `scanWorker.js` is requested until 3D is chosen
+12. Clear the site's stored data and open `/navigation.html?source=mock`; the 3D layout is shown. Choose Side by side and open the same address again; side by side is shown, and with the browser's network view open none of `layout3d.js`, `nav3d.js` and `scanWorker.js` is requested until 3D is chosen. Add `&layout=3d`; the 3D layout is shown
 13. Block requests for `layout3d.js` in the browser's developer tools and open the 3D layout; the side by side layout is shown with a note, and Stop, Preview, Drive and Clear goal work
 14. With "Robot turning a corner", choose another layout for three seconds and then 3D again; the trail has no gap
 15. "Person beside a chair" and "Person in front of a wall": the person is a red surface with red points and a red ring on the floor; the chair and the wall stay teal. Turn on "Labels as published": there is no ring or surface, and the points behind and under the person turn red too
