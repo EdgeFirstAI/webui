@@ -20,6 +20,10 @@
     <script src="../js/serviceCache.js"></script>
     <script src="../js/configSave.js"></script>
     <script src="../js/status.js"></script>
+    <script type="module">
+        import { classRadiusError } from '../js/classRadius.js'
+        window.classRadiusError = classRadiusError
+    </script>
     <style>
         body {
             font-family: 'Roboto', sans-serif;
@@ -96,6 +100,30 @@
         .form-group select:focus {
             border-color: var(--brand-gold);
             outline: none;
+        }
+
+        .form-group.invalid input {
+            border-color: #ef4444;
+        }
+
+        .field-error {
+            color: #dc2626;
+            font-size: 14px;
+            margin-top: 6px;
+        }
+
+        [data-theme="dark"] .field-error {
+            color: var(--color-status-error);
+        }
+
+        @media (prefers-color-scheme: dark) {
+            [data-theme="auto"] .field-error {
+                color: var(--color-status-error);
+            }
+        }
+
+        .field-error:empty {
+            display: none;
         }
 
         .warning-banner {
@@ -256,7 +284,7 @@
                 </div>
             </details>
 
-            <details class="config-section">
+            <details id="late-fusion-vision" class="config-section">
                 <summary>Late fusion — vision</summary>
                 <div class="form-group">
                     <label for="VISION_MODEL_TOPIC">VISION_MODEL_TOPIC</label>
@@ -280,6 +308,14 @@
                     <label for="BACKGROUND_INDEX">BACKGROUND_INDEX</label>
                     <input type="text" id="BACKGROUND_INDEX" value="-1">
                     <div class="comment">-1 = last semantic channel; 0..N = explicit background class index.</div>
+                </div>
+                <div id="CLASS_RADIUS-group" class="form-group">
+                    <label for="CLASS_RADIUS">Class radius</label>
+                    <input type="text" id="CLASS_RADIUS" value="" placeholder="person=0.5" data-testid="fusion-class-radius" aria-describedby="CLASS_RADIUS-error">
+                    <div id="CLASS_RADIUS-error" class="field-error" data-testid="fusion-class-radius-error"></div>
+                    <div class="comment">Radius in metres around each detected object within which LiDAR points take its
+                        class. One label=metres per class, 0.1 to 3.0, separated by commas: person=0.5,chair=0.6. Classes
+                        not listed have no radius. Empty uses the default; none turns it off.</div>
                 </div>
             </details>
 
@@ -458,7 +494,7 @@
         const LATE_FUSION_KEYS = [
             'RUST_LOG', 'RADAR_PCD_TOPIC', 'LIDAR_PCD_TOPIC', 'RADAR_OUTPUT_TOPIC', 'LIDAR_OUTPUT_TOPIC',
             'BBOX3D_SRC', 'BBOX3D_TOPIC', 'VISION_MODEL_TOPIC', 'MODEL_INFO_TOPIC', 'INFO_TOPIC',
-            'MAX_MODEL_AGE', 'BACKGROUND_INDEX', 'MODEL'
+            'MAX_MODEL_AGE', 'BACKGROUND_INDEX', 'CLASS_RADIUS', 'MODEL'
         ];
 
         const ZENOH_KEYS = ['MODE', 'CONNECT', 'LISTEN', 'NO_MULTICAST_SCOUTING', 'TRACY'];
@@ -566,6 +602,14 @@
             banner.classList.toggle('visible', needsLidar && !lidarEnabled);
         }
 
+        /** Show why the class radius would be refused, if it would. Returns whether it is accepted. */
+        function checkClassRadius() {
+            const error = window.classRadiusError(fieldValue('CLASS_RADIUS'));
+            document.getElementById('CLASS_RADIUS-error').textContent = error;
+            document.getElementById('CLASS_RADIUS-group').classList.toggle('invalid', error !== '');
+            return error === '';
+        }
+
         function buildConfigData() {
             const configData = {};
             for (const key of LATE_FUSION_KEYS) {
@@ -600,6 +644,8 @@
                 });
             });
 
+            document.getElementById('CLASS_RADIUS').addEventListener('input', checkClassRadius);
+
             fetch('/api/config/fusion', {
                 method: 'GET',
                 headers: { 'Content-Type': 'application/json' }
@@ -618,6 +664,9 @@
                     updateModelSectionVisibility();
                     syncInputSourceSelect();
                     updateLidarWarning();
+                    if (!checkClassRadius()) {
+                        document.getElementById('late-fusion-vision').open = true;
+                    }
                 })
                 .catch(error => console.error('Error fetching configuration:', error));
 
@@ -626,6 +675,11 @@
             }
 
             document.getElementById('saveConfig').addEventListener('click', function () {
+                if (!checkClassRadius()) {
+                    document.getElementById('late-fusion-vision').open = true;
+                    document.getElementById('CLASS_RADIUS').focus();
+                    return;
+                }
                 const loadingOverlay = document.getElementById('loadingOverlay');
                 loadingOverlay.style.display = 'block';
                 saveServiceConfig('fusion', buildConfigData()).then(result => {

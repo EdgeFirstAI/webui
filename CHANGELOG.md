@@ -31,6 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The room in the 3D layout of the Navigation page comes back when the page is loaded again. It is saved in the browser every 10 s, when the page is hidden and when it is left, one room for each device, for up to a day. A saved room is used only for the same map and only when the first three scans match it; otherwise it is deleted. "Clear room" deletes the saved room too. Without browser storage the room starts empty, as before. The status of the simulated costmap says when its map began.
 
+- The Fusion settings page has a "Class radius" field. It sets the radius in metres around each detected object within which LiDAR points take its class, as comma-separated `label=metres`. Empty uses the default, `person=0.5`, and `none` turns it off. A value the fusion service would refuse is not saved, and the reason is shown under the field. It needs a fusion service with the `CLASS_RADIUS` setting.
+
 ### Changed
 
 - The Navigation page opens in the 3D layout when the browser has no saved layout for it. A layout that was saved, and one named with `?layout=`, are used as before; `?layout=split` opens the map beside the camera view. Without WebGL 2 the page shows side by side.

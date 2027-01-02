@@ -561,6 +561,8 @@ data-testid="<page>-<element>-<name>"
 **Fusion Configuration Page (`config/fusion.html`):**
 - `fusion-input-source` - Late fusion input preset (radar, LiDAR, both, custom)
 - `fusion-lidar-warning` - Banner when LiDAR fusion is selected but `lidarpub` is not enabled
+- `fusion-class-radius` - Class radius per label, in metres
+- `fusion-class-radius-error` - Why the entered class radius is refused; empty when it is accepted
 - `#saveConfig` - Save button (same as other config pages)
 
 Manual checks: load `/config/fusion` with fusion enabled; confirm GET fills
