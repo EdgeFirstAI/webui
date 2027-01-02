@@ -283,6 +283,7 @@ export function createLayout3d({
         },
         dispose() {
             stopTransforms()
+            window.removeEventListener('focus', readRadius)
             transport.castScans?.(null)
             hide()
             scanFeed.dispose()

@@ -164,7 +164,7 @@ const FAILURES = [
     }],
 ]
 
-test('the transforms are not followed after the 3D view failed', () => quietly(async () => {
+test('after the 3D view failed neither the transforms nor the radius are followed', () => quietly(async () => {
     const page = await open3d({ query: '&scene=robot' })
     await page.run(500)
     const { trail } = page.debug.layout3d.nav3d
@@ -175,6 +175,9 @@ test('the transforms are not followed after the 3D view failed', () => quietly(a
     }
     await page.run(1000)
     assert.equal(calls, 1)
+    const { length } = page.requests
+    globalThis.window.dispatch('focus')
+    assert.equal(page.requests.length, length)
 }))
 
 test('without new grids the poses waiting for the trail stay within bounds', async () => {

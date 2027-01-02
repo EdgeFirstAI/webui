@@ -254,6 +254,7 @@ export async function openPage({ query = '', stored = {}, webgl = 'fake', worker
     const listeners = new Element('window')
     const window = {
         addEventListener: (name, listener) => listeners.addEventListener(name, listener),
+        removeEventListener: (name, listener) => listeners.removeEventListener(name, listener),
         dispatch: (name) => listeners.dispatch(name),
         location, devicePixelRatio: 1, showToast() {}, matchMedia: () => ({ matches: false, addEventListener() {} }),
     }
