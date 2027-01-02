@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { castScan } from './mockCloud.js'
 import { createNav3d } from './nav3d.js'
-import { BASE_FRAME } from './navState.js'
+import { BASE_FRAME, STALE_MS } from './navState.js'
 import { createQuality, qualityParam } from './navQuality.js'
 import { createPeopleLayer } from './peopleLayer.js'
 import { DEFAULT_RADIUS_M, PERSON_LABEL, parseClassRadius } from './peopleLabels.js'
@@ -13,7 +13,7 @@ import { createScanFeed } from './scanFeed.js'
 import { createScanTopicWatch } from './scanTopic.js'
 import { createSceneClock } from './sceneClock.js'
 import { moduleAt } from './scenePose.js'
-import { DISCONTINUITY_MS, stampToMs } from './stamp.js'
+import { DISCONTINUITY_MS } from './stamp.js'
 import { createTfTracks } from './tfTracks.js'
 import { createViewGestures } from './viewGestures.js'
 
@@ -22,6 +22,8 @@ const ROBOT_MODEL_URL = '/models/robot.json'
 const FUSION_SETTINGS_PATH = '/api/config/fusion'
 /** Time between two drawn places of the module past which the poses received between them join the trail, ms. */
 const TRAIL_GAP_MS = 250
+/** Most poses kept for the trail until the display reaches them. */
+const MOST_WAITING = 1024
 
 async function fetchStatus(url) {
     try {
@@ -43,13 +45,15 @@ function settingText(value) {
  * @param {HTMLCanvasElement} options.canvas
  * @param {Iterable<HTMLButtonElement>} options.viewpointButtons Buttons with a VIEWPOINTS name in `data-viewpoint`.
  * @param {object} options.transport A live or simulated transport. A simulated one is made to publish scans.
- * @param {{subscribe: function(string, function(ArrayBuffer): void): function(): void}} options.source
+ * @param {{subscribe: function(string, function(ArrayBuffer): void): function(): void,
+ *   now: function(): number}} options.source
  * @param {{observe: function(string, number): void, forget: function(string): void,
  *   displayStampMs: function(): (number|null)}|null} options.video The camera's video, null without one.
  * @param {object} options.state A createNavState that already receives the messages of `source`.
  * @param {string|null} options.quality Text of the `quality` page parameter.
  * @param {function(): boolean} options.still Whether to draw without motion of its own.
  * @param {function(): void} options.onWorking Called when `working` changes.
+ * @param {function(Error): void} options.onFailed Called when the layout cannot go on.
  * @param {function({view: string, x: number, y: number, drawn: (object|null)}): void} options.onGoal Takes a click
  *   as goalFromClick does.
  * @returns {object}
@@ -59,10 +63,11 @@ function settingText(value) {
  *   canvas's size in CSS pixels. `reset(state)` starts again with another createNavState. `scanShown` is whether
  *   the last frame had a scan and `trailAvailable` whether the grid's frame allows a trail. The trail goes on while
  *   the layout is hidden. `overImage` is `{object, count}` with the people of the last frame, for createRouteOverlay's
- *   draw, null without a scan. `readRadius()` reads the radius of people from fusion's settings again. `nav3d`, `quality`, `scanFeed` and `view`, the last frame's floorAt, are the parts.
+ *   draw, null without a scan. `readRadius()` reads the radius of people from fusion's settings again. `dispose()`
+ *   ends the layout for good. `nav3d`, `quality`, `scanFeed` and `view`, what nav3d's last draw returned, are the parts.
  */
 export function createLayout3d({
-    canvas, viewpointButtons, transport, source, video, state, quality: qualityText, still, onWorking, onGoal,
+    canvas, viewpointButtons, transport, source, video, state, quality: qualityText, still, onWorking, onFailed, onGoal,
 }) {
     const quality = createQuality({ screenDensity: () => window.devicePixelRatio, pinned: qualityParam(qualityText) })
     const clock = createSceneClock()
@@ -78,6 +83,7 @@ export function createLayout3d({
     let colorsSet = null
     const people = createPeopleTrack()
     const overImage = createPeopleLayer({ order: { surface: -3, points: -2, ring: 1 }, overImage: true })
+    let scanArrivedMs = -Infinity
 
     transport.castScans?.(castScan)
 
@@ -98,7 +104,11 @@ export function createLayout3d({
             overImage.show(scan, found)
         },
         onPeople: people.push,
-        onArrived: (topic, stampMs) => video?.observe(topic, stampMs),
+        onArrived(topic, stampMs) {
+            scanArrivedMs = source.now()
+            video?.observe(topic, stampMs)
+        },
+        onFailed,
     })
 
     function follow(next) {
@@ -126,7 +136,7 @@ export function createLayout3d({
         if (floor.frameId === null) return
         const news = tracks.posesSince(floor.frameId, BASE_FRAME, poses.revision)
         poses.revision = news.revision
-        poses.waiting.push(...news.poses)
+        poses.waiting = [...poses.waiting, ...news.poses].slice(-MOST_WAITING)
     }
 
     function extendTrail(module, stampMs) {
@@ -155,7 +165,7 @@ export function createLayout3d({
         if (displayMs >= trailMs) extendTrail(module, displayMs)
     }
 
-    source.subscribe('tf', () => {
+    const stopTransforms = source.subscribe('tf', () => {
         if (scanFeed.shown) return
         takePoses()
         passPoses(Infinity, true)
@@ -232,15 +242,15 @@ export function createLayout3d({
             return videoMs
         },
         draw(viewModel, displayMs, timeMs, settings, colors) {
-            const { grid, floorZ, mapStampMs } = viewModel
-            const frameId = grid?.header.frameId ?? null
+            const { floorZ, mapStampMs } = viewModel
+            const frameId = viewModel.grid?.header.frameId ?? null
             const known = frameId !== null && displayMs !== null
-            const gridMs = grid ? stampToMs(grid.header.stamp.sec, grid.header.stamp.nanosec) : null
             const base = known ? tracks.poseAt(frameId, BASE_FRAME, displayMs) : null
             const place = {
-                module: moduleAt(viewModel, gridMs, displayMs, tracks, BASE_FRAME),
+                module: moduleAt(viewModel, displayMs, tracks, BASE_FRAME),
                 heightM: base ? base.p[2] - floorZ : null,
                 displayMs,
+                scanLive: source.now() - scanArrivedMs <= STALE_MS,
             }
             updateTrail(viewModel, place.module, displayMs)
             const drawing = !known || quality.frame(timeMs)
@@ -270,6 +280,13 @@ export function createLayout3d({
             if (!scanFeed.shown) return
             scanFeed.hide()
             scanFeed.show()
+        },
+        dispose() {
+            stopTransforms()
+            transport.castScans?.(null)
+            hide()
+            scanFeed.dispose()
+            nav3d.dispose()
         },
     }
 }

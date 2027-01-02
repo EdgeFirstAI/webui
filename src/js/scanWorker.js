@@ -73,22 +73,23 @@ function placed({ positions, count }, pose) {
  *   ignored. Times are header stamps in ms, lengths metres.
  *   `open` {url} connects to a point cloud topic in place of any connection before it.
  *   `message` {buffer} is one point cloud message, as from the connection.
- *   `view` {displayMs, frame, floorZ, poses} asks for the scan at a time in the grid's frame; floorZ is the height of
- *   the floor there, null when unknown, and poses are new samples `{stampMs, p, q}` of the scan's frame in the
- *   grid's frame.
+ *   `view` {displayMs, frame, scanFrame, floorZ, poses} asks for the scan at a time in the grid's frame, of those in
+ *   scanFrame; floorZ is the height of the floor there, null when unknown, and poses are new samples `{stampMs, p, q}`
+ *   of scanFrame in the grid's frame, and every one after either frame changed.
  *   `settings` keeps the fields it carries: `radius` of people, null for none; `personClass`, the `vision_class` of
  *   people, null for none; and `labelsAsPublished`, true to take the labels as they are. After a change of these the
  *   scan to show is sent again.
  *   `close` ends the connection and drops the scans.
- *   The page is sent `arrived` {stampMs, frameId} for each scan received, `scan` {stampMs, positions, count, labels}
- *   when the scan to show changes, x, y and z of each point in the grid's frame and its person's place in `people`
- *   plus 1, or 0; `people` {stampMs, people, surfaces} before the scan it belongs to, and for the scan after the shown
- *   one once its pose is known; and `state` {connected, packed, topicHasReflect} on each change of the connection.
+ *   The page is sent `arrived` {stampMs, frameId} for each scan received, `scan` {stampMs, frame, positions, count,
+ *   labels} when the scan to show changes, x, y and z of each point in the grid's frame `frame` and its person's place
+ *   in `people` plus 1, or 0; `people` {stampMs, frame, people, surfaces} before the scan it belongs to, and for the
+ *   scan after the shown one once its pose is known; and `state` {connected, packed, topicHasReflect} on each change of
+ *   the connection.
  *   people are `{id, x, y, radius, held}`: the centre in the grid's frame, and whether the person is kept without
  *   labels. radius is null when the labels are as published: when asked for, without a radius, without a floor height
  *   or when finding the people fails. surfaces are `{id, positions, indices}` from personSurface. A scan without
  *   people is sent no `people` when the newest sent at or before its stamp had none, except the first after a change of
- *   the grid's frame. `closed` answers each `close`: what comes after it is from after the close.
+ *   either frame. `closed` answers each `close`: what comes after it is from after the close.
  *   The scan to show is the newest at or before the display time that has a pose no more than CARRY_MS from a
  *   sample; in a frame that moves with the robot any pose will do.
  */
@@ -103,6 +104,7 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
     let socket = null
     let frame = null
     let floorZ = null
+    let scanFrame = null
     let shown = null
     let followed = { stampMs: -Infinity, known: [] }
     /** How many people the page was sent for each scan. */
@@ -124,7 +126,7 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
             const { stampMs, frameId } = readHeader(buffer)
             post({ type: 'arrived', stampMs, frameId })
             const cloud = parsePointCloud2(buffer)
-            scans.push(stampMs, decodePoints(cloud))
+            scans.push(stampMs, { ...decodePoints(cloud), frameId })
             setState({ topicHasReflect: 'reflect' in cloud.fieldMap })
             warned = false
         } catch (error) {
@@ -186,6 +188,7 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
         post({
             type: 'people',
             stampMs,
+            frame,
             people: people.map(({ id, x, y, held }) => ({ id, x, y, radius, held })),
             surfaces,
         }, surfaces.flatMap(({ positions, indices }) => [positions.buffer, indices.buffer]))
@@ -210,7 +213,7 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
     function followUpTo(stampMs) {
         for (const entry of scans.entries) {
             if (entry.stampMs >= stampMs) return
-            if (entry.value.placed || entry.stampMs <= followed.stampMs || stampMs - entry.stampMs > HOLD_MS) continue
+            if (entry.value.frameId !== scanFrame || entry.value.placed || entry.stampMs <= followed.stampMs || stampMs - entry.stampMs > HOLD_MS) continue
             const pose = poseOf(entry.stampMs)
             if (pose) place(entry, pose)
         }
@@ -220,7 +223,7 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
         const { entries } = scans
         for (let i = entries.length - 1; i >= 0; i--) {
             const { stampMs, value } = entries[i]
-            if (stampMs > displayMs) continue
+            if (stampMs > displayMs || value.frameId !== scanFrame) continue
             if (stampMs === shown) return
             const pose = poseOf(stampMs)
             if (!pose) continue
@@ -228,13 +231,13 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
             const { positions, labels } = place(entries[i], pose)
             shown = stampMs
             scans.dropBefore(stampMs)
-            post({ type: 'scan', stampMs, positions, count: value.count, labels }, [positions.buffer, labels.buffer])
+            post({ type: 'scan', stampMs, frame, positions, count: value.count, labels }, [positions.buffer, labels.buffer])
             return
         }
     }
 
     function prepareNext() {
-        const next = scans.entries.find(({ stampMs }) => stampMs > shown)
+        const next = scans.entries.find(({ stampMs, value }) => stampMs > shown && value.frameId === scanFrame)
         if (shown === null || !next || next.value.placed) return
         const pose = poseOf(next.stampMs)
         if (pose && !(isFixedFrame(frame) && pose.pastMs > 0)) place(next, pose)
@@ -258,8 +261,9 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
             receive(buffer)
         },
         view(view) {
-            if (view.frame !== frame) {
+            if (view.frame !== frame || view.scanFrame !== scanFrame) {
                 frame = view.frame
+                scanFrame = view.scanFrame
                 poses.clear()
                 peopleUnknown ||= peopleSent.size > 0
                 peopleSent.clear()

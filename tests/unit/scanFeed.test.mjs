@@ -14,7 +14,7 @@ function make({ mock = false } = {}) {
     let chooseTopic = null
     const feed = createScanFeed({
         createWorker() {
-            const worker = { posted: [], transfers: [], postMessage(m, t) { this.posted.push(m); this.transfers.push(t) } }
+            const worker = { posted: [], transfers: [], postMessage(m, t) { this.posted.push(m); this.transfers.push(t) }, terminate() { this.ended = true } }
             workers.push(worker)
             return worker
         },
@@ -31,6 +31,7 @@ function make({ mock = false } = {}) {
         onScan: (scan) => events.push(['scan', scan.stampMs]),
         onPeople: ({ stampMs, people }) => events.push(['people', stampMs, people.length]),
         onArrived: (topic, stampMs) => events.push(['arrived', topic, stampMs]),
+        onFailed: (error) => events.push(['failed', error.message]),
     })
     const say = (data) => workers[0].onmessage({ data })
     const posted = (type) => workers.flatMap((w) => w.posted).filter((m) => m.type === type)
@@ -88,14 +89,15 @@ test('messages from before the view was hidden are ignored after it shows again'
             feed.show()
         }
         events.length = 0
-        say({ type: 'people', stampMs: 5, people: [{ id: 1 }], surfaces: [] })
+        feed.view({ displayMs: 5, frame: 'odom', floorZ: 0, mapStampMs: null }, createTfTracks())
+        say({ type: 'people', stampMs: 5, frame: 'odom', people: [{ id: 1 }], surfaces: [] })
         say({ type: 'closed' })
         say({ type: 'arrived', stampMs: 5, frameId: 'lidar' })
-        say({ type: 'scan', stampMs: 5, positions: new Float32Array(3), count: 1 })
+        say({ type: 'scan', stampMs: 5, frame: 'odom', positions: new Float32Array(3), count: 1 })
         assert.deepEqual(events, [])
         assert.equal(feed.newestMs, null)
         say({ type: 'closed' })
-        say({ type: 'scan', stampMs: 6, positions: new Float32Array(3), count: 1 })
+        say({ type: 'scan', stampMs: 6, frame: 'odom', positions: new Float32Array(3), count: 1 })
         assert.deepEqual(events, [['scan', 6]])
     }
 })
@@ -128,12 +130,51 @@ test('each view carries the pose samples not sent before, once the scan frame is
     view(1100)
     assert.deepEqual(posted('view').map((v) => v.poses.map((p) => p.stampMs)), [[], [1000], [], [1100]])
     assert.deepEqual(posted('view')[1], {
-        type: 'view', displayMs: 1010, frame: 'odom', floorZ: 0, mapStamp: 7,
+        type: 'view', displayMs: 1010, frame: 'odom', scanFrame: 'lidar', floorZ: 0, mapStamp: 7,
         poses: [{ stampMs: 1000, p: [1, 0, 1], q: [0, 0, 0, 1] }],
     })
     view(1110, 'base_link')
     view(1120)
     assert.deepEqual(posted('view').at(-1).poses.map((p) => p.stampMs), [1000, 1100])
+})
+
+test('a scan placed in another frame than the one asked for is ignored', () => {
+    const { feed, say, events } = make()
+    const scan = (stampMs, frame) => say({ type: 'scan', stampMs, frame, positions: new Float32Array(3), count: 1 })
+    const view = (frame) => feed.view({ displayMs: 5, frame, floorZ: 0, mapStampMs: null }, createTfTracks())
+    feed.show()
+    view('odom')
+    scan(1, 'odom')
+    view('map')
+    scan(2, 'odom')
+    scan(3, 'map')
+    assert.deepEqual(events, [['scan', 1], ['scan', 3]])
+})
+
+test('a worker that fails before it answers is reported, and one that fails later is not', () => {
+    const { error } = console
+    console.error = () => {}
+    try {
+        const { feed, workers, say, events } = make()
+        feed.show()
+        workers[0].onerror({})
+        assert.deepEqual(events, [['failed', 'the LiDAR worker did not load']])
+        say({ type: 'state', connected: true })
+        workers[0].onerror({ message: 'one message' })
+        assert.equal(events.length, 1)
+    } finally {
+        console.error = error
+    }
+})
+
+test('dispose closes the stream and ends the worker', () => {
+    const { feed, workers, posted } = make()
+    feed.dispose()
+    feed.show()
+    feed.dispose()
+    assert.equal(posted('close').length, 1)
+    assert.equal(workers[0].ended, true)
+    assert.equal(feed.shown, false)
 })
 
 test('new tracks send every sample again', () => {
@@ -185,10 +226,13 @@ test('a worker that cannot be made leaves the feed closed', () => {
 test('the people of a scan are passed on while the view shows', () => {
     const { feed, say, events } = make()
     feed.show()
-    say({ type: 'people', stampMs: 5, people: [{ id: 1 }], surfaces: [] })
+    feed.view({ displayMs: 5, frame: 'odom', floorZ: 0, mapStampMs: null }, createTfTracks())
+    say({ type: 'people', stampMs: 5, frame: 'odom', people: [{ id: 1 }], surfaces: [] })
+    assert.deepEqual(events.at(-1), ['people', 5, 1])
+    say({ type: 'people', stampMs: 6, frame: 'map', people: [{ id: 1 }], surfaces: [] })
     assert.deepEqual(events.at(-1), ['people', 5, 1])
     feed.hide()
     const { length } = events
-    say({ type: 'people', stampMs: 6, people: [], surfaces: [] })
+    say({ type: 'people', stampMs: 6, frame: 'odom', people: [], surfaces: [] })
     assert.equal(events.length, length)
 })

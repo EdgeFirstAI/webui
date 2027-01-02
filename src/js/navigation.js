@@ -207,6 +207,7 @@ async function start3d() {
             quality: params.get('quality'),
             still: () => reducedMotion.matches,
             onWorking: applyLayout,
+            onFailed: stop3d,
             onGoal: setGoal,
         })
         layout3d.resize(sceneCanvas.clientWidth, sceneCanvas.clientHeight)
@@ -224,7 +225,7 @@ function stop3d(error) {
     layout3d = null
     layout3dState = 'failed'
     applyLayout()
-    stopped?.hide()
+    stopped?.dispose()
 }
 
 function shownLayout() {

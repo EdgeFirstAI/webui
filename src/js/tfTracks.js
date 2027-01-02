@@ -8,6 +8,8 @@ const poseOf = ({ x, y, z }, r) => {
     return { p: [x, y, z], q: [r.x / length, r.y / length, r.z / length, r.w / length] }
 }
 
+const samePose = (a, b) => a.p.every((v, i) => v === b.p[i]) && a.q.every((v, i) => v === b.q[i])
+
 /**
  * Transforms between frames, each kept by stamp.
  * @returns {{setStatic: function(string, string, object, object): void,
@@ -21,7 +23,8 @@ const poseOf = ({ x, y, z }, r) => {
  *   the frames are not connected, or a transform between them has no sample yet or its newest is more than
  *   TF_HOLD_MS older. posesSince(target, source, revision, stampMs) gives the pose at each stamp at which a
  *   transform between the frames got a sample after `revision`, oldest first, and the revision to pass next time;
- *   0 asks for every one. Frames joined by static transforms only give their pose at `stampMs`.
+ *   0 asks for every one, and so does a revision from before a transform between the frames was new or a static one
+ *   changed. Frames joined by static transforms only give their pose at `stampMs`.
  */
 export function createTfTracks() {
     const edges = new Map()
@@ -32,7 +35,7 @@ export function createTfTracks() {
     function edgeOf(parent, child) {
         const key = JSON.stringify([parent, child])
         if (!edges.has(key)) {
-            const edge = { fixed: null, track: null }
+            const edge = { fixed: null, track: null, changed: ++revision }
             edges.set(key, edge)
             for (const [from, to, inverse] of [[child, parent, false], [parent, child, true]]) {
                 if (!links.has(from)) links.set(from, [])
@@ -79,10 +82,12 @@ export function createTfTracks() {
 
     function posesSince(target, source, since, stampMs = null) {
         const stamps = new Set()
-        const tracks = (pathOf(target, source) ?? []).flatMap(({ edge }) => edge.track ?? [])
+        const path = pathOf(target, source) ?? []
+        const tracks = path.flatMap(({ edge }) => edge.track ?? [])
+        const all = path.some(({ edge }) => edge.changed > since)
         for (const { entries } of tracks) {
             for (let i = entries.length - 1; i >= 0; i--) {
-                if (entries[i].value.revision > since) stamps.add(entries[i].stampMs)
+                if (all || entries[i].value.revision > since) stamps.add(entries[i].stampMs)
             }
         }
         if (tracks.length === 0 && stampMs !== null) stamps.add(stampMs)
@@ -96,7 +101,11 @@ export function createTfTracks() {
 
     return {
         setStatic(parent, child, translation, rotation) {
-            edgeOf(parent, child).fixed = poseOf(translation, rotation)
+            const edge = edgeOf(parent, child)
+            const pose = poseOf(translation, rotation)
+            if (edge.fixed && samePose(edge.fixed, pose)) return
+            edge.fixed = pose
+            edge.changed = ++revision
         },
         push(parent, child, stampMs, translation, rotation) {
             const edge = edgeOf(parent, child)

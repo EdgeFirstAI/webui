@@ -69,9 +69,10 @@ export function checkGoalClick(point, { settings, gridInfoFrame, pose, view = 'm
  * The goal a click on a view asks for.
  * @param {{view: ('map'|'path'|'scene'), x: number, y: number,
  *   drawn: ({toWorld: function(number, number): {x: number, y: number}}|
- *   {floorAt: function(number, number): ({x: number, y: number}|null)}|null)}} click Canvas position in the units
+ *   {floorAt: function(number, number): ({x: number, y: number}|null), module?: (object|null)}|null)}} click Canvas position in the units
  *   the view was drawn in; drawn is what drawMap (view 'map'), drawPath (view 'path') or the 3D view's
- *   draw (view 'scene') returned for that view.
+ *   draw (view 'scene') returned for that view. Its module, when it has one, is the pose the click is checked from
+ *   in place of the view model's.
  * @param {{viewModel: (object|null), settings: object}} context The view model the view was drawn from; settings as
  *   for viewWedge.
  * @returns {{ok: true, goal: {frameId: string, x: number, y: number}}|{ok: false, reason: string}} goal is the
@@ -83,7 +84,7 @@ export function goalFromClick({ view, x, y, drawn }, { viewModel, settings }) {
     const check = checkGoalClick(point, {
         settings,
         gridInfoFrame: viewModel?.gridInfoFrame ?? null,
-        pose: viewModel?.module ?? null,
+        pose: (drawn?.module === undefined ? viewModel?.module : drawn.module) ?? null,
         view,
         camera: drawn !== null,
     })

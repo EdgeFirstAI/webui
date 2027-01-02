@@ -467,7 +467,8 @@ The path is drawn by `routeLayer.js` without the exaggerated curve of the path v
 
 - The display time is the stamp of the video frame on screen. While the layout is shown the playout clock also observes the scan topic. Without a video, and on simulated data, `sceneClock.js` follows the newest grid smoothly, at least 100 ms behind the newest scan.
 - Poses are interpolated between samples. Past the newest one a pose carries on at its last speed for 100 ms and is then held.
-- In a frame fixed to the floor a scan is shown only with a pose for its stamp. A scan more than 500 ms from the display time is not drawn.
+- The module is drawn at the `costmap/pose` of the grid, moved as the transforms moved since. Without one, or while the map is stale, it is drawn where the transforms have it. A click on the floor is checked from the pose drawn.
+- In a frame fixed to the floor a scan is shown only with a pose for its stamp. A scan more than 500 ms from the display time is not drawn, and none is when no scan has arrived for 1 s.
 - In a frame that moves with the robot there is no trail and its control is disabled. The trail is cleared when the frame or the map's start stamp changes and when the pose jumps more than 1 m between two messages. It goes on while another layout is shown or the page is hidden, and starts when the 3D layout is first shown.
 
 ### People

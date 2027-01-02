@@ -43,7 +43,8 @@ const SCAN_LIGHT = `
 
     vec3 lit(vec3 color, vec3 place) {
         float behind = pulseReached - distance(place, pulseFrom);
-        float front = exp(-pow(behind / 0.35, 2.0));
+        float ahead = behind / 0.35;
+        float front = exp(-ahead * ahead);
         float after = step(0.0, behind) * exp(-max(behind, 0.0) / 1.6);
         float near = clamp(1.25 - distance(place, centre) / 14.0, 0.0, 1.0);
         return (color * (0.5 + 0.8 * after) + pulseColor * 2.6 * front) * near * gain;
@@ -68,7 +69,10 @@ const GOAL_FRAGMENT_SHADER = `
 
     const float RADIUS = ${GOAL_RADIUS_M.toFixed(2)};
 
-    float line(float offset, float width) { return exp(-pow(offset / width, 2.0)); }
+    float line(float offset, float width) {
+        float share = offset / width;
+        return exp(-share * share);
+    }
 
     void main() {
         float d = length(fromCentre);
@@ -154,15 +158,16 @@ function createRenderer(canvas) {
  *   sensor's position `[x, y, z]`, metres in the grid's frame, and the people createPeopleLayer shows. A point with a
  *   label is drawn with its person only.
  *   `draw(viewModel, place, settings, colors, seconds)` draws a view model of navState. place is `{module, heightM,
- *   displayMs, moved}`: the module's place, metres and radians in the grid's frame or null, its height above the
- *   floor or null, the display time, ms, and how far each person of the scan has moved, metres; a scan more than
- *   SCAN_HOLD_MS from that time is not drawn. settings are the
+ *   displayMs, scanLive, moved}`: the module's place, metres and radians in the grid's frame or null, its height above
+ *   the floor or null, the display time, ms, whether scans are arriving, and how far each person of the scan has moved,
+ *   metres; a scan is not drawn when none are arriving, nor more than SCAN_HOLD_MS from the display time. settings are the
  *   page's view settings, colors CSS colours by name, and seconds an animation clock that never goes back. Returns
- *   `{floorAt(x, y)}`, the floor point under a place on the canvas in CSS pixels or null, or null when nothing was
- *   drawn.
+ *   `{floorAt(x, y), module}`, the floor point under a place on the canvas in CSS pixels or null and the module's
+ *   place, or null when nothing was drawn.
  *   `setModel(model)` takes a robot model from readRobotModel.
  *   `scanShown` is whether the last draw had a scan.
- *   `forgetScan()` removes the scan and its people. `reset()` forgets the scan, the trail and the routes.
+ *   `forgetScan()` removes the scan and its people. `reset()` forgets the scan, the trail and the routes. `dispose()`
+ *   gives up the canvas's WebGL context for good.
  */
 export function createNav3d(canvas, { quality, still = () => false, onWorking = () => {} }) {
     const renderer = createRenderer(canvas)
@@ -271,7 +276,7 @@ export function createNav3d(canvas, { quality, still = () => false, onWorking = 
     }
 
     function updateScan(place, settings, seconds) {
-        scanShown = scan !== null && place.displayMs !== null && Math.abs(place.displayMs - scan.stampMs) <= SCAN_HOLD_MS
+        scanShown = scan !== null && place.scanLive && place.displayMs !== null && Math.abs(place.displayMs - scan.stampMs) <= SCAN_HOLD_MS
         scanPoints.object.visible = scanShown
         people.object.visible = scanShown
         const wave = settings.layers.pulse && !still() ? pulse.at(seconds) : null
@@ -350,7 +355,7 @@ export function createNav3d(canvas, { quality, still = () => false, onWorking = 
         aim(centre, floorZ, seconds)
         glow.render(scene, eye, { glow: glowing })
         if (!grid) return null
-        return { floorAt: (x, y) => floorUnder(eye, size, floorZ, x, y) }
+        return { floorAt: (x, y) => floorUnder(eye, size, floorZ, x, y), module: place.module }
     }
 
     return {
@@ -378,5 +383,10 @@ export function createNav3d(canvas, { quality, still = () => false, onWorking = 
         setModel: (model) => robot.setModel(model),
         forgetScan,
         reset,
+        dispose() {
+            working = false
+            renderer?.dispose()
+            renderer?.forceContextLoss()
+        },
     }
 }

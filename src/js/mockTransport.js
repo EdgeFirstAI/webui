@@ -92,10 +92,11 @@ export function createMockTransport({
         const messages = world.step()
         clockMs += STEP_MS
         displayStampMs = world.stampMs
-        for (const { key, message } of messages) {
+        for (const entry of messages) {
+            const { key } = entry
             const listeners = subscribers.get(key)
             if (!listeners || listeners.size === 0) continue
-            const bytes = CODECS[key].encode(message).slice().buffer
+            const bytes = CODECS[key].encode(entry.message).slice().buffer
             for (const onBytes of [...listeners]) onBytes(bytes)
         }
     }

@@ -8,11 +8,9 @@ import { CURVE_ADDED_MAX_M, CURVE_GAIN, RIBBON_WIDTH_M, imageFit, rememberedTest
 import { NEAR_PLANE_M, pinholeProjectionMatrix } from './projection.js'
 import { cleanPath, curveShift } from './ribbon.js'
 import { createRouteLayer } from './routeLayer.js'
-import { buildStrip } from './routeStrip.js'
+import { buildStrip, samePoints } from './routeStrip.js'
 
 const FAR_PLANE_M = 1000
-
-const samePoints = (a, b) => a.length === b.length && a.every((p, i) => p.x === b[i].x && p.y === b[i].y)
 
 /**
  * The strip drawn over the camera for a view model's plan: RIBBON_WIDTH_M wide, on the floor, curved as drawPath

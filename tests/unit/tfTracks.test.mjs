@@ -76,6 +76,25 @@ test('samples of a transform outside the path are not given', () => {
     assert.deepEqual(tracks.posesSince('odom', 'lidar', revision).poses, [])
 })
 
+test('a static transform that is new or changes gives every sample again, and a repeated one does not', () => {
+    const tracks = createTfTracks()
+    tracks.push('odom', 'base_link', 1000, at(0, 0, 1), turned(0))
+    tracks.push('odom', 'base_link', 1100, at(0.2, 0, 1), turned(0))
+    let { revision, poses } = tracks.posesSince('odom', 'lidar', 0)
+    assert.deepEqual(poses, [])
+    const next = () => {
+        ({ revision, poses } = tracks.posesSince('odom', 'lidar', revision))
+        return poses.map((s) => s.p[0])
+    }
+    tracks.setStatic('base_link', 'lidar', at(0.1, 0, 0.2), turned(0))
+    assert.equal(next().length, 2)
+    tracks.setStatic('base_link', 'lidar', at(0.1, 0, 0.2), turned(0))
+    assert.deepEqual(next(), [])
+    tracks.setStatic('base_link', 'lidar', at(0.5, 0, 0.2), turned(0))
+    near(next()[0], 0.5)
+    near(poses[1].p[0], 0.7)
+})
+
 test('a path of static transforms gives its pose at the stamp asked for', () => {
     const tracks = robotTracks()
     const { poses } = tracks.posesSince('base_link', 'lidar', 0, 5000)
