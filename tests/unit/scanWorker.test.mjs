@@ -918,6 +918,51 @@ test('a new map seen while the display is still before a step back of the clock 
     assert.equal(of('room').at(-1)?.total, 1)
 })
 
+for (const [name, stepsBack] of [['', false], [', also on a clock that went back earlier', true]]) {
+    test(`scans from before a jump that come more than two seconds late are not added${name}`, () => {
+        const { worker, view, pose, of, drive, total } = makeRoom()
+        const scan = (ms) => worker({ type: 'message', buffer: cloud(ms, [WALL]) })
+        if (stepsBack) {
+            scan(9000)
+            view(9000, { poses: [pose(9000, 0)] })
+        }
+        drive(4)
+        const before = of('room').length
+        for (let ms = 500; ms <= 2500; ms += 100) view(ms, { poses: [pose(ms, 0)] })
+        view(2600, { poses: [pose(2600, 5)] })
+        assert.deepEqual(of('roomCleared').map(({ reason }) => reason).at(-1), 'poseJump')
+        for (let ms = 500; ms <= 2500; ms += 100) scan(ms)
+        view(2600)
+        assert.equal(of('room').length, before)
+        for (const ms of [2700, 2800, 2900]) {
+            scan(ms)
+            view(ms, { poses: [pose(ms, 5)] })
+        }
+        assert.equal(total(), 1)
+    })
+}
+
+test('a new frame seen while the display is still before a step back of the clock does not hold back the room', () => {
+    const { worker, view, pose, of } = makePeople()
+    const scan = (ms) => worker({ type: 'message', buffer: cloud(ms, [WALL]) })
+    scan(3900)
+    view(3900, { poses: [pose(3900, 0)] })
+    scan(100)
+    view(3950, { frame: 'map' })
+    for (const ms of [200, 300, 400]) {
+        scan(ms)
+        view(ms, { frame: 'map', poses: [pose(ms, 0)] })
+    }
+    assert.equal(of('room').at(-1)?.total, 1)
+})
+
+test('the room carries the last start of the map that was known', () => {
+    const { drive, of } = makeRoom()
+    drive(3, [WALL], { mapStamp: 7 })
+    drive(3, [{ ...WALL, y: -1 }], { mapStamp: null })
+    assert.deepEqual(of('room').map(({ mapStamp }) => mapStamp), [7, 7])
+})
+
 test('without memory for the room the scans are shown and one message says so', () => {
     const { error } = console
     const errors = []

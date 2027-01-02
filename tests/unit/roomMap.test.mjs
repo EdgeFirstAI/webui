@@ -176,6 +176,16 @@ test('a run has the places of its points when one of them is new', () => {
     assert.deepEqual([...positions.slice(6)], [...Float32Array.from([3.01, 0.11, 1.01])])
 })
 
+test('a new point that is coloured before it is given has its place', () => {
+    const room = createRoomMap({ capacity: 400, waiting: 400 })
+    addTimes(room, 3, [WALL])
+    addTimes(room, 1, [WALL], {}, picture([90, 90, 90]))
+    const [{ count, positions, colors }] = room.takeRuns()
+    assert.equal(count, 1)
+    assert.deepEqual([...positions], [...Float32Array.from(WALL)])
+    assert.deepEqual([...colors.slice(0, 3)], [90, 90, 90])
+})
+
 test('a room holds 1.2 million points', () => {
     const room = createRoomMap()
     const SIDE = 400

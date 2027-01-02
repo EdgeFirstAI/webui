@@ -180,6 +180,8 @@ export function createScanWorker(post, {
     let roomedMs = -Infinity
     /** Stamp of the last scan received, null before one. */
     let receivedMs = null
+    /** Whether the stamps of the scans went back and the display time has not followed yet. */
+    let clockWentBack = false
     /** The last map stamp of a view that had one. */
     let mapStamp = null
     /** Points of the room the page has. */
@@ -226,6 +228,7 @@ export function createScanWorker(post, {
         if ((receivedMs ?? roomFromMs) - stampMs > DISCONTINUITY_MS) {
             roomFromMs = -Infinity
             roomedMs = -Infinity
+            clockWentBack = receivedMs !== null
         }
         receivedMs = stampMs
         scans.push(stampMs, { ...decodePoints(total, reader), frameId })
@@ -412,7 +415,7 @@ export function createScanWorker(post, {
     }
 
     function clearRoom(reason, fromMs) {
-        roomFromMs = receivedMs !== null && fromMs - receivedMs > DISCONTINUITY_MS ? -Infinity : fromMs
+        roomFromMs = clockWentBack && fromMs - receivedMs > DISCONTINUITY_MS ? -Infinity : fromMs
         unsaved = false
         if (!room || room.empty) return
         room.clear()
@@ -566,6 +569,7 @@ export function createScanWorker(post, {
                 clearRoom(cleared.reason, cleared.fromMs)
                 cache.moved()
             }
+            if (view.displayMs - receivedMs <= DISCONTINUITY_MS) clockWentBack = false
             if (view.frame !== frame || view.scanFrame !== scanFrame) {
                 frame = view.frame
                 scanFrame = view.scanFrame
