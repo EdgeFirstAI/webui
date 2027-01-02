@@ -3,7 +3,7 @@
 import { CdrReader } from './Cdr.js'
 import StampBuffer from './StampBuffer.js'
 import { NO_CLASS } from './navCodec.js'
-import { findPeople, publishedPeople } from './peopleLabels.js'
+import { HOLD_MS, findPeople, publishedPeople } from './peopleLabels.js'
 import { personSurface } from './personSurface.js'
 import { parsePointCloud2, readField } from './pointcloud2.js'
 import { CARRY_MS, applyPose, createPoseTrack, isFixedFrame } from './poseTrack.js'
@@ -87,7 +87,8 @@ function placed({ positions, count }, pose) {
  *   people are `{id, x, y, radius, held}`: the centre in the grid's frame, and whether the person is kept without
  *   labels. radius is null when the labels are as published: when asked for, without a radius, without a floor height
  *   or when finding the people fails. surfaces are `{id, positions, indices}` from personSurface. A scan without
- *   people is sent no `people` when the newest sent at or before its stamp had none.
+ *   people is sent no `people` when the newest sent at or before its stamp had none, except the first after a change of
+ *   the grid's frame. `closed` answers each `close`: what comes after it is from after the close.
  *   The scan to show is the newest at or before the display time that has a pose no more than CARRY_MS from a
  *   sample; in a frame that moves with the robot any pose will do.
  */
@@ -106,6 +107,9 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
     let followed = { stampMs: -Infinity, known: [] }
     /** How many people the page was sent for each scan. */
     const peopleSent = new StampBuffer({ capacity: SCANS_KEPT })
+    /** Whether the page may have people of scans that are not in peopleSent. */
+    let peopleUnknown = false
+    let lowestId = 0
 
     function setState(change) {
         const next = { ...state, ...change }
@@ -152,7 +156,7 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
     function cleanedPeople(scan, points, pose) {
         const { radius } = settings
         const before = followed.stampMs < scan.stampMs ? followed.known : []
-        const { people, known } = findPeople(scan, { radius, floorZ, known: before })
+        const { people, known } = findPeople(scan, { radius, floorZ, known: before, newId: () => --lowestId })
         const surfaces = []
         for (const { id, indices } of people.slice(0, MOST_PEOPLE)) {
             const surface = personSurface(points.positions, indices, pose)
@@ -175,8 +179,10 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
     }
 
     function sendPeople(stampMs, { people, surfaces, radius }) {
-        if (people.length === 0 && !peopleSent.atOrBefore(stampMs, Infinity)?.value) return
+        const before = peopleSent.atOrBefore(stampMs, Infinity)
+        if (people.length === 0 && (before ? before.value === 0 : !peopleUnknown)) return
         peopleSent.push(stampMs, people.length)
+        peopleUnknown = false
         post({
             type: 'people',
             stampMs,
@@ -200,6 +206,16 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
         return value.placed
     }
 
+    /** Follow the people through the scans up to one that were not placed yet, as far back as they are remembered. */
+    function followUpTo(stampMs) {
+        for (const entry of scans.entries) {
+            if (entry.stampMs >= stampMs) return
+            if (entry.value.placed || entry.stampMs <= followed.stampMs || stampMs - entry.stampMs > HOLD_MS) continue
+            const pose = poseOf(entry.stampMs)
+            if (pose) place(entry, pose)
+        }
+    }
+
     function show(displayMs) {
         const { entries } = scans
         for (let i = entries.length - 1; i >= 0; i--) {
@@ -208,6 +224,7 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
             if (stampMs === shown) return
             const pose = poseOf(stampMs)
             if (!pose) continue
+            followUpTo(stampMs)
             const { positions, labels } = place(entries[i], pose)
             shown = stampMs
             scans.dropBefore(stampMs)
@@ -244,6 +261,8 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
             if (view.frame !== frame) {
                 frame = view.frame
                 poses.clear()
+                peopleUnknown ||= peopleSent.size > 0
+                peopleSent.clear()
                 forget()
             }
             if ((view.floorZ === null) !== (floorZ === null)) forget()
@@ -260,6 +279,7 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
         close() {
             disconnect()
             setState({ connected: false, packed: false })
+            post({ type: 'closed' })
         },
     }
 

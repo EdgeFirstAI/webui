@@ -28,6 +28,8 @@ import { SCAN_TOPICS, scanUrl } from './scanTopic.js'
 export function createScanFeed({ createWorker, topicWatch, subscribe, location, onScan, onPeople, onArrived }) {
     let worker = null
     let shown = false
+    /** Closes the worker has not answered. */
+    let closing = 0
     let topic = SCAN_TOPICS[0]
     let newestMs = null
     let scanFrame = null
@@ -37,7 +39,8 @@ export function createScanFeed({ createWorker, topicWatch, subscribe, location, 
     const watch = topicWatch?.(open) ?? null
 
     function receive({ data }) {
-        if (!shown) return
+        if (data.type === 'closed') closing--
+        if (!shown || closing > 0) return
         if (data.type === 'arrived') {
             newestMs = data.stampMs
             scanFrame = data.frameId
@@ -78,6 +81,7 @@ export function createScanFeed({ createWorker, topicWatch, subscribe, location, 
             watch?.stop()
             unsubscribe?.()
             unsubscribe = null
+            closing++
             worker.postMessage({ type: 'close' })
         },
         view({ displayMs, frame, floorZ, mapStampMs }, tracks) {

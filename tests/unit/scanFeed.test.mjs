@@ -79,6 +79,27 @@ test('messages still on their way after hiding are ignored', () => {
     assert.equal(feed.newestMs, null)
 })
 
+test('messages from before the view was hidden are ignored after it shows again', () => {
+    for (const mock of [true, false]) {
+        const { feed, say, events } = make({ mock })
+        feed.show()
+        for (let i = 0; i < 2; i++) {
+            feed.hide()
+            feed.show()
+        }
+        events.length = 0
+        say({ type: 'people', stampMs: 5, people: [{ id: 1 }], surfaces: [] })
+        say({ type: 'closed' })
+        say({ type: 'arrived', stampMs: 5, frameId: 'lidar' })
+        say({ type: 'scan', stampMs: 5, positions: new Float32Array(3), count: 1 })
+        assert.deepEqual(events, [])
+        assert.equal(feed.newestMs, null)
+        say({ type: 'closed' })
+        say({ type: 'scan', stampMs: 6, positions: new Float32Array(3), count: 1 })
+        assert.deepEqual(events, [['scan', 6]])
+    }
+})
+
 test('the simulated source hands its messages to the worker only while shown', () => {
     const { feed, workers, subscriptions, posted } = make({ mock: true })
     feed.show()

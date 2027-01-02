@@ -423,5 +423,63 @@ test('a track number that changes between two scans leaves one person with one r
     scan(100, standing(0))
     scan(200, standing(0.05, { vision_class: 0, instance_id: 1, track_id: 8 }))
     for (const ms of [100, 200]) view(ms, { poses })
-    assert.deepEqual(of('people').map((m) => m.people.map(({ id, radius, held }) => [id, radius, held])), [[[7, 0.5, false]], [[8, 0.5, false]]])
+    assert.deepEqual(of('people').map((m) => m.people.map(({ id, radius, held }) => [id, radius, held])), [[[7, 0.5, false]], [[7, 0.5, false]]])
+})
+
+test('a person without a track gets an id that nobody had before', () => {
+    const { scan, view, pose, of } = makePeople()
+    const untracked = (y) => standing(y, { vision_class: 0, instance_id: 1 })
+    scan(0, untracked(0))
+    view(0, { poses: Array.from({ length: 16 }, (_, i) => pose(i * 100, 0)) })
+    for (const [ms, points] of [[1400, NOBODY], [1500, untracked(2)]]) {
+        scan(ms, points)
+        view(ms)
+    }
+    assert.deepEqual(of('people').map((m) => m.people.map(({ id }) => id)), [[-1], [], [-2]])
+})
+
+test('people are followed through the scans that are not shown', () => {
+    const { scan, view, poses, of } = makePeople()
+    scan(0, standing(0))
+    scan(100, standing(0.05))
+    scan(200, unlabelled(0.1))
+    view(200, { poses })
+    assert.deepEqual(of('scan').map((m) => m.stampMs), [MS + 200])
+    assert.deepEqual(of('people').map((m) => m.people.map(({ id, held }) => [id, held])), [[[7, false]], [[7, false]], [[7, true]]])
+})
+
+test('scans from longer ago than people are remembered are not followed', () => {
+    const { scan, view, pose, of } = makePeople()
+    for (const ms of [0, 200, 1300]) scan(ms, standing(0))
+    view(1300, { poses: Array.from({ length: 14 }, (_, i) => pose(i * 100, 0)) })
+    assert.deepEqual(of('people').map((m) => m.stampMs), [MS + 200, MS + 1300])
+})
+
+test('after a change of frame the page is told of a scan without people again', () => {
+    const { scan, view, poses, sent } = makePeople()
+    scan(100, standing(0))
+    scan(200, NOBODY)
+    view(100, { poses })
+    const before = sent.length
+    view(150, { frame: 'map', poses })
+    view(200, { frame: 'map' })
+    assert.deepEqual(shownBy(sent.slice(before)), [[100, [[0.5, false]], 1, true], [200, [], 0, false]])
+})
+
+test('a scan without people right after a change of frame is told when the page had people', () => {
+    const { scan, view, poses, of } = makePeople()
+    scan(100, standing(0))
+    view(100, { poses })
+    scan(200, NOBODY)
+    scan(300, NOBODY)
+    view(200, { frame: 'map', poses: poses.slice(2) })
+    view(300, { frame: 'map' })
+    assert.deepEqual(of('people').map((m) => [m.stampMs - MS, m.people.length]), [[100, 1], [200, 0]])
+})
+
+test('each close is answered', () => {
+    const { worker, of } = make()
+    worker({ type: 'close' })
+    worker({ type: 'close' })
+    assert.equal(of('closed').length, 2)
 })
