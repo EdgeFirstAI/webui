@@ -459,6 +459,24 @@ test('a point is removed in the fifth scan in a row that sees past it, not the f
     assert.ok(!has(room, SPOT))
 })
 
+for (const [name, options, reach] of [
+    ['a person', { people: [0] }, 0.8],
+    ['a return nearer than the room takes', {}, 0.74],
+]) {
+    test(`a point close to the sensor stays while ${name} hits the far side of its cell`, () => {
+        const [near, far] = [[0.751, 0.0001, 1.0201], [0.751, 0.0299, 1.0499]]
+        const room = roomWith([near])
+        const [left, up] = [Math.atan2(near[1], near[0]), Math.atan2(near[2] - 1, near[0])].map((v) => (v * 180) / Math.PI)
+        const behind = patch(4, { left, up, reach: 1 })
+        const hit = scanOf([far, ...behind], options)
+        hit.ranges[0] = reach
+        for (let i = 0; i < 6; i++) room.add(hit)
+        assert.ok(has(room, near))
+        for (let i = 0; i < 5; i++) room.add(scanOf(behind))
+        assert.ok(!has(room, near))
+    })
+}
+
 test('a removed point empties its slot, and the next point takes it', () => {
     const room = roomWith([seenAt(2, -30), SPOT, seenAt(2, 40)])
     const before = room.count

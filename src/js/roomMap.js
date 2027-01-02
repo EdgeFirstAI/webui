@@ -460,6 +460,16 @@ export function createRoomMap({ capacity = ROOM_CAPACITY, waiting = WAITING_CAPA
         }
     }
 
+    /** Mark the cells hit by the points of a scan that the room does not take. */
+    function markLeftOut({ count, positions: at, ranges, people, floorZ }) {
+        for (let i = 0; i < count; i++) {
+            if (!people[i] && isInReach(ranges[i], at[i * 3 + 2] - floorZ)) continue
+            const cell = cellOf(at[i * 3], at[i * 3 + 1], at[i * 3 + 2])
+            const slot = cell >= 0 ? index.find(cell) : NONE
+            if (slot !== NONE) hitIn[slot] = scanNumber
+        }
+    }
+
     function add(scan, picture = null) {
         const { count, positions: at, ranges, reflect, people, floorZ } = scan
         const pixelOf = picture && createCameraView(picture, scan)
@@ -494,6 +504,7 @@ export function createRoomMap({ capacity = ROOM_CAPACITY, waiting = WAITING_CAPA
             colors[slot * 4 + 3] = reflect ? reflect[i] : EVEN_BRIGHTNESS
             changes.add(slot)
         }
+        markLeftOut(scan)
         removeSeenPast(scan)
     }
 
