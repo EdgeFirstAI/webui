@@ -529,6 +529,7 @@ test('the room is sent after the third scan that hits it, behind the scan and wi
     assert.deepEqual({ first: room.first, count: room.count, total: room.total }, { first: 0, count: 1, total: 1 })
     assert.deepEqual([...room.positions], [...Float32Array.from([3, 1.5, 1.21])])
     assert.deepEqual([...room.colors], [0, 0, 0, 255])
+    assert.deepEqual([room.frame, room.mapStamp], ['odom', null])
     assert.ok(sent.indexOf(room) > sent.findLastIndex((m) => m.type === 'scan'))
     assert.deepEqual(transfers[sent.indexOf(room)], [room.positions.buffer, room.colors.buffer])
     drive(3)
@@ -782,6 +783,30 @@ test('a scan that comes after a later one was added is not added', () => {
     assert.equal(late.of('room').length, 0)
 })
 
+test('a scan that comes before its own display time is added, though a later one was prepared', () => {
+    const { worker, view, poses, of } = makePeople()
+    const scan = (ms) => worker({ type: 'message', buffer: cloud(ms, [WALL]) })
+    scan(100)
+    scan(300)
+    view(100, { poses })
+    scan(200)
+    view(200)
+    view(300)
+    assert.equal(of('room').at(-1)?.total, 1)
+})
+
+test('scans from before a jump are not added however far the display is behind it', () => {
+    const { worker, view, pose, of } = makePeople()
+    const at = (ms, points) => worker({ type: 'message', buffer: cloud(ms, points) })
+    const poses = Array.from({ length: 41 }, (_, i) => pose(i * 100, 0))
+    for (let ms = 100; ms <= 4000; ms += 100) at(ms, [WALL])
+    view(100, { poses })
+    view(200, { poses: [pose(4050, 5)] })
+    for (const ms of [1000, 1100, 1200, 1300]) view(ms)
+    assert.equal(of('scan').at(-1).stampMs, MS + 1300)
+    assert.equal(of('room').length, 0)
+})
+
 for (const [name, change] of [['', {}], [' and a new map before it', { mapStamp: 2 }]]) {
     test(`the room grows on after a step back of the clock${name}`, () => {
         const { worker, view, pose, of } = makePeople()
@@ -800,6 +825,20 @@ for (const [name, change] of [['', {}], [' and a new map before it', { mapStamp:
         assert.equal(of('room').length, before + 2)
     })
 }
+
+test('a new map seen while the display is still before a step back of the clock does not hold back the room', () => {
+    const { worker, view, pose, of } = makePeople()
+    const scan = (ms) => worker({ type: 'message', buffer: cloud(ms, [WALL]) })
+    scan(3900)
+    view(3900, { poses: [pose(3900, 0)], mapStamp: 1 })
+    scan(100)
+    view(3950, { mapStamp: 2 })
+    for (const ms of [200, 300, 400]) {
+        scan(ms)
+        view(ms, { poses: [pose(ms, 0)], mapStamp: 2 })
+    }
+    assert.equal(of('room').at(-1)?.total, 1)
+})
 
 test('without memory for the room the scans are shown and one message says so', () => {
     const { error } = console

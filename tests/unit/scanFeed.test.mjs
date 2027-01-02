@@ -150,7 +150,7 @@ test('a scan placed in another frame than the one asked for is ignored', () => {
     view('map')
     scan(2, 'odom')
     scan(3, 'map')
-    assert.deepEqual(events, [['scan', 1], ['scan', 3]])
+    assert.deepEqual(events, [['scan', 1], ['room cleared'], ['scan', 3]])
 })
 
 test('a worker that fails before it answers is reported, and one that fails later is not', () => {
@@ -242,12 +242,34 @@ test('the people of a scan are passed on while the view shows', () => {
 test('changes of the room are passed on whether or not the view shows', () => {
     const { feed, say, events } = make()
     feed.show()
-    say({ type: 'room', first: 0, count: 1, total: 4 })
+    feed.view({ displayMs: 0, frame: 'odom', floorZ: 0, mapStampMs: null }, createTfTracks())
+    say({ type: 'room', frame: 'odom', mapStamp: null, first: 0, count: 1, total: 4 })
     feed.hide()
     events.length = 0
-    say({ type: 'room', first: 4, count: 1, total: 5 })
+    say({ type: 'room', frame: 'odom', mapStamp: null, first: 4, count: 1, total: 5 })
     say({ type: 'roomCleared', reason: 'poseJump' })
     assert.deepEqual(events, [['room', 5], ['room cleared']])
+})
+
+test('a view with another frame or map clears the room at once, and what was on its way for the one before is left out', () => {
+    const { feed, say, events } = make()
+    const view = (frame, mapStampMs) => feed.view({ displayMs: 0, frame, floorZ: 0, mapStampMs }, createTfTracks())
+    const room = (frame, mapStamp, total) => say({ type: 'room', frame, mapStamp, first: 0, count: 1, total })
+    feed.show()
+    view('odom', null)
+    view('odom', 5)
+    room('odom', null, 1)
+    view('odom', null)
+    room('odom', 5, 2)
+    assert.deepEqual(events.splice(0), [['room', 1], ['room', 2]])
+    view('odom', 6)
+    room('odom', 5, 3)
+    room('odom', 6, 4)
+    assert.deepEqual(events.splice(0), [['room cleared'], ['room', 4]])
+    view('map', 6)
+    room('odom', 6, 5)
+    room('map', 6, 6)
+    assert.deepEqual(events.splice(0), [['room cleared'], ['room', 6]])
 })
 
 test('a picture is handed over with its pixels, and the room is cleared on request', () => {

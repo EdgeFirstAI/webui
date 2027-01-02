@@ -27,6 +27,14 @@ const TRAIL_GAP_MS = 250
 /** Most poses kept for the trail until the display reaches them. */
 const MOST_WAITING = 1024
 
+function pictureContext() {
+    const { width, height } = PICTURE_SIZE
+    const canvas = globalThis.OffscreenCanvas ? new OffscreenCanvas(width, height) : Object.assign(document.createElement('canvas'), { width, height })
+    const context = canvas.getContext('2d')
+    context.imageSmoothingQuality = 'medium'
+    return context
+}
+
 async function fetchStatus(url) {
     try {
         const reply = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(TOPIC_STATUS_TIMEOUT_MS) })
@@ -119,13 +127,7 @@ export function createLayout3d({
         },
         onFailed,
     })
-    const pictureReader = createPictureReader({
-        createContext() {
-            const context = new OffscreenCanvas(PICTURE_SIZE.width, PICTURE_SIZE.height).getContext('2d')
-            context.imageSmoothingQuality = 'medium'
-            return context
-        },
-    })
+    const pictureReader = createPictureReader({ createContext: pictureContext })
 
     function follow(next) {
         state = next
@@ -184,7 +186,8 @@ export function createLayout3d({
     /** Tell the worker where the sensor is while no scan is asked for, in a frame that can have a room or has just changed. */
     function followHidden(frame) {
         if (frame === null || state.newestGridMs === null || (frame === floor.frameId && !isFixedFrame(frame))) return
-        scanFeed.view({ ...floor, displayMs: state.newestGridMs, frame }, tracks)
+        const mapStampMs = state.newestMapStampMs ?? floor.mapStampMs
+        scanFeed.view({ ...floor, displayMs: state.newestGridMs, frame, mapStampMs }, tracks)
     }
 
     const stopTransforms = source.subscribe('tf', () => {
@@ -195,7 +198,9 @@ export function createLayout3d({
     })
 
     const stopGrids = source.subscribe('costmap/costmap', (bytes) => {
-        if (!scanFeed.shown) hiddenFrame = readHeader(bytes).frameId
+        if (scanFeed.shown) return
+        hiddenFrame = readHeader(bytes).frameId
+        followHidden(hiddenFrame)
     })
 
     /** Send the worker the camera's picture when it is the one for a scan and the camera's place at its stamp is known. */

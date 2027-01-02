@@ -238,8 +238,9 @@ test('nothing of the room is drawn around the people shown, where they are now',
     view.updateRoom(roomOf(3))
     view.showScan({ ...SCAN, labels: new Uint8Array([1]) }, [0, 0, 1], { people: [{ id: 7, x: 1, y: 2, radius: 0.5, held: false }], surfaces: [] })
     const [{ material }] = roomDrawn(draw, { settings: WITH_ROOM, moved: [{ x: 0.25, y: -1 }] })
-    assert.deepEqual(material.uniforms.people.value[0].toArray(), [1.25, 1, 0.5])
-    assert.equal(material.uniforms.people.value[1].z, 0)
+    const { people, peopleCount } = material.uniforms
+    assert.deepEqual([...people.value.image.data.slice(0, 3)], [1.25, 1, 0.5])
+    assert.equal(peopleCount.value, 1)
     roomDrawn(draw, { settings: WITH_ROOM, displayMs: 9000 })
-    assert.equal(material.uniforms.people.value[0].z, 0)
+    assert.equal(peopleCount.value, 0)
 })

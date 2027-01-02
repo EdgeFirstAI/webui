@@ -96,9 +96,11 @@ function infoValues({ resolution, width, height, origin: { position: p, orientat
  *   frame (BASE_FRAME by default).
  * @returns {{ingest: function(string, ArrayBuffer): void, view: function((number|null), (string|null)=): object,
  *   controller: function(): {controllerStatus: (object|null), controllerState: string}, dropped: Object<string, number>,
- *   followTransforms: function({setStatic: function, push: function}): void, newestGridMs: (number|null)}}
+ *   followTransforms: function({setStatic: function, push: function}): void, newestGridMs: (number|null),
+ *   newestMapStampMs: (number|null)}}
  *   followTransforms gives a createTfTracks the transforms kept and each one received from then on. newestGridMs is
- *   the stamp in ms of the last grid received, null before one. ingest decodes the bytes of a key; bytes that do not decode, or a key outside
+ *   the stamp in ms of the last grid received, null before one. newestMapStampMs is the mapStampMs
+ *   of the last costmap status received that says one, null before one. ingest decodes the bytes of a key; bytes that do not decode, or a key outside
  *   STATE_KEYS, increment `dropped[key]` and change nothing else. view(displayStampMs, drawFrameId = null) returns
  *   `{grid, gridInfoFrame, floorZ, mapStale, age, shares, module, modulePoseMs, obstacles, points, labels, plan, corridor, goal, status,
  *   costmapStatus, mapStampMs, sensorObstructed, plannerState, planIncomplete, clearLength, controllerStatus, controllerState, frames, camera,
@@ -144,6 +146,7 @@ export function createNavState({ now, baseFrame = BASE_FRAME }) {
     let controllerArrivalMs = null
     let gridArrivalMs = null
     let gridStampMs = null
+    let newestMapStampMs = null
     let frameCache = null
     let sharesCache = null
     let obstacleCache = null
@@ -229,6 +232,7 @@ export function createNavState({ now, baseFrame = BASE_FRAME }) {
             if (key === 'planner/status') startEpoch(message)
             buffers[key].push(msOf(message.header), message)
             if (key === 'planner/status') statusArrivalMs = now()
+            if (key === 'costmap/status') newestMapStampMs = mapStampOf(message) ?? newestMapStampMs
             if (key === 'costmap/costmap') {
                 gridStampMs = msOf(message.header)
                 gridArrivalMs = now()
@@ -380,6 +384,9 @@ export function createNavState({ now, baseFrame = BASE_FRAME }) {
         followTransforms,
         get newestGridMs() {
             return gridStampMs
+        },
+        get newestMapStampMs() {
+            return newestMapStampMs
         },
     }
 }

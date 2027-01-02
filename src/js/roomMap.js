@@ -138,15 +138,20 @@ function createIndex(size, cells) {
     }
 }
 
+const RECOLORED = 1
+const MOVED = 2
+
 /** Slots that changed, each listed once. */
 function createChanges(size) {
+    /** RECOLORED or MOVED for each slot listed, 0 for the others. */
     const listed = new Uint8Array(size)
     let slots = new Int32Array(1024)
     let count = 0
     return {
-        add(slot) {
-            if (listed[slot]) return
-            listed[slot] = 1
+        add(slot, change) {
+            const before = listed[slot]
+            listed[slot] = Math.max(before, change)
+            if (before) return
             if (count === slots.length) {
                 const longer = new Int32Array(count * 2)
                 longer.set(slots)
@@ -154,12 +159,13 @@ function createChanges(size) {
             }
             slots[count++] = slot
         },
-        /** The slots in ascending order, now unlisted; valid until the next `add`. */
+        /** The slots in ascending order and the change of each, now unlisted; valid until the next `add`. */
         take() {
             const taken = slots.subarray(0, count).sort()
+            const kinds = Uint8Array.from(taken, (slot) => listed[slot])
             for (const slot of taken) listed[slot] = 0
             count = 0
-            return taken
+            return { slots: taken, kinds }
         },
     }
 }
@@ -231,9 +237,9 @@ export function createCameraView({ width, height, calibration: { k, pose } }, { 
  *   scan.
  *   takeRuns gives the points that are new or recoloured since the last call, `{first, count, positions, colors}` for
  *   each run of the point slots: x, y and z, and red, green, blue and brightness 0 to 255 of each. Slots at most
- *   RUN_GAP apart are in one run, with the unchanged points between them, and the runs are in the order of the slots. Red,
- *   green and blue are 0 until the camera has seen the cell and at least 1 after that. Brightness is the reflectivity of
- *   the point, 255 without.
+ *   RUN_GAP apart are in one run, with the unchanged points between them, and the runs are in the order of the slots.
+ *   positions is null for a run without a new point. Red, green and blue are 0 until the camera
+ *   has seen the cell and at least 1 after that. Brightness is the reflectivity of the point, 255 without.
  *   count is the number of points, in slots 0 to count - 1. empty is whether no cell was hit since the last clear.
  */
 export function createRoomMap({ capacity = ROOM_CAPACITY, waiting = WAITING_CAPACITY } = {}) {
@@ -302,7 +308,7 @@ export function createRoomMap({ capacity = ROOM_CAPACITY, waiting = WAITING_CAPA
             const recolored = pixel !== NONE && look(slot, picture.pixels, pixel)
             if (slot < capacity) {
                 points.touch(slot)
-                if (recolored) changes.add(slot)
+                if (recolored) changes.add(slot, RECOLORED)
                 continue
             }
             if (++scansHit[slot - capacity] < SCANS_TO_ADD) {
@@ -315,21 +321,22 @@ export function createRoomMap({ capacity = ROOM_CAPACITY, waiting = WAITING_CAPA
             positions[slot * 3 + 1] = y
             positions[slot * 3 + 2] = z
             colors[slot * 4 + 3] = reflect ? reflect[i] : EVEN_BRIGHTNESS
-            changes.add(slot)
+            changes.add(slot, MOVED)
         }
     }
 
     function takeRuns() {
-        const slots = changes.take()
+        const { slots, kinds } = changes.take()
         const runs = []
         for (let i = 0; i < slots.length; i++) {
             const first = slots[i]
-            while (slots[i + 1] - slots[i] <= RUN_GAP) i++
+            let moved = kinds[i] === MOVED
+            while (slots[i + 1] - slots[i] <= RUN_GAP) moved = kinds[++i] === MOVED || moved
             const end = slots[i] + 1
             runs.push({
                 first,
                 count: end - first,
-                positions: positions.slice(first * 3, end * 3),
+                positions: moved ? positions.slice(first * 3, end * 3) : null,
                 colors: colors.slice(first * 4, end * 4),
             })
         }
@@ -361,7 +368,7 @@ export function createRoomMap({ capacity = ROOM_CAPACITY, waiting = WAITING_CAPA
  *   Takes the name of the grid's frame, the stamp the map began at, null when unknown, the display time, and new
  *   samples of the sensor's place in the frame, metres, oldest first; stamps in ms. Gives why the room must be cleared,
  *   and the stamp from which scans belong to the new one: `frame` for another frame, `mapStamp` for a map that began at
- *   another time, or `poseJump` for a move of more than JUMP_M between two samples. null while the room stands.
+ *   another time, or `poseJump` for a move of more than JUMP_M between two samples; the latest stamp when there is more than one. null while the room stands.
  *   Samples up to the newest one taken are ignored, unless all of them are more than DISCONTINUITY_MS older.
  */
 export function createRoomWatch() {
@@ -383,7 +390,7 @@ export function createRoomWatch() {
         const wentBack = last !== null && poses.length > 0 && last.stampMs - poses.at(-1).stampMs > DISCONTINUITY_MS
         for (const pose of wentBack ? poses : poses.filter(({ stampMs }) => stampMs > (last?.stampMs ?? -Infinity))) {
             const moved = last ? Math.hypot(...pose.p.map((v, i) => v - last.p[i])) : 0
-            if (moved > JUMP_M) cleared = { reason: cleared?.reason ?? 'poseJump', fromMs: pose.stampMs }
+            if (moved > JUMP_M) cleared = { reason: cleared?.reason ?? 'poseJump', fromMs: Math.max(cleared?.fromMs ?? -Infinity, pose.stampMs) }
             last = pose
         }
         return cleared

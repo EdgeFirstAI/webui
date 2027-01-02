@@ -606,6 +606,43 @@ for (const [name, leave, back] of ABSENCES) {
     })
 }
 
+for (const [name, leave] of ABSENCES) {
+    test(`a map that starts again while ${name} clears the room`, async () => {
+        const page = await open3d({ query: '&scene=robot' })
+        const begun = (sec) => (status) => ({ ...status, mapStamp: { sec, nanosec: 0 } })
+        await changing('costmap/status', begun(1), () => page.run(1500))
+        const cleared = answers(page, 'roomCleared')
+        assert.ok(roomCount(page) > 1000)
+        leave(page)
+        await changing('costmap/status', begun(2), () => page.run(500, { drawing: !page.document.hidden }))
+        assert.deepEqual(cleared.map(({ reason }) => reason), ['mapStamp'])
+        assert.equal(roomCount(page), 0)
+    })
+
+    test(`another frame of the map and back while ${name} clears the room, without transforms`, async () => {
+        const page = await openPage({ query: '&scene=robot' })
+        const { source } = page.debug
+        const { subscribe } = source
+        let hasTransforms = true
+        source.subscribe = (key, onBytes) => subscribe(key, (bytes) => {
+            if (key !== 'tf' || hasTransforms) onBytes(bytes)
+        })
+        choose(page, '3d')
+        await page.loaded()
+        await page.run(1500)
+        const cleared = answers(page, 'roomCleared')
+        assert.ok(roomCount(page) > 1000)
+        leave(page)
+        hasTransforms = false
+        const inBase = (grid) => ({ ...grid, header: { ...grid.header, frameId: 'base_footprint' } })
+        const away = () => page.run(300, { drawing: !page.document.hidden })
+        await changing('costmap/costmap', inBase, away)
+        await away()
+        assert.ok(cleared.some(({ reason }) => reason === 'frame'))
+        assert.equal(roomCount(page), 0)
+    })
+}
+
 test('a map that starts again clears the room', async () => {
     const page = await open3d({ query: '&scene=room' })
     let mapStampMs = 1000
