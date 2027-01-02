@@ -527,7 +527,7 @@ The worker opens the scan topic with `?format=packed`. WebSRV then sends each sc
 - **A browser that can't inflate:** without `DecompressionStream` for `deflate-raw` the worker opens the topic with `?compress=false` from the start.
 - **Other pages** don't ask for packed scans.
 - **Decoding** runs in the worker. A compressed body is inflated with the browser's `DecompressionStream`, a few kilobytes at a time, and rejected as soon as it is longer than the header says. A header that promises more than its body can inflate to is rejected before anything is allocated for it. Scans are kept in the order they came.
-- **Confirmation:** the worker sends `{"ack":{"sec":…,"nanosec":…}}` with the scan's stamp once a packed scan is decoded. WebSRV sends no further scan while two are unconfirmed. A packed scan that is rejected is confirmed too. When its stamp can't be read, the worker closes the connection, which opens again after a second. Plain scans are not confirmed.
+- **Confirmation:** the worker sends `{"ack":{"sec":…,"nanosec":…}}` with the scan's stamp once a packed scan is decoded. WebSRV sends no further scan while two are unconfirmed. A packed scan that is rejected is confirmed too, one with more than 1,048,576 points or 64 MiB of body among them. When its stamp can't be read, or the message is too short for the mark, the worker closes the connection, which opens again after a second. Plain scans are not confirmed.
 - **Timing:** `open` with `timing: true` adds `timing=true` to the address. The worker then sends a ping every second and reports each scan's size as received, whether it was packed, when it arrived, when it was decoded, and when WebSRV received and wrote it. The page doesn't ask for this.
 
 ### Load

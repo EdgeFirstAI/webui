@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import StampBuffer from './StampBuffer.js'
 import { NO_CLASS } from './navCodec.js'
-import { canInflate, decodePackedAsync, isPacked, readPackedHeader } from './packedCloud.js'
+import { MARK_BYTES, canInflate, decodePackedAsync, isPacked, readPackedHeader } from './packedCloud.js'
 import { findPeople, publishedPeople } from './peopleLabels.js'
 import { personSurface } from './personSurface.js'
 import { PICTURE_REACH_MS } from './pictureReader.js'
@@ -505,6 +505,11 @@ export function createScanWorker(post, {
                 onmessage: ({ data }) => {
                     if (typeof data === 'string') timing?.text(data)
                     if (!(data instanceof ArrayBuffer)) return
+                    if (asksPacked && data.byteLength < MARK_BYTES) {
+                        warn(new RangeError(`scan of ${data.byteLength} bytes`))
+                        opened.socket.close()
+                        return
+                    }
                     if (asksPacked && !formKnown && !isPacked(data)) {
                         asksPacked = false
                         setState({ connected: false })
