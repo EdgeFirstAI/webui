@@ -406,6 +406,7 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket, 
         },
         clearRoom() {
             clearRoom('button', roomFromMs)
+            cache.follow({ device, frame: null, mapStamp: null })
             cache.clear()
         },
         hidden() {

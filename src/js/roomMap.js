@@ -25,7 +25,7 @@ const RUN_GAP = 64
 const COMPARED_FROM_M = 0.25
 /** How far from a point of the room a compared point matches it, metres. */
 const MATCH_M = 0.06
-/** One in this many points of a scan is compared at several places. */
+/** One in this many of the compared points of a scan is compared at several places. */
 const COMPARED_EVERY = 8
 
 const CELLS_A_SIDE = 2 ** 17
@@ -271,7 +271,7 @@ const isInReach = (range, height) => range > NEAREST_M && height <= HIGHEST_M
  *   takes and that are more than COMPARED_FROM_M above the floor, and `matched` that of those at most MATCH_M from a point
  *   of the room.
  *   compareMoved(scan, moves) gives, for each [x, y, turn] of `moves`, the `matched` of the scan's points turned by it about
- *   the sensor and then moved, of every COMPARED_EVERY-th point of the scan. x and y are in metres and turn, 0 when left
+ *   the sensor and then moved, of every COMPARED_EVERY-th point that compare counts. x and y are in metres and turn, 0 when left
  *   out, in degrees counterclockwise. The points compared are the same for every move. The scan also has `sensor`, the x, y
  *   and z of the sensor, metres.
  *   count is the number of points, in slots 0 to count - 1. empty is whether no cell was hit since the last clear.
@@ -458,8 +458,9 @@ export function createRoomMap({ capacity = ROOM_CAPACITY, waiting = WAITING_CAPA
             return { x: sensorX + x, y: sensorY + y, cos: Math.cos(angle), sin: Math.sin(angle) }
         })
         const matched = moves.map(() => 0)
-        for (let i = 0; i < count; i += COMPARED_EVERY) {
-            if (!isCompared(scan, i)) continue
+        let compared = 0
+        for (let i = 0; i < count; i++) {
+            if (!isCompared(scan, i) || compared++ % COMPARED_EVERY !== 0) continue
             const fromX = at[i * 3] - sensorX
             const fromY = at[i * 3 + 1] - sensorY
             steps.forEach(({ x, y, cos, sin }, k) => {

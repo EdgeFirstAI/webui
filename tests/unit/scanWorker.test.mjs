@@ -1029,6 +1029,16 @@ test('Clear room clears the saved room, also before the page has points', async 
     }
 })
 
+test('Clear room deletes the saved room of a device whose room was never switched on', async () => {
+    const storage = await leftRoom()
+    const page = visit(storage)
+    page.worker({ type: 'settings', room: false })
+    await page.drive(2)
+    page.worker({ type: 'clearRoom' })
+    await settled()
+    assert.deepEqual(keptRooms(storage), [])
+})
+
 test('the room is saved every 10 s while it is hit, and as the page is hidden', async () => {
     const storage = createIndexedDb()
     const { worker, drive } = visit(storage)
