@@ -31,6 +31,7 @@ test('defaults when storage is empty', () => {
         layers: {
             obstacles: true, plan: true, corridor: false, goal: true, footprint: true, wedge: true,
             scale: true, extent: true, hidden: false, points: false, figures: true, trail: true, pulse: true,
+            rings: true, published: false,
         },
         wedgeFovDeg: 120,
         wedgeRangeM: null,
@@ -106,9 +107,9 @@ test('a simulated page takes every obstacle point', () => {
     for (const points of [false, true]) assert.equal(obstaclePointsKey('mock', { points }), OBSTACLE_POINTS_KEY, String(points))
 })
 
-test('the page offers five layer toggles unless every layer is asked for', () => {
-    assert.deepEqual(layerToggles(null), ['points', 'wedge', 'figures', 'trail', 'pulse'])
-    assert.deepEqual(layerToggles('some'), ['points', 'wedge', 'figures', 'trail', 'pulse'])
+test('the page offers seven layer toggles unless every layer is asked for', () => {
+    assert.deepEqual(layerToggles(null), ['points', 'wedge', 'figures', 'trail', 'pulse', 'rings', 'published'])
+    assert.deepEqual(layerToggles('some'), ['points', 'wedge', 'figures', 'trail', 'pulse', 'rings', 'published'])
     assert.deepEqual(layerToggles('all'), Object.keys(DEFAULT_NAV_SETTINGS.layers))
 })
 

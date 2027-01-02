@@ -1,7 +1,7 @@
 // Copyright (C) 2025 Au-Zone Technologies Inc. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// The planned path drawn over the camera image, on a transparent WebGL canvas.
+// The planned path, and the people it passes behind, drawn over the camera image on a transparent WebGL canvas.
 
 import * as THREE from './three.js'
 import { CURVE_ADDED_MAX_M, CURVE_GAIN, RIBBON_WIDTH_M, imageFit, rememberedTest } from './pathView.js'
@@ -55,7 +55,7 @@ export function aimCamera(eye, { k, width, height }, cameraFromFrame) {
 }
 
 function createRenderer(canvas) {
-    const attributes = { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false }
+    const attributes = { alpha: true, premultipliedAlpha: true, antialias: false, depth: true, stencil: false }
     const context = canvas.getContext('webgl2', attributes)
     if (!context) return null
     try {
@@ -73,10 +73,11 @@ function createRenderer(canvas) {
  * @returns {{working: boolean, draw: function(object, object, object, object, number): void, clear: function(): void,
  *   reset: function(): void}}
  *   working is false without WebGL 2, while the context is lost and after a shader fails; draw and clear then do
- *   nothing. draw(size, viewModel, settings, colors, seconds) takes the canvas size `{widthPx, heightPx}` in
+ *   nothing. draw(size, viewModel, settings, colors, seconds, people) takes the canvas size `{widthPx, heightPx}` in
  *   device pixels, the view model, settings and colours of drawPath, and an animation clock in seconds that never
- *   goes back; it draws nothing without a camera or a grid, without a transform between them, or with the plan
- *   layer off. clear empties the canvas. reset forgets the routes drawn.
+ *   goes back; people is null or `{object, count}`, a THREE.Object3D in the grid's frame drawn with the path, and the
+ *   number of people in it. It draws nothing without a camera or a grid or without a transform between them, and no
+ *   path with the plan layer off. clear empties the canvas. reset forgets the routes drawn.
  */
 export function createRouteOverlay(canvas, { still = () => false } = {}) {
     const renderer = createRenderer(canvas)
@@ -90,6 +91,14 @@ export function createRouteOverlay(canvas, { still = () => false } = {}) {
     const eye = new THREE.Camera()
     eye.matrixWorldAutoUpdate = false
     scene.add(layer.object)
+    let peopleObject = null
+
+    function setPeople(object) {
+        if (object === peopleObject) return
+        if (peopleObject) scene.remove(peopleObject)
+        if (object) scene.add(object)
+        peopleObject = object
+    }
 
     function setWorking(value) {
         working = value
@@ -119,11 +128,13 @@ export function createRouteOverlay(canvas, { still = () => false } = {}) {
         clear()
     }
 
-    function draw({ widthPx, heightPx }, viewModel, settings, colors, seconds) {
+    function draw({ widthPx, heightPx }, viewModel, settings, colors, seconds, people = null) {
         if (!working) return
         const { camera, grid, frames, plannerState, planIncomplete, clearLength } = viewModel
         const cameraFromFrame = camera && grid ? frames.matrix(camera.frameId, grid.header.frameId) : null
-        if (!cameraFromFrame || !settings.layers.plan) {
+        const peopled = people !== null && people.count > 0
+        const { plan } = settings.layers
+        if (!cameraFromFrame || (!plan && !peopled)) {
             clear()
             return
         }
@@ -132,10 +143,12 @@ export function createRouteOverlay(canvas, { still = () => false } = {}) {
         if (colorsSet !== colors) layer.setColors(colors)
         colorsSet = colors
 
+        setPeople(peopled ? people.object : null)
+        layer.object.visible = plan
         const route = stripOf(viewModel, settings.curveGain)
         layer.update({ ...route, plannerState, planIncomplete, clearLength, still: still() }, seconds)
         if (canvas.width !== widthPx || canvas.height !== heightPx) renderer.setSize(widthPx, heightPx, false)
-        if (!layer.drawing) {
+        if (!(plan && layer.drawing) && !peopled) {
             clear()
             return
         }

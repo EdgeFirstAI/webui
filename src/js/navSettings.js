@@ -29,6 +29,8 @@ export const DEFAULT_NAV_SETTINGS = Object.freeze({
         figures: true,
         trail: true,
         pulse: true,
+        rings: true,
+        published: false,
     }),
     wedgeFovDeg: 120,
     wedgeRangeM: null,
@@ -91,12 +93,12 @@ export function curveGainParam(raw) {
     return Number.isFinite(value) && value >= 1 ? value : null
 }
 
-const TOGGLE_LAYERS = Object.freeze(['points', 'wedge', 'figures', 'trail', 'pulse'])
+const TOGGLE_LAYERS = Object.freeze(['points', 'wedge', 'figures', 'trail', 'pulse', 'rings', 'published'])
 
 /**
  * The layers a page offers a toggle for.
  * @param {string|null|undefined} raw The `layers` URL parameter's text.
- * @returns {string[]} Every layer for 'all', otherwise points, wedge, figures, trail and pulse.
+ * @returns {string[]} Every layer for 'all', otherwise points, wedge, figures, trail, pulse, rings and published.
  */
 export function layerToggles(raw) {
     return raw === 'all' ? Object.keys(DEFAULT_NAV_SETTINGS.layers) : [...TOGGLE_LAYERS]

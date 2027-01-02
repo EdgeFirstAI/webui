@@ -12,8 +12,10 @@ import { SCAN_TOPICS, scanUrl } from './scanTopic.js'
  * @param {function(string, function(ArrayBuffer): void): function(): void} options.subscribe Subscribes to a key
  *   and returns the function that ends it. The buffers are handed over to the worker.
  * @param {{protocol: string, host: string}} options.location The page's location.
- * @param {function({stampMs: number, positions: Float32Array, count: number}): void} options.onScan Called with
- *   the scan to show, in the grid's frame, when it changes.
+ * @param {function({stampMs: number, positions: Float32Array, count: number, labels: Uint8Array}): void} options.onScan
+ *   Called with the scan to show, in the grid's frame, when it changes.
+ * @param {function({stampMs: number, people: object[], surfaces: object[]}): void} options.onPeople Called with the
+ *   people of a scan, before the scan.
  * @param {function(string, number): void} options.onArrived Called with the topic and stamp of each scan received.
  * @param {function(Error): void} options.onFailed Called when the worker fails before its first message, as it does
  *   when its script cannot be loaded.
@@ -25,10 +27,12 @@ import { SCAN_TOPICS, scanUrl } from './scanTopic.js'
  *   frameId is the frame of the newest scan received. newestMs is the stamp of the newest scan received since the
  *   stream was opened, null before one.
  */
-export function createScanFeed({ createWorker, topicWatch, subscribe, location, onScan, onArrived, onFailed }) {
+export function createScanFeed({ createWorker, topicWatch, subscribe, location, onScan, onPeople, onArrived, onFailed }) {
     let worker = null
     let answered = false
     let shown = false
+    /** Closes the worker has not answered. */
+    let closing = 0
     let topic = SCAN_TOPICS[0]
     let newestMs = null
     let scanFrame = null
@@ -40,13 +44,16 @@ export function createScanFeed({ createWorker, topicWatch, subscribe, location, 
 
     function receive({ data }) {
         answered = true
-        if (!shown) return
+        if (data.type === 'closed') closing--
+        if (!shown || closing > 0) return
         if (data.type === 'arrived') {
             newestMs = data.stampMs
             scanFrame = data.frameId
             onArrived(topic, newestMs)
         } else if (data.type === 'scan' && data.frame === viewFrame) {
             onScan(data)
+        } else if (data.type === 'people' && data.frame === viewFrame) {
+            onPeople(data)
         }
     }
 
@@ -73,6 +80,7 @@ export function createScanFeed({ createWorker, topicWatch, subscribe, location, 
         watch?.stop()
         unsubscribe?.()
         unsubscribe = null
+        closing++
         worker.postMessage({ type: 'close' })
     }
 

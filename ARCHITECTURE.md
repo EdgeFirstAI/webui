@@ -432,7 +432,7 @@ The 2D canvas holds the video, corridor, goal and obstacle points (`drawPath()` 
 
 ## Navigation in 3D
 
-The 3D layout of the Navigation page draws the robot, the live scan, the floor map, the goal and the planned path on `navigation-canvas-3d`, in the frame of the costmap's grid.
+The 3D layout of the Navigation page draws the robot, the live scan, the people in it, the floor map, the goal and the planned path on `navigation-canvas-3d`, in the frame of the costmap's grid.
 
 ```mermaid
 flowchart LR
@@ -450,7 +450,10 @@ flowchart LR
 | `nav3d.js` | The scene, its camera and the floor point under a click | Yes |
 | `glowPass.js` | Draws the scene in linear light, adds the glow and finishes the image | Yes |
 | `floorLayer.js`, `robotLayer.js` | The dots of the grid; the robot as a marker or a model | Yes |
-| `scanWorker.js` | Its own connection to the scan topic: decodes scans, keeps them by stamp and places the one to show in the grid's frame | No |
+| `scanWorker.js` | Its own connection to the scan topic: decodes scans, keeps them by stamp, places the one to show in the grid's frame and finds the people in it | No |
+| `peopleLabels.js`, `personSurface.js` | Which points are a person's; the surface through them. Run in the worker | No |
+| `peopleTrack.js` | The people of each scan and their places between scans | No |
+| `peopleLayer.js` | People's surfaces, points and rings, for the 3D view and for the canvas over the camera | Yes |
 | `scanFeed.js`, `scanTopic.js` | The page's side of the worker; the choice of topic and the address of its stream | No |
 | `poseTrack.js`, `tfTracks.js`, `scenePose.js` | Poses between samples, for one transform, for a chain of them and for the module | No |
 | `sceneClock.js` | Display time without a video | No |
@@ -467,6 +470,26 @@ The path is drawn by `routeLayer.js` without the exaggerated curve of the path v
 - The module is drawn at the `costmap/pose` of the grid, moved as the transforms moved since. Without one, or while the map is stale, it is drawn where the transforms have it. A click on the floor is checked from the pose drawn.
 - In a frame fixed to the floor a scan is shown only with a pose for its stamp. A scan more than 500 ms from the display time is not drawn, and none is when no scan has arrived for 1 s.
 - In a frame that moves with the robot there is no trail and its control is disabled. The trail is cleared when the frame or the map's start stamp changes and when the pose jumps more than 1 m between two messages. It goes on while another layout is shown or the page is hidden, and starts when the 3D layout is first shown.
+
+### People
+
+- **Points.** The points labelled "person" are grouped by track, or by instance without one. The nearest of a group's points, those less than the radius beyond the 15th percentile of the group's range, give the centre as their median x and median y. The group's points within the radius of the centre stay. Points without a label join when they are within the radius and in a 0.1 m floor cell at or beside one that holds a near point within 0.3 m of the centre. Only heights from 0.10 to 2.2 m above the costmap's floor are taken.
+- **Hold.** A person who loses the labels is kept for up to 1.2 s after the last ones, when at least two scans in the 1.2 s up to those had them and while ten unlabelled points remain within 0.3 m of the centre. The scans need not follow each other: for 1.2 s after their last labels a person is remembered without being shown. Scans that are passed over, because the page draws more slowly than they arrive, count too. The centre follows the median of those points, taken three times in each scan. A labelled person within the radius of the centre ends the hold.
+- **Same person.** Labels are those of a person seen before when they have the same track, else when theirs is the nearest centre within the radius of the person's last one. The instance number is not used: it can change from scan to scan.
+- **Surface.** Each person's points are resampled as a small range image seen from the sensor, and neighbours at most 0.075 m apart in range are joined. Where the scan has no points there is no surface.
+- **Ring.** The ring is on the floor at the label radius: it shows which points can carry the person's label. Only the robot and people hide it.
+- **Between scans** a person moves to their centre in the next scan by the rules for poses above.
+- **Over the camera** the same people are see-through on `navigation-canvas-route`, and the path passes behind them. `layout3d.js` hands them to `routeOverlay.js`; the other layouts draw no people there.
+
+The radius is the `person` entry of `CLASS_RADIUS` in `GET /api/config/fusion`, read when the layout is first chosen and when the page gets the focus.
+
+| `CLASS_RADIUS` | Radius |
+|---|---|
+| `person=0.4` | 0.4 m |
+| Missing, empty, malformed or not readable | 0.5 m |
+| `none`, or no `person` entry | None: the labels are shown as published, without rings |
+
+This is the saved setting; fusion uses a new one after it restarts. "Labels as published" shows the points exactly as labelled, without surfaces, hold or rings.
 
 ### Load
 

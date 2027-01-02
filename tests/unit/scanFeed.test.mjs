@@ -29,6 +29,7 @@ function make({ mock = false } = {}) {
         },
         location: { protocol: 'https:', host: 'maivin.local' },
         onScan: (scan) => events.push(['scan', scan.stampMs]),
+        onPeople: ({ stampMs, people }) => events.push(['people', stampMs, people.length]),
         onArrived: (topic, stampMs) => events.push(['arrived', topic, stampMs]),
         onFailed: (error) => events.push(['failed', error.message]),
     })
@@ -77,6 +78,28 @@ test('messages still on their way after hiding are ignored', () => {
     say({ type: 'scan', stampMs: 5, positions: new Float32Array(3), count: 1 })
     assert.deepEqual(events, ['watch stopped'])
     assert.equal(feed.newestMs, null)
+})
+
+test('messages from before the view was hidden are ignored after it shows again', () => {
+    for (const mock of [true, false]) {
+        const { feed, say, events } = make({ mock })
+        feed.show()
+        for (let i = 0; i < 2; i++) {
+            feed.hide()
+            feed.show()
+        }
+        events.length = 0
+        feed.view({ displayMs: 5, frame: 'odom', floorZ: 0, mapStampMs: null }, createTfTracks())
+        say({ type: 'people', stampMs: 5, frame: 'odom', people: [{ id: 1 }], surfaces: [] })
+        say({ type: 'closed' })
+        say({ type: 'arrived', stampMs: 5, frameId: 'lidar' })
+        say({ type: 'scan', stampMs: 5, frame: 'odom', positions: new Float32Array(3), count: 1 })
+        assert.deepEqual(events, [])
+        assert.equal(feed.newestMs, null)
+        say({ type: 'closed' })
+        say({ type: 'scan', stampMs: 6, frame: 'odom', positions: new Float32Array(3), count: 1 })
+        assert.deepEqual(events, [['scan', 6]])
+    }
 })
 
 test('the simulated source hands its messages to the worker only while shown', () => {
@@ -198,4 +221,18 @@ test('a worker that cannot be made leaves the feed closed', () => {
     assert.throws(feed.show)
     assert.equal(feed.shown, false)
     feed.hide()
+})
+
+test('the people of a scan are passed on while the view shows', () => {
+    const { feed, say, events } = make()
+    feed.show()
+    feed.view({ displayMs: 5, frame: 'odom', floorZ: 0, mapStampMs: null }, createTfTracks())
+    say({ type: 'people', stampMs: 5, frame: 'odom', people: [{ id: 1 }], surfaces: [] })
+    assert.deepEqual(events.at(-1), ['people', 5, 1])
+    say({ type: 'people', stampMs: 6, frame: 'map', people: [{ id: 1 }], surfaces: [] })
+    assert.deepEqual(events.at(-1), ['people', 5, 1])
+    feed.hide()
+    const { length } = events
+    say({ type: 'people', stampMs: 6, frame: 'odom', people: [], surfaces: [] })
+    assert.equal(events.length, length)
 })

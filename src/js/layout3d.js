@@ -4,6 +4,9 @@ import { castScan } from './mockCloud.js'
 import { createNav3d } from './nav3d.js'
 import { BASE_FRAME, STALE_MS } from './navState.js'
 import { createQuality, qualityParam } from './navQuality.js'
+import { createPeopleLayer } from './peopleLayer.js'
+import { DEFAULT_RADIUS_M, PERSON_LABEL, parseClassRadius } from './peopleLabels.js'
+import { createPeopleTrack } from './peopleTrack.js'
 import { headingOf } from './poseTrack.js'
 import { loadRobotModel } from './robotModel.js'
 import { createScanFeed } from './scanFeed.js'
@@ -16,6 +19,7 @@ import { createViewGestures } from './viewGestures.js'
 
 const TOPIC_STATUS_TIMEOUT_MS = 5000
 const ROBOT_MODEL_URL = '/models/robot.json'
+const FUSION_SETTINGS_PATH = '/api/config/fusion'
 /** Time between two drawn places of the module past which the poses received between them join the trail, ms. */
 const TRAIL_GAP_MS = 250
 /** Most poses kept for the trail until the display reaches them. */
@@ -28,6 +32,11 @@ async function fetchStatus(url) {
     } catch {
         return null
     }
+}
+
+/** The text of a setting that may be a list of its words. */
+function settingText(value) {
+    return Array.isArray(value) && value.every((part) => typeof part === 'string') ? value.join(' ') : value
 }
 
 /**
@@ -53,8 +62,9 @@ async function fetchStatus(url) {
  *   `draw(viewModel, displayMs, timeMs, settings, colors)` draws a frame. `resize(widthPx, heightPx)` sets the
  *   canvas's size in CSS pixels. `reset(state)` starts again with another createNavState. `scanShown` is whether
  *   the last frame had a scan and `trailAvailable` whether the grid's frame allows a trail. The trail goes on while
- *   the layout is hidden. `dispose()` ends the layout for good. `nav3d`, `quality`, `scanFeed` and `view`, what
- *   nav3d's last draw returned, are the parts.
+ *   the layout is hidden. `overImage` is `{object, count}` with the people of the last frame, for createRouteOverlay's
+ *   draw, null without a scan. `readRadius()` reads the radius of people from fusion's settings again. `dispose()`
+ *   ends the layout for good. `nav3d`, `quality`, `scanFeed` and `view`, what nav3d's last draw returned, are the parts.
  */
 export function createLayout3d({
     canvas, viewpointButtons, transport, source, video, state, quality: qualityText, still, onWorking, onFailed, onGoal,
@@ -67,6 +77,12 @@ export function createLayout3d({
     let view = null
     let poses = { revision: 0, waiting: [] }
     let trailMs = -Infinity
+    let shownPeople = []
+    let radius = DEFAULT_RADIUS_M
+    let radiusReads = 0
+    let colorsSet = null
+    const people = createPeopleTrack()
+    const overImage = createPeopleLayer({ order: { surface: -3, points: -2, ring: 1 }, overImage: true })
     let scanArrivedMs = -Infinity
 
     transport.castScans?.(castScan)
@@ -82,8 +98,12 @@ export function createLayout3d({
         location: window.location,
         onScan(scan) {
             const sensor = floor.frameId ? tracks.poseAt(floor.frameId, scanFeed.frameId, scan.stampMs) : null
-            nav3d.showScan(scan, sensor?.p ?? null)
+            const found = people.of(scan.stampMs)
+            shownPeople = found.people
+            nav3d.showScan(scan, sensor?.p ?? null, found)
+            overImage.show(scan, found)
         },
+        onPeople: people.push,
         onArrived(topic, stampMs) {
             scanArrivedMs = source.now()
             video?.observe(topic, stampMs)
@@ -97,6 +117,19 @@ export function createLayout3d({
         state.followTransforms(tracks)
         poses = { revision: 0, waiting: [] }
         trailMs = -Infinity
+    }
+
+    function forgetScan() {
+        people.clear()
+        overImage.clear()
+        nav3d.forgetScan()
+        shownPeople = []
+    }
+
+    async function readRadius() {
+        const read = ++radiusReads
+        const { status, body } = await transport.request('GET', FUSION_SETTINGS_PATH)
+        if (read === radiusReads) radius = parseClassRadius(status === 200 ? settingText(body?.CLASS_RADIUS) : null, PERSON_LABEL)
     }
 
     function takePoses() {
@@ -120,6 +153,7 @@ export function createLayout3d({
 
     function updateTrail(viewModel, module, displayMs) {
         const frameId = viewModel.grid?.header.frameId ?? null
+        if (frameId !== floor.frameId) forgetScan()
         if (frameId !== floor.frameId || trailMs - displayMs > DISCONTINUITY_MS) {
             poses = { revision: 0, waiting: [] }
             trailMs = -Infinity
@@ -166,11 +200,14 @@ export function createLayout3d({
 
     follow(state)
     listen()
+    readRadius()
+    window.addEventListener('focus', readRadius)
     loadRobotModel(new URL(ROBOT_MODEL_URL, window.location.href).href).then(nav3d.setModel)
 
     function hide() {
         if (!scanFeed.shown) return
         scanFeed.hide()
+        forgetScan()
         video?.forget(scanFeed.topic)
         clock.reset()
         quality.pause()
@@ -189,6 +226,10 @@ export function createLayout3d({
         get view() {
             return view
         },
+        get overImage() {
+            return nav3d.scanShown ? overImage : null
+        },
+        readRadius,
         nav3d,
         quality,
         scanFeed,
@@ -214,22 +255,35 @@ export function createLayout3d({
             updateTrail(viewModel, place.module, displayMs)
             const drawing = !known || quality.frame(timeMs)
             if (known) {
-                scanFeed.settings({ quality: quality.level })
+                const personClass = viewModel.labels.findIndex((label) => label.toLowerCase() === PERSON_LABEL)
+                scanFeed.settings({
+                    quality: quality.level,
+                    radius,
+                    personClass: personClass < 0 ? null : personClass,
+                    labelsAsPublished: settings.layers.published,
+                })
                 scanFeed.view({ displayMs, frame: frameId, floorZ, mapStampMs }, tracks)
             }
-            if (drawing) view = nav3d.draw(viewModel, place, settings, colors, timeMs / 1000)
+            if (colorsSet !== colors) overImage.setColor(colors.scenePerson)
+            colorsSet = colors
+            overImage.setPointScale(window.devicePixelRatio || 1)
+            const moved = people.movedBy(shownPeople, displayMs ?? 0)
+            overImage.move(moved, { floorZ, rings: settings.layers.rings })
+            if (drawing) view = nav3d.draw(viewModel, { ...place, moved }, settings, colors, timeMs / 1000)
         },
         resize: nav3d.resize,
         reset(next) {
             follow(next)
             clock.reset()
             nav3d.reset()
+            forgetScan()
             if (!scanFeed.shown) return
             scanFeed.hide()
             scanFeed.show()
         },
         dispose() {
             stopTransforms()
+            window.removeEventListener('focus', readRadius)
             transport.castScans?.(null)
             hide()
             scanFeed.dispose()

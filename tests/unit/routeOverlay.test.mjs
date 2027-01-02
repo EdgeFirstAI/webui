@@ -83,3 +83,9 @@ test('without WebGL 2 the overlay is not working, hides its canvas and draws not
     assert.equal(contexts, 1)
     assert.deepEqual([canvas.hidden, canvas.width, canvas.height], [true, 300, 150])
 })
+
+test('the overlay asks for a transparent canvas with a depth buffer', () => {
+    const asked = []
+    createRouteOverlay({ getContext: (kind, { alpha, depth }) => (asked.push([kind, alpha, depth]), null) })
+    assert.deepEqual(asked, [['webgl2', true, true]])
+})

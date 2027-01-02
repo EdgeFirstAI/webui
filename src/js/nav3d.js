@@ -1,11 +1,12 @@
 // Copyright (C) 2025 Au-Zone Technologies Inc. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// The robot, the live scan, the floor map, the goal and the planned path in 3D, on a WebGL canvas.
+// The robot, the live scan, the people in it, the floor map, the goal and the planned path in 3D, on a WebGL canvas.
 
 import * as THREE from './three.js'
 import { createFloorLayer } from './floorLayer.js'
 import { createGlowPass } from './glowPass.js'
+import { createPeopleLayer } from './peopleLayer.js'
 import { createPointLayer } from './pointLayer.js'
 import { createPoseTrail } from './poseTrail.js'
 import { createRobotLayer } from './robotLayer.js'
@@ -153,18 +154,20 @@ function createRenderer(canvas) {
  *   `working` is false without WebGL 2, while the context is lost and after a shader fails; draw then does nothing.
  *   `viewpoint` is the createViewpoint it is seen from, and `trail` the createPoseTrail it draws.
  *   `resize(widthPx, heightPx)` sets the size of the canvas in CSS pixels.
- *   `showScan({stampMs, positions, count}, from)` replaces the scan: x, y and z of each point and the sensor's
- *   position `[x, y, z]`, metres in the grid's frame.
+ *   `showScan({stampMs, positions, count, labels}, from, found)` replaces the scan: x, y and z of each point, the
+ *   sensor's position `[x, y, z]`, metres in the grid's frame, and the people createPeopleLayer shows. A point with a
+ *   label is drawn with its person only.
  *   `draw(viewModel, place, settings, colors, seconds)` draws a view model of navState. place is `{module, heightM,
- *   displayMs, scanLive}`: the module's place, metres and radians in the grid's frame or null, its height above the
- *   floor or null, the display time, ms, and whether scans are arriving; a scan is not drawn when they are not, nor
- *   more than SCAN_HOLD_MS from the display time. settings are the
+ *   displayMs, scanLive, moved}`: the module's place, metres and radians in the grid's frame or null, its height above
+ *   the floor or null, the display time, ms, whether scans are arriving, and how far each person of the scan has moved,
+ *   metres; a scan is not drawn when none are arriving, nor more than SCAN_HOLD_MS from the display time. settings are the
  *   page's view settings, colors CSS colours by name, and seconds an animation clock that never goes back. Returns
  *   `{floorAt(x, y), module}`, the floor point under a place on the canvas in CSS pixels or null and the module's
  *   place, or null when nothing was drawn.
  *   `setModel(model)` takes a robot model from readRobotModel.
  *   `scanShown` is whether the last draw had a scan.
- *   `reset()` forgets the scan, the trail and the routes. `dispose()` gives up the canvas's WebGL context for good.
+ *   `forgetScan()` removes the scan and its people. `reset()` forgets the scan, the trail and the routes. `dispose()`
+ *   gives up the canvas's WebGL context for good.
  */
 export function createNav3d(canvas, { quality, still = () => false, onWorking = () => {} }) {
     const renderer = createRenderer(canvas)
@@ -194,11 +197,13 @@ export function createNav3d(canvas, { quality, still = () => false, onWorking = 
     trailPoints.setSize(TRAIL_SIZE)
     trailPoints.object.position.z = TRAIL_ABOVE_FLOOR_M
     route.object.position.z = ROUTE_ABOVE_FLOOR_M
-    const inOrder = [robot.object, floor.object, scanPoints.object, trailPoints.object, goal.object, route.object]
-    inOrder.forEach((object, i) => {
-        object.renderOrder = i
+    const people = createPeopleLayer({ order: { surface: 1, points: 2, ring: 9 } })
+    scene.add(people.object)
+    const orders = [[robot, 0], [floor, 3], [scanPoints, 5], [trailPoints, 6], [goal, 7], [route, 8]]
+    for (const [{ object }, order] of orders) {
+        object.renderOrder = order
         scene.add(object)
-    })
+    }
 
     const glow = working ? createGlowPass(renderer) : null
     const size = { widthPx: 0, heightPx: 0, density: 0 }
@@ -236,7 +241,8 @@ export function createNav3d(canvas, { quality, still = () => false, onWorking = 
 
     function uploadScan() {
         if (scanColors.length < scan.count * 3) scanColors = filled(scanColors, scan.count, scanColor)
-        scanPoints.update({ positions: scan.positions, colors: scanColors, count: scan.count })
+        const visible = scan.labels.map((label) => (label === 0 ? 1 : 0))
+        scanPoints.update({ positions: scan.positions, colors: scanColors, visible, count: scan.count })
     }
 
     function setColors(colors) {
@@ -248,6 +254,7 @@ export function createNav3d(canvas, { quality, still = () => false, onWorking = 
         goal.uniforms.color.value.set(colors.sceneGoal)
         light.pulseColor.value.set(colors.scenePulse)
         scanColor.set(colors.sceneScan)
+        people.setColor(colors.scenePerson)
         trailColor.set(colors.sceneTrail)
         scanColors = new Float32Array(0)
         trailVersion = null
@@ -257,6 +264,7 @@ export function createNav3d(canvas, { quality, still = () => false, onWorking = 
 
     function forgetScan() {
         scan = null
+        people.clear()
         pulse.reset()
     }
 
@@ -270,9 +278,14 @@ export function createNav3d(canvas, { quality, still = () => false, onWorking = 
     function updateScan(place, settings, seconds) {
         scanShown = scan !== null && place.scanLive && place.displayMs !== null && Math.abs(place.displayMs - scan.stampMs) <= SCAN_HOLD_MS
         scanPoints.object.visible = scanShown
+        people.object.visible = scanShown
         const wave = settings.layers.pulse && !still() ? pulse.at(seconds) : null
         light.pulseReached.value = wave?.reachedM ?? NO_PULSE_M
         if (wave) light.pulseFrom.value.set(...wave.from)
+    }
+
+    function updatePeople({ moved }, { floorZ }, settings) {
+        if (scanShown) people.move(moved, { floorZ, rings: settings.layers.rings })
     }
 
     function showTrail(settings) {
@@ -334,6 +347,7 @@ export function createNav3d(canvas, { quality, still = () => false, onWorking = 
             floorZ, widthM: settings.footprintWidthM, heightM: place.heightM ?? DEFAULT_MODULE_HEIGHT_M,
         })
         updateScan(place, settings, seconds)
+        updatePeople(place, viewModel, settings)
         showTrail(settings)
         updateRoute(viewModel, settings, seconds)
         updateGoal(viewModel, settings, seconds)
@@ -359,13 +373,15 @@ export function createNav3d(canvas, { quality, still = () => false, onWorking = 
             light.gain.value = Math.max(LEAST_SCAN_GAIN, share)
             scanPoints.setSize({ ...SCAN_SIZE, minPixels: Math.max(SMALLEST_SCAN_PIXELS, SCAN_SIZE.minPixels * share) })
         },
-        showScan(next, from) {
+        showScan(next, from, found) {
             scan = next
+            people.show(next, found)
             if (colorsSet) uploadScan()
             if (lastSeconds !== null && from) pulse.scanShown(from, lastSeconds)
         },
         draw,
         setModel: (model) => robot.setModel(model),
+        forgetScan,
         reset,
         dispose() {
             working = false

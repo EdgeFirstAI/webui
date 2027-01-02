@@ -650,6 +650,8 @@
                             <li><span class="nav-swatch" style="background-color: var(--color-nav-3d-free)"></span>Dots on the floor: free, dimmer with cost and distance</li>
                             <li><span class="nav-swatch" style="background-color: var(--color-nav-3d-occupied)"></span>Dots on the floor: occupied</li>
                             <li><span class="nav-swatch" style="background-color: var(--color-nav-3d-scan)"></span>Fine points: live LiDAR scan</li>
+                            <li><span class="nav-swatch" style="background-color: var(--color-nav-3d-person)"></span>Surfaces and points: people</li>
+                            <li><span class="nav-swatch" style="background-color: var(--color-nav-3d-person)"></span>Label radius: red ring around a person</li>
                             <li><span class="nav-swatch" style="background-color: var(--color-nav-3d-pulse)"></span>Wave through the points: a new scan has arrived</li>
                             <li><span class="nav-swatch" style="background-color: var(--color-nav-3d-trail)"></span>Thin dots: where the module has been</li>
                             <li><span class="nav-swatch" style="background-color: var(--color-nav-3d-robot)"></span>Robot, its front marked by the arrow</li>
@@ -712,6 +714,8 @@
                         <label><input type="checkbox" data-layer="figures" data-testid="navigation-toggle-figures"> Figures</label>
                         <label data-scene-layer><input type="checkbox" data-layer="trail" data-testid="navigation-toggle-trail"> Trail <span id="navigation-note-trail" class="nav-toggle-note" data-testid="navigation-note-trail" hidden>Needs odometry</span></label>
                         <label data-scene-layer><input type="checkbox" data-layer="pulse" data-testid="navigation-toggle-pulse"> Scan pulse</label>
+                        <label data-scene-layer><input type="checkbox" data-layer="rings" data-testid="navigation-toggle-rings"> Label radius</label>
+                        <label data-scene-layer><input type="checkbox" data-layer="published" data-testid="navigation-toggle-published"> Labels as published</label>
                     </div>
                 </div>
                 <div>

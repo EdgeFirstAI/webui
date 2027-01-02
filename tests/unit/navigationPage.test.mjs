@@ -4,9 +4,12 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createLayout3d } from '../../src/js/layout3d.js'
+import { NO_CLASS } from '../../src/js/navCodec.js'
 import { createNavState, STATE_KEYS } from '../../src/js/navState.js'
+import { parsePointCloud2 } from '../../src/js/pointcloud2.js'
+import * as THREE from '../../src/js/three.js'
 import { REASON_CODE } from '../../src/js/vocabulary.js'
-import { openPage } from './fixtures/page.mjs'
+import { drawnBy, openPage } from './fixtures/page.mjs'
 
 const SCRIPTS = new URL('../../src/js/', import.meta.url)
 const DEFAULT_MODULES = [
@@ -67,6 +70,27 @@ function choose(page, layout) {
 function hide(page, hidden) {
     page.document.hidden = hidden
     page.document.dispatch('visibilitychange')
+}
+
+/** Makes the worker's answers come a few frames late from now on. */
+function delayAnswers(page) {
+    const [worker] = page.workers
+    const { onmessage } = worker
+    const later = (frames, act) => (frames === 0 ? act() : setImmediate(() => later(frames - 1, act)))
+    worker.onmessage = (event) => later(3, () => onmessage(event))
+}
+
+/** Takes the labels off the scans from now on. */
+function removeLabels(page) {
+    const [worker] = page.workers
+    const { handle } = worker
+    worker.handle = (message) => {
+        if (message.type === 'message') {
+            const { dataView, totalPoints, pointStep, fieldMap } = parsePointCloud2(message.buffer)
+            for (let i = 0; i < totalPoints; i++) dataView.setUint16(i * pointStep + fieldMap.vision_class.offset, NO_CLASS, true)
+        }
+        handle(message)
+    }
 }
 
 const swap = (page) => page.get('navigation-button-swap').dispatch('click')
@@ -140,7 +164,7 @@ const FAILURES = [
     }],
 ]
 
-test('the transforms are not followed after the 3D view failed', () => quietly(async () => {
+test('after the 3D view failed neither the transforms nor the radius are followed', () => quietly(async () => {
     const page = await open3d({ query: '&scene=robot' })
     await page.run(500)
     const { trail } = page.debug.layout3d.nav3d
@@ -151,6 +175,9 @@ test('the transforms are not followed after the 3D view failed', () => quietly(a
     }
     await page.run(1000)
     assert.equal(calls, 1)
+    const { length } = page.requests
+    globalThis.window.dispatch('focus')
+    assert.equal(page.requests.length, length)
 }))
 
 test('without new grids the poses waiting for the trail stay within bounds', async () => {
@@ -164,18 +191,19 @@ test('without new grids the poses waiting for the trail stay within bounds', asy
         canvas: page.get('navigation-canvas-3d'), viewpointButtons: [], transport, source, state, quality: null, still: () => true,
         video: null, onWorking() {}, onFailed() {}, onGoal() {},
     })
-    const viewModel = { grid: { header: { frameId: 'odom' } }, mapStampMs: null, floorZ: 0, module: null, modulePoseMs: null }
+    const viewModel = { grid: { header: { frameId: 'odom' } }, mapStampMs: null, floorZ: 0, module: null, modulePoseMs: null, labels: [] }
     layout.nav3d.draw = () => null
     const extended = []
     layout.nav3d.trail.update = ({ module }) => extended.push(module)
     layout.show()
-    layout.draw(viewModel, 1000, 0, {}, {})
+    const draw = (displayMs, timeMs) => layout.draw(viewModel, displayMs, timeMs, { layers: {} }, {})
+    draw(1000, 0)
     for (let i = 1; i <= 3000; i++) {
         tracks.push('odom', 'base_link', 1000 + i, { x: i, y: 0, z: 0 }, { x: 0, y: 0, z: 0, w: 1 })
-        layout.draw(viewModel, 1000, i, {}, {})
+        draw(1000, i)
     }
     extended.length = 0
-    layout.draw(viewModel, 4000, 3001, {}, {})
+    draw(4000, 3001)
     assert.ok(extended.length > 1000 && extended.length < 1100, String(extended.length))
 })
 
@@ -223,7 +251,7 @@ for (const [name, options, breakIt] of FAILURES) {
         page.document.querySelector(`[data-drive-mode="${mode}"]`).dispatch('click')
         await page.run(500)
         assert.equal(pressed(mode), true)
-        assert.deepEqual(page.requests.map(({ method, path }) => `${method} ${path}`), REQUESTS)
+        assert.deepEqual(page.requests.filter(({ method }) => method !== 'GET').map(({ method, path }) => `${method} ${path}`), REQUESTS)
 
         report(page, () => ({ sensorObstructed: true }))
         await page.run(100)
@@ -258,10 +286,64 @@ test('leaving the layout or hiding the page closes the scan stream, and coming b
     assert.equal(page.workers.length, 1)
 })
 
-for (const [name, leave, back] of [
+const ABSENCES = [
     ['another layout shows', (page) => choose(page, 'split'), (page) => choose(page, '3d')],
     ['the page is hidden', (page) => hide(page, true), (page) => hide(page, false)],
-]) {
+]
+
+for (const [name, leave, back] of ABSENCES) {
+    test(`people who go while ${name} are not there on the return`, async () => {
+        const page = await open3d({ query: '&scene=pair' })
+        await page.run(1500)
+        const { layout3d } = page.debug
+        assert.equal(layout3d.overImage.count, 2)
+        leave(page)
+        removeLabels(page)
+        await page.run(3000, { drawing: !page.document.hidden })
+        back(page)
+        for (let ms = 0; ms < 1500; ms += 100) {
+            await page.run(100)
+            assert.equal(layout3d.overImage?.count ?? 0, 0, `${ms}`)
+        }
+        assert.equal(layout3d.scanShown, true)
+    })
+
+    test(`people who stay while ${name} are there on the return, however short`, async () => {
+        const page = await open3d({ query: '&scene=pair' })
+        await page.run(1500)
+        delayAnswers(page)
+        leave(page)
+        await page.run(32, { drawing: !page.document.hidden })
+        back(page)
+        await page.run(16)
+        assert.equal(page.debug.layout3d.overImage, null)
+        await page.run(1000)
+        assert.equal(root(page).dataset.layout, '3d')
+        assert.equal(page.debug.layout3d.overImage.count, 2)
+    })
+}
+
+test('a change of frame and back between two drawn frames keeps the 3D view', async () => {
+    const page = await open3d({ query: '&scene=pair' })
+    await page.run(1500)
+    delayAnswers(page)
+    const { quality } = page.debug.layout3d
+    const { frame } = quality
+    let frameId = null
+    report(page, ({ grid }) => (frameId && grid ? { grid: { ...grid, header: { ...grid.header, frameId } } } : {}))
+    quality.frame = () => false
+    await page.run(16)
+    frameId = 'map'
+    await page.run(16)
+    frameId = null
+    await page.run(16)
+    quality.frame = frame
+    await page.run(1000)
+    assert.equal(root(page).dataset.layout, '3d')
+    assert.equal(page.debug.layout3d.overImage.count, 2)
+})
+
+for (const [name, leave, back] of ABSENCES) {
     test(`the trail goes on while ${name}`, async () => {
         const page = await open3d({ query: '&scene=robot' })
         await page.run(3000)
@@ -301,4 +383,100 @@ test('the clock of the video gets the stamps of the scans, until the layout is l
     assert.deepEqual(forgotten, [])
     layout.hide()
     assert.deepEqual(forgotten, ['fusion/lidar'])
+})
+
+const lastSetting = (page, name) => page.workers[0].posted.filter((m) => m.type === 'settings' && name in m).at(-1)?.[name]
+
+for (const [name, reply, metres] of [
+    ['a setting', { status: 200, body: { CLASS_RADIUS: 'person=0.4' } }, 0.4],
+    ['a list of words', { status: 200, body: { CLASS_RADIUS: ['person=0.7,', 'chair', '=', '1'] } }, 0.7],
+    ['none', { status: 200, body: { CLASS_RADIUS: 'none' } }, null],
+    ['no person', { status: 200, body: { CLASS_RADIUS: 'chair=0.4' } }, null],
+    ['a number', { status: 200, body: { CLASS_RADIUS: 4 } }, 0.5],
+    ['no such setting', { status: 200, body: {} }, 0.5],
+    ['a refusal', { status: 403, body: { CLASS_RADIUS: 'none' } }, 0.5],
+    ['no reply', { status: 0, body: null }, 0.5],
+]) {
+    test(`the radius is read again when the page gets the focus: ${name}`, async () => {
+        const page = await open3d({ query: '&scene=pair' })
+        page.debug.transport.request = async (method, path) => {
+            assert.equal(`${method} ${path}`, 'GET /api/config/fusion')
+            return reply
+        }
+        await page.run(300)
+        assert.equal(lastSetting(page, 'radius'), 0.5)
+        globalThis.window.dispatch('focus')
+        await page.run(300)
+        assert.equal(lastSetting(page, 'radius'), metres)
+        assert.equal(page.debug.layout3d.overImage.count, 2)
+    })
+}
+
+test('an answer that comes after the answer to a later reading of the radius is dropped', async () => {
+    const page = await open3d({ query: '&scene=pair' })
+    await page.run(300)
+    const answers = []
+    page.debug.transport.request = () => new Promise((resolve) => answers.push((text) => resolve({ status: 200, body: { CLASS_RADIUS: text } })))
+    globalThis.window.dispatch('focus')
+    globalThis.window.dispatch('focus')
+    assert.equal(answers.length, 2)
+    answers[1]('person=0.4')
+    await page.run(100)
+    answers[0]('person=0.9')
+    await page.run(300)
+    assert.equal(lastSetting(page, 'radius'), 0.4)
+})
+
+test('the radius is read as the 3D view opens and never by the other layouts', async () => {
+    const reads = (page) => page.requests.filter(({ path }) => path === '/api/config/fusion').length
+    const page = await openPage({ query: '&scene=pair' })
+    await page.run(300)
+    globalThis.window.dispatch('focus')
+    await page.run(100)
+    assert.equal(reads(page), 0)
+    choose(page, '3d')
+    await page.loaded()
+    assert.equal(reads(page), 1)
+})
+
+test('the label radius is shown by default and the published labels are not, and both have a toggle', async () => {
+    const page = await open3d({ query: '&scene=pair' })
+    await page.run(500)
+    const ring = () => page.debug.layout3d.overImage.object.children[0].children[2].children[0].visible
+    assert.equal(ring(), true)
+    assert.equal(lastSetting(page, 'labelsAsPublished'), false)
+    assert.equal(lastSetting(page, 'personClass'), 0)
+    const set = async (name, checked) => {
+        const toggle = page.get(`navigation-toggle-${name}`)
+        assert.equal(page.shown(toggle.closest('label')), true)
+        assert.equal(toggle.checked, !checked)
+        toggle.checked = checked
+        toggle.dispatch('change')
+        await page.run(300)
+    }
+    await set('rings', false)
+    assert.equal(ring(), false)
+    await set('rings', true)
+    await set('published', true)
+    assert.equal(lastSetting(page, 'labelsAsPublished'), true)
+    assert.equal(ring(), false)
+    assert.equal(page.debug.layout3d.overImage.count, 2)
+})
+
+test('over the camera people are drawn first, then the path, then the rings', async () => {
+    const page = await open3d({ query: '&scene=pair' })
+    const canvas = page.get('navigation-canvas-route')
+    await page.run(1500)
+    const { object } = page.debug.layout3d.overImage
+    const renderer = new THREE.WebGLRenderer({ canvas, context: canvas.getContext('webgl2') })
+    const drawn = drawnBy(() => renderer.render(object.parent, new THREE.Camera())).map(({ material }) => (
+        ['opacity', 'routeLength', 'reach'].find((name) => name in material.uniforms)
+    ))
+    assert.deepEqual(drawn, ['opacity', 'opacity', 'routeLength', 'reach', 'reach'])
+})
+
+test('the page never calls the label radius a safety distance or a clearance', () => {
+    const html = readFileSync(new URL('../navigation.html', SCRIPTS), 'utf8')
+    assert.match(html, /Label radius/)
+    assert.doesNotMatch(html, /safety|clearance|keep-out/i)
 })

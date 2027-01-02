@@ -104,6 +104,8 @@ function createTrack({ waypoints, speed = 0, loop = false, static: fixed = false
     }
 }
 
+const missedAt = ({ missedS = [] }, timeS) => missedS.some(([from, to]) => timeS >= from && timeS < to)
+
 function shadowOf(disc, pose) {
     const dist = Math.hypot(disc.x - pose.x, disc.y - pose.y)
     return {
@@ -127,7 +129,8 @@ function blocks({ disc, bearing, half, dist }, cellBearing, range, x, y) {
  * Simulated floor with people, a sensor and a planner, publishing decoded ROS messages.
  * @param {object} scene Grid geometry and frame, sensor wedge, camera, people, optional robot,
  *   initial goal, scripted events, memory policy and optional `planner: {planningUpdates, replanningUpdates}`
- *   (createPlanner options; 3 and 6 by default). Distances in metres, times in seconds.
+ *   (createPlanner options; 3 and 6 by default). Distances in metres, times in seconds. A person's `missedS` lists
+ *   the times [from, to) at which their points have no labels.
  * @param {{seed?: number, footprintWidthM?: number}} [opts] Seed of the world's random generators, and the
  *   planner's footprint width in metres in place of the scene's.
  * @returns {{step: function(): Array<{key: string, message: object}>, timeMs: number, stampMs: number,
@@ -176,6 +179,7 @@ export function createWorld(scene, { seed = 1, footprintWidthM } = {}) {
         radius: p.radius,
         heightM: p.heightM ?? DEFAULT_HEIGHT_M,
         startMs: (p.startS ?? 0) * 1000,
+        missedS: p.missedS,
         at: createTrack(p),
     }))
     const robotAt = scene.robot ? createTrack(scene.robot) : () => ({ x: 0, y: 0, yaw: 0 })
@@ -208,7 +212,9 @@ export function createWorld(scene, { seed = 1, footprintWidthM } = {}) {
     let firstStamp = null
     const counters = { scansProcessed: 0, scansSkipped: 0, classMisses: 0, plans: 0, failedChecks: 0 }
 
-    const discsAt = (ms) => people.filter((p) => ms >= p.startMs).map((p) => ({ ...p, ...p.at((ms - p.startMs) / 1000) }))
+    const discsAt = (ms) => people.filter((p) => ms >= p.startMs).map((p) => ({
+        ...p, ...p.at((ms - p.startMs) / 1000), missed: missedAt(p, ms / 1000),
+    }))
 
     function setPolicy({ memory = 'hold', holdS = 5, planThroughRemembered = true } = {}) {
         policy = { memory, holdS, planThroughRemembered }
@@ -293,7 +299,7 @@ export function createWorld(scene, { seed = 1, footprintWidthM } = {}) {
                         y: y + NOISE_M * gaussian(rng),
                         z: z + NOISE_M * gaussian(rng),
                         reflect: Math.floor(rng() * 256),
-                        vision_class: rng() < UNCLASSIFIED_SHARE ? NO_CLASS : d.classId,
+                        vision_class: rng() < UNCLASSIFIED_SHARE || d.missed ? NO_CLASS : d.classId,
                         instance_id: d.id,
                         provenance: 0,
                         height: z,

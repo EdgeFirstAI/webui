@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { readFileSync } from 'node:fs'
 import { createScanWorker } from '../../../src/js/scanWorker.js'
+import * as THREE from '../../../src/js/three.js'
 
 // Enough of a browser to run navigation.js on navigation.html with the simulated source.
 
@@ -176,6 +177,22 @@ export function createFakeGl(canvas) {
     return gl
 }
 
+/** The objects without a render hook of their own that three.js draws while `draw` runs, in order. */
+export function drawnBy(draw) {
+    const { prototype } = THREE.Object3D
+    const { onBeforeRender } = prototype
+    const drawn = []
+    prototype.onBeforeRender = function record() {
+        if (this.material) drawn.push(this)
+    }
+    try {
+        draw()
+    } finally {
+        prototype.onBeforeRender = onBeforeRender
+    }
+    return drawn
+}
+
 /**
  * Open the Navigation page.
  * @param {object} [options]
@@ -234,7 +251,11 @@ export async function openPage({ query = '', stored = {}, webgl = 'fake', worker
         terminate() { this.terminated = true }
     }
     const location = new URL(`http://127.0.0.1/navigation.html?source=mock${query}`)
+    const listeners = new Element('window')
     const window = {
+        addEventListener: (name, listener) => listeners.addEventListener(name, listener),
+        removeEventListener: (name, listener) => listeners.removeEventListener(name, listener),
+        dispatch: (name) => listeners.dispatch(name),
         location, devicePixelRatio: 1, showToast() {}, matchMedia: () => ({ matches: false, addEventListener() {} }),
     }
     const localStorage = { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)) }
