@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import StampBuffer from './StampBuffer.js'
 import { NO_CLASS } from './navCodec.js'
+import { MARK_BYTES, canInflate, decodePackedAsync, isPacked, readPackedHeader } from './packedCloud.js'
 import { HOLD_MS, findPeople, publishedPeople } from './peopleLabels.js'
 import { personSurface } from './personSurface.js'
 import { PICTURE_REACH_MS } from './pictureReader.js'
@@ -10,7 +11,9 @@ import { CARRY_MS, applyPose, createPoseTrack, isFixedFrame } from './poseTrack.
 import createReconnectingSocket from './reconnectingSocket.js'
 import { createRoomCache } from './roomCache.js'
 import { createRoomMap, createRoomWatch } from './roomMap.js'
-import { DISCONTINUITY_MS, readHeader } from './stamp.js'
+import { createScanTiming, withTiming } from './scanTiming.js'
+import { plainScanUrl } from './scanTopic.js'
+import { DISCONTINUITY_MS, readHeader, readStamp, stampToMs } from './stamp.js'
 
 // Web Worker that receives whole LiDAR scans, over its own connection or as messages from the page, and answers
 // each display time with the scan to show. No DOM or three.js dependency.
@@ -23,31 +26,54 @@ const BESIDE_PERSON_M = 0.15
 const PERSON_FROM_M = 0.05
 const PERSON_TO_M = 2.2
 const PICTURES_KEPT = 16
+const SOCKET_OPEN = 1
+
+/** The value of a field at a point of a cloud from parsePointCloud2, null when the cloud has no such field. */
+function plainReader(cloud) {
+    return (name) => {
+        const field = cloud.fieldMap[name]
+        return field ? (i) => readField(cloud, i, field) : null
+    }
+}
+
+/** The same for a cloud from decodePackedAsync. */
+function packedReader({ count, positions, fields }) {
+    return (name) => {
+        const axis = ['x', 'y', 'z'].indexOf(name)
+        if (axis >= 0) return (i) => positions[i * 3 + axis]
+        if (!Object.hasOwn(fields, name)) return null
+        const values = fields[name]
+        const width = values.length / count
+        return (i) => values[i * width]
+    }
+}
 
 /** The points of a cloud that have a position, in the cloud's own frame, and their labels. */
-function decodePoints(cloud) {
-    const { x, y, z, vision_class: visionClass, instance_id: instance, track_id: track, reflect } = cloud.fieldMap
+function decodePoints(total, reader) {
+    const [x, y, z, visionClass, instance, track, reflect] = [
+        'x', 'y', 'z', 'vision_class', 'instance_id', 'track_id', 'reflect',
+    ].map(reader)
     if (!x || !y || !z) throw new RangeError('point position')
-    const positions = new Float32Array(cloud.totalPoints * 3)
-    const ranges = new Float32Array(cloud.totalPoints)
-    const classes = new Uint16Array(cloud.totalPoints).fill(NO_CLASS)
-    const instances = new Uint32Array(cloud.totalPoints)
-    const tracks = new Uint32Array(cloud.totalPoints)
-    const reflects = reflect ? new Uint8ClampedArray(cloud.totalPoints) : null
+    const positions = new Float32Array(total * 3)
+    const ranges = new Float32Array(total)
+    const classes = new Uint16Array(total).fill(NO_CLASS)
+    const instances = new Uint32Array(total)
+    const tracks = new Uint32Array(total)
+    const reflects = reflect ? new Uint8ClampedArray(total) : null
     let count = 0
-    for (let i = 0; i < cloud.totalPoints; i++) {
-        const px = readField(cloud, i, x)
-        const py = readField(cloud, i, y)
-        const pz = readField(cloud, i, z)
+    for (let i = 0; i < total; i++) {
+        const px = x(i)
+        const py = y(i)
+        const pz = z(i)
         if (!Number.isFinite(px + py + pz) || (px === 0 && py === 0 && pz === 0)) continue
         positions[count * 3] = px
         positions[count * 3 + 1] = py
         positions[count * 3 + 2] = pz
         ranges[count] = Math.hypot(px, py, pz)
-        if (visionClass) classes[count] = readField(cloud, i, visionClass)
-        if (instance) instances[count] = readField(cloud, i, instance)
-        if (track) tracks[count] = readField(cloud, i, track)
-        if (reflect) reflects[count] = readField(cloud, i, reflect)
+        if (visionClass) classes[count] = visionClass(i)
+        if (instance) instances[count] = instance(i)
+        if (track) tracks[count] = track(i)
+        if (reflect) reflects[count] = reflect(i)
         count++
     }
     return { positions, ranges, classes, instances, tracks, reflect: reflects, count }
@@ -71,12 +97,21 @@ function placed({ positions, count }, pose) {
 /**
  * The worker's handling of messages, without the worker.
  * @param {function(object, ArrayBuffer[]=): void} post Sends a message to the page, with the buffers to transfer.
- * @param {{openSocket?: function(object): {stop: function(): void}, cache?: object}} [options] Opens a connection from
- *   the options of createReconnectingSocket; and a createRoomCache.
+ * @param {{openSocket?: function(object): {socket: (WebSocket|null), reopen: function(): void, stop: function(): void},
+ *   openTiming?: function(object): object, decode?: function(ArrayBuffer): Promise<object>,
+ *   cache?: object}} [options] Opens a connection from the options of
+ *   createReconnectingSocket; times it from those of createScanTiming; decodes packed scans as decodePackedAsync; and
+ *   a createRoomCache.
  * @returns {function(object): void} Takes a message from the page, a plain object with a `type`; an unknown type is
  *   ignored. Times are header stamps in ms, lengths metres.
- *   `open` {url, device} connects to a point cloud topic of a device in place of any connection before it.
- *   `message` {buffer, device} is one point cloud message, as from the connection.
+ *   `open` {url, device, timing} connects to a point cloud topic of a device in place of any connection before it. With
+ *   timing true the address asks for timing, and the page is sent the `timing` of createScanTiming.
+ *   An address of scanUrl asks for packed scans. When the first scan of such a connection is plain, that scan is left out
+ *   and the address is opened at once without packed scans, until that connection is lost. Without canInflate packed
+ *   scans are not asked for.
+ *   `message` {buffer, device} is one point cloud message, as from the connection: a PointCloud2, or a packed one.
+ *   Each packed scan is confirmed on its connection once it is decoded or rejected. One whose stamp cannot be read
+ *   closes the connection, which opens again.
  *   `view` {displayMs, frame, scanFrame, floorZ, mapStamp, poses} asks for the scan at a time in the grid's frame, of
  *   those in scanFrame; floorZ is the height of the floor there and mapStamp the stamp the map began at, null when
  *   unknown, and poses are new samples `{stampMs, p, q}` of scanFrame in the grid's frame, and every one after either
@@ -93,7 +128,7 @@ function placed({ positions, count }, pose) {
  *   labels} when the scan to show changes, x, y and z of each point in the grid's frame `frame` and its person's place
  *   in `people` plus 1, or 0; `people` {stampMs, frame, people, surfaces} before the scan it belongs to, and for the
  *   scan after the shown one once its pose is known; and `state` {connected, packed, topicHasReflect} on each change of
- *   the connection.
+ *   the connection; packed is true once a packed scan has come over it.
  *   people are `{id, x, y, radius, held}`: the centre in the grid's frame, and whether the person is kept without
  *   labels. radius is null when the labels are as published: when asked for, without a radius, without a floor height
  *   or when finding the people fails. surfaces are `{id, positions, indices}` from personSurface. A scan without
@@ -111,7 +146,9 @@ function placed({ positions, count }, pose) {
  *   The scan to show is the newest at or before the display time that has a pose no more than CARRY_MS from a
  *   sample; in a frame that moves with the robot any pose will do.
  */
-export function createScanWorker(post, { openSocket = createReconnectingSocket, cache = createRoomCache() } = {}) {
+export function createScanWorker(post, {
+    openSocket = createReconnectingSocket, openTiming = createScanTiming, decode = decodePackedAsync, cache = createRoomCache(),
+} = {}) {
     const scans = new StampBuffer({ capacity: SCANS_KEPT })
     const poses = createPoseTrack()
     const pictures = new StampBuffer({ capacity: PICTURES_KEPT })
@@ -128,6 +165,12 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket, 
     let warned = false
     let peopleFailed = false
     let socket = null
+    let timing = null
+    /** Changes with each stream received. */
+    let stream = 0
+    /** Steps of decoding that are not done, and a promise of the last of them. */
+    let decoding = 0
+    let decoded = Promise.resolve()
     let frame = null
     let floorZ = null
     let scanFrame = null
@@ -155,28 +198,104 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket, 
         post({ type: 'state', ...state })
     }
 
+    function warn(error) {
+        if (!warned) console.warn('LiDAR scan not decoded:', error.message)
+        warned = true
+    }
+
+    function confirm(stamp, ws) {
+        if (ws?.readyState === SOCKET_OPEN) ws.send(JSON.stringify({ ack: stamp }))
+    }
+
+    /**
+     * Run a step of decoding once those before it are done, at once when they are. It is given a function that says
+     * whether the stream it came from is still the one received; it is not run once that is not so.
+     */
+    function inOrder(step) {
+        const from = stream
+        const isCurrent = () => from === stream
+        const run = () => (isCurrent() ? step(isCurrent) : null)
+        const running = decoding === 0 ? run() : decoded.then(run)
+        if (!running) return
+        decoding++
+        decoded = running.catch(warn).finally(() => { decoding-- })
+    }
+
     /** Keep a scan. When the clock went back, the scans and the room's limits from before it do not count. */
-    function keep(stampMs, scan) {
+    function keep({ stampMs, frameId }, total, reader) {
         if ((receivedMs ?? roomFromMs) - stampMs > DISCONTINUITY_MS) {
             roomFromMs = -Infinity
             roomedMs = -Infinity
         }
         receivedMs = stampMs
-        scans.push(stampMs, scan)
+        scans.push(stampMs, { ...decodePoints(total, reader), frameId })
+        setState({ topicHasReflect: reader('reflect') !== null })
+        warned = false
     }
 
-    function receive(buffer) {
+    function receivePlain(buffer) {
+        const times = timing
         try {
             const { stampMs, frameId } = readHeader(buffer)
+            const timed = times?.arrived(readStamp(buffer), buffer.byteLength, false)
             post({ type: 'arrived', stampMs, frameId })
-            const cloud = parsePointCloud2(buffer)
-            keep(stampMs, { ...decodePoints(cloud), frameId })
-            setState({ topicHasReflect: 'reflect' in cloud.fieldMap })
-            warned = false
+            inOrder(() => {
+                try {
+                    const cloud = parsePointCloud2(buffer)
+                    keep({ stampMs, frameId }, cloud.totalPoints, plainReader(cloud))
+                    times?.decoded(timed)
+                } catch (error) {
+                    warn(error)
+                    times?.failed(timed)
+                }
+            })
         } catch (error) {
-            if (!warned) console.warn('LiDAR scan not decoded:', error.message)
-            warned = true
+            warn(error)
         }
+    }
+
+    function receivePacked(buffer, { stamp, frameId }, ws) {
+        const times = timing
+        const stampMs = stampToMs(stamp.sec, stamp.nanosec)
+        const timed = times?.arrived(stamp, buffer.byteLength, true)
+        post({ type: 'arrived', stampMs, frameId })
+        setState({ packed: true })
+        inOrder(async (isCurrent) => {
+            try {
+                const cloud = await decode(buffer)
+                if (!isCurrent()) return
+                keep({ stampMs, frameId }, cloud.count, packedReader(cloud))
+                times?.decoded(timed)
+            } catch (error) {
+                warn(error)
+                times?.failed(timed)
+            }
+            confirm(stamp, ws)
+        })
+    }
+
+    /** Pass over a packed message with a damaged header; without a stamp to confirm, the connection starts again. */
+    function rejectPacked(buffer, error, ws) {
+        warn(error)
+        if (!error.stamp) {
+            ws?.close()
+            return
+        }
+        timing?.failed(timing.arrived(error.stamp, buffer.byteLength, true))
+        inOrder(() => confirm(error.stamp, ws))
+    }
+
+    /** Take a point cloud message, with the WebSocket it came over, null for one from the page. */
+    function receive(buffer, ws = null) {
+        let header
+        try {
+            header = readPackedHeader(buffer)
+        } catch (error) {
+            rejectPacked(buffer, error, ws)
+            return
+        }
+        if (header) receivePacked(buffer, header, ws)
+        else receivePlain(buffer)
     }
 
     function forget() {
@@ -189,6 +308,9 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket, 
     function disconnect() {
         socket?.stop()
         socket = null
+        timing?.stop()
+        timing = null
+        stream++
         scans.clear()
         pictures.clear()
         forget()
@@ -393,18 +515,45 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket, 
     }
 
     const handlers = {
-        open({ url, device: from }) {
+        open({ url, device: from, timing: timed = false }) {
             disconnect()
             device = from
-            socket = openSocket({
-                url,
+            const plainUrl = plainScanUrl(url)
+            const canPack = plainUrl !== null && canInflate()
+            let asksPacked = canPack
+            let formKnown = false
+            const opened = openSocket({
+                url: () => {
+                    formKnown = false
+                    const address = asksPacked ? url : plainUrl ?? url
+                    return timed ? withTiming(address) : address
+                },
                 label: 'LiDAR scan',
                 onmessage: ({ data }) => {
-                    if (data instanceof ArrayBuffer) receive(data)
+                    if (typeof data === 'string') timing?.text(data)
+                    if (!(data instanceof ArrayBuffer)) return
+                    if (asksPacked && data.byteLength < MARK_BYTES) {
+                        warn(new RangeError(`scan of ${data.byteLength} bytes`))
+                        opened.socket.close()
+                        return
+                    }
+                    if (asksPacked && !formKnown && !isPacked(data)) {
+                        asksPacked = false
+                        setState({ connected: false })
+                        opened.reopen()
+                        return
+                    }
+                    formKnown = true
+                    receive(data, opened.socket)
                 },
                 onopen: () => setState({ connected: true, packed: false }),
-                onclose: () => setState({ connected: false }),
+                onclose: () => {
+                    asksPacked = canPack
+                    setState({ connected: false })
+                },
             })
+            socket = opened
+            if (timed) timing = openTiming({ post, connection: () => opened.socket })
             setState({ connected: false, packed: false, topicHasReflect: false })
         },
         message({ buffer, device: from }) {

@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The 3D layout of the Navigation page receives its LiDAR scans packed and compressed from a WebSRV that offers it, at a fraction of the size. Coordinates are within 1 mm of the published ones up to 65 m from the sensor. With a WebSRV that doesn't pack scans, or in a browser that can't inflate them, it receives plain scans without compression, as before; with such a WebSRV it makes a second connection for that.
 - People are red instead of orange in every view of the Navigation page.
 - The LiDAR page and the camera page's LiDAR overlay draw round points that are larger when nearer and sharp on high-density screens, up to a pixel ratio of 2.
 - Distance colours on the LiDAR page span a fixed 0 to 30 m, as on the camera page, instead of the distance of each scan's farthest point.

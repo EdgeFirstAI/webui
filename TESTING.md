@@ -249,6 +249,7 @@ Serve `src/` as above and open `/navigation.html?source=mock&layout=3d`. Repeat 
 26. Reload as in step 25 after choosing "Block all cookies" for the site in the browser; the room fills in from the start and the console says that it is not kept
 27. On a device, let the room fill in and reload; it is back at once. Restart the costmap service and reload; it is not
 28. With the browser console open on step 20, `navDebug.layout3d.pictureReader.readMs` is the average time of reading the picture; when it is over 4, `scansPerRead` is more than 1
+29. On a device, open the 3D layout with the browser's network view open; the address of the scan stream ends in `?format=packed`, its binary messages start with `PCPK`, and a text message with `ack` follows each. With a WebSRV that doesn't pack scans that stream ends after its first scan and a second one is opened whose address ends in `?compress=false`; its messages are larger, no `ack` is sent, and the view looks the same
 
 ### Configuration Pages Testing
 
@@ -369,6 +370,8 @@ node --test "tests/unit/*.test.mjs"
 ```
 
 `pointLayer.js`, `lidarOverlay.js`, `routeLayer.js` and `routeOverlay.js` import Three.js, which loads in Node.js without a browser; their tests check the buffers, the uniforms, the matrices and the pixels the points land on, not the shaders. `tests/unit/fixtures/pointCloud.mjs` encodes PointCloud2 messages for them.
+
+`tests/unit/fixtures/packed/` holds point clouds as published (`.cdr`) and packed (`.packed`, `.deflated.packed`), the same files as in WebSRV's tests. `packedCloud.test.mjs` decodes them and checks them against `SHA256SUMS`; don't change them on one side only. Two of its tests need a Node.js that rejects bytes after a compressed stream, as browsers do, and are skipped on Node.js 22. `tests/unit/fixtures/packedCloud.mjs` packs other clouds for the tests.
 
 `tests/unit/navigationPage.test.mjs` runs `navigation.js` on `navigation.html` with simulated data, in the stand-in for a browser in `tests/unit/fixtures/page.mjs`. It checks the notes, the controls, the scan stream and the modules loaded, not the images.
 

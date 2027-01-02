@@ -107,6 +107,7 @@ hostname on the wire (`{hostname}/camera/h264`).
 - `/api/rt/lidar/points/` → `lidar/points` — Raw LiDAR point cloud (PointCloud2)
 - `/api/rt/lidar/clusters/` → `lidar/clusters` — Enriched LiDAR with cluster/class IDs
 - `/api/rt/fusion/lidar/` → `fusion/lidar` — Fused lidar data
+- `/api/rt/{fusion/lidar,lidar/points}/?format=packed` → the same topics with each scan packed, for the 3D view of the Navigation page (see Packed scans)
 - `/api/rt/tf_static/` → `tf_static` — Static transforms (`base_link` → LiDAR, radar and camera optical extrinsics)
 - `/api/rt/camera/info/` → `camera/info` — Camera intrinsics
 
@@ -451,6 +452,8 @@ flowchart LR
 | `glowPass.js` | Draws the scene in linear light, adds the glow and finishes the image | Yes |
 | `floorLayer.js`, `robotLayer.js` | The dots of the grid; the robot as a marker or a model | Yes |
 | `scanWorker.js` | Its own connection to the scan topic: decodes scans, keeps them by stamp, places the one to show in the grid's frame, finds the people in it and runs the room | No |
+| `packedCloud.js` | Decodes packed scans. Run in the worker | No |
+| `scanTiming.js` | When each scan was received and decoded, and the pings that compare the clocks. Run in the worker | No |
 | `peopleLabels.js`, `personSurface.js` | Which points are a person's; the surface through them. Run in the worker | No |
 | `peopleTrack.js` | The people of each scan and their places between scans | No |
 | `peopleLayer.js` | People's surfaces, points and rings, for the 3D view and for the canvas over the camera | Yes |
@@ -515,6 +518,18 @@ The room is the surfaces that scans have hit since it was last cleared. It is a 
 Reading the video back is timed. When it takes more than 4 ms on average over the last ten times, it is done for every second scan, over 8 ms for every third, and so on. The points do not depend on it. `navDebug.layout3d.pictureReader` has `readMs` and `scansPerRead`.
 
 A room takes about 95 MB in the worker, whatever its number of points, and 20 MB in the page and again on the graphics adapter. The worker allocates its part when the room is first possible: at the first message for a frame fixed to the floor with the floor's height known and "Room" on. The page allocates its part with the first points. If the worker cannot allocate it, there is no room and the scan is shown as before. While a saved room is compared the worker holds a second one.
+
+### Packed scans
+
+The worker opens the scan topic with `?format=packed`. WebSRV then sends each scan as one packed message: a header, then x, y and z as 16-bit steps of 2 mm or more from the point before, then every other field at its full width, with the bytes of equal weight together and the body compressed. The header gives the size of a step. A decoded coordinate is within half a step of the published one, and all other values are the same.
+
+- **Which form:** each binary message is looked at by itself. One that starts with `PCPK` is packed. Any other is read as a plain PointCloud2.
+- **A WebSRV that doesn't pack:** when the first scan of a connection is plain, the worker leaves it out, closes the connection and at once opens the topic with `?compress=false` instead. It keeps that connection until it is lost, and then asks for packed scans again. WebSRV before 4.4.1 compresses plain scans for each viewer when the address lacks `compress=false`, which is too slow for 10 scans a second. A plain scan after a packed one is a cloud that WebSRV could not pack; the connection stays.
+- **A browser that can't inflate:** without `DecompressionStream` for `deflate-raw` the worker opens the topic with `?compress=false` from the start.
+- **Other pages** don't ask for packed scans.
+- **Decoding** runs in the worker. A compressed body is inflated with the browser's `DecompressionStream`, a few kilobytes at a time, and rejected as soon as it is longer than the header says. A header that promises more than its body can inflate to is rejected before anything is allocated for it. Scans are kept in the order they came.
+- **Confirmation:** the worker sends `{"ack":{"sec":…,"nanosec":…}}` with the scan's stamp once a packed scan is decoded. WebSRV sends no further scan while two are unconfirmed. A packed scan that is rejected is confirmed too, one with more than 1,048,576 points or 64 MiB of body among them. When its stamp can't be read, or the message is too short for the mark, the worker closes the connection, which opens again after a second. Plain scans are not confirmed.
+- **Timing:** `open` with `timing: true` adds `timing=true` to the address. The worker then sends a ping every second and reports each scan's size as received, whether it was packed, when it arrived, when it was decoded, and when WebSRV received and wrote it. The page doesn't ask for this.
 
 ### Load
 

@@ -146,7 +146,7 @@ test('bytes that are no point cloud are dropped', () => {
 test('open connects, a second open replaces it, and close ends it', () => {
     const { worker, sockets, of } = make()
     worker({ type: 'open', url: 'wss://a/fusion', device: 'a' })
-    assert.equal(sockets[0].url, 'wss://a/fusion')
+    assert.equal(sockets[0].url(), 'wss://a/fusion')
     sockets[0].onmessage({ data: cloud(100) })
     assert.equal(of('arrived').length, 1)
     worker({ type: 'open', url: 'wss://a/points', device: 'a' })

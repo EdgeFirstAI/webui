@@ -51,7 +51,7 @@ test('showing opens the stream, hiding closes it, and showing again reopens it',
     feed.show()
     feed.show()
     assert.deepEqual(posted('open'), [
-        { type: 'open', url: 'wss://maivin.local/api/rt/fusion/lidar/?compress=false', device: 'maivin.local' },
+        { type: 'open', url: 'wss://maivin.local/api/rt/fusion/lidar/?format=packed', device: 'maivin.local' },
     ])
     feed.hide()
     feed.hide()

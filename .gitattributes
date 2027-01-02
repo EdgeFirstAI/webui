@@ -11,3 +11,5 @@
 
 # Shell scripts break if they are ever checked out with CRLF.
 *.sh text eol=lf
+*.cdr binary
+*.packed binary

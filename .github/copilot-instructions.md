@@ -78,6 +78,8 @@ The WebSRV backend subscribes to Zenoh topics and bridges them to WebSocket endp
 | `nav3d.js` | `createNav3d()`: the Navigation page's 3D view: scene, viewpoints and the floor point under a click. Draws with `floorLayer.js`, `robotLayer.js`, `routeLayer.js`, `pointLayer.js` and `glowPass.js`. |
 | `glowPass.js` | `createGlowPass()`: draws a scene in linear light with a glow around its bright parts. |
 | `scanWorker.js` | Web Worker with its own connection to `fusion/lidar` or `lidar/points`: decodes whole scans, keeps them by stamp, places the one to show in the grid's frame, finds the people in it and runs `roomMap.js`. No DOM or Three.js. |
+| `packedCloud.js` | `decodePackedAsync()` and `decodePacked()`: decoder of the packed point clouds websrv sends for `?format=packed`. Only `scanWorker.js` asks for them, on point cloud topics: the parameter turns WebSocket compression off. Pure. |
+| `scanTiming.js` | `createScanTiming()`: times of the scans of one connection, and the pings that compare the clocks. Run in `scanWorker.js`. Pure (connection, clock and timers injectable). |
 | `roomMap.js` | `createRoomMap()`: one coloured point for each 3 cm cell that scans have hit, up to 1.2 million; `createRoomWatch()`: when it must be cleared. A picture for the 3D view only: nothing else may read it. Pure. |
 | `roomCache.js` | `createRoomCache()`: the room of each device in IndexedDB between visits, compared with the first three scans before it is used. Run in `scanWorker.js`. Pure (storage, clock and room injectable). |
 | `roomLayer.js` | `createRoomLayer()`: the room's points in one Three.js `Points` object, uploaded by changed range. |

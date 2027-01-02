@@ -116,14 +116,15 @@ webui/
 ## Browser Requirements
 
 - **Chrome 94+** or **Edge 94+** (recommended)
-- **Firefox 97+** (WebCodecs flag may be required)
+- **Firefox 130+** on desktop
 - **Safari 16.4+** (limited WebCodecs support)
 
 Required browser features:
 - WebCodecs API (hardware H.264 decoding)
 - WebGL 2.0 (3D rendering)
 - WebSockets (real-time streaming)
-- ES6 Modules
+- ES6 Modules, also in Web Workers
+- `DecompressionStream` with the `deflate-raw` format (packed LiDAR scans in the Navigation page's 3D view): Chrome 103+, Edge 103+, Firefox 113+ or Safari 16.4+. Without it the 3D view shows plain scans, which take about eight times the bandwidth
 
 ## Documentation
 

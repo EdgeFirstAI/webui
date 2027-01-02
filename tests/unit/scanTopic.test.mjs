@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync, readdirSync } from 'node:fs'
 import { SCAN_TOPICS, createScanTopicWatch, scanUrl } from '../../src/js/scanTopic.js'
 
 const reply = (topics) => ({ status: 200, contentType: 'application/json', body: JSON.stringify({ refresh_ms: 10000, topics }) })
@@ -33,9 +34,16 @@ function make({ replies, services = null }) {
 
 const settle = () => new Promise((resolve) => setImmediate(resolve))
 
-test('the address is absolute and uncompressed', () => {
-    assert.equal(scanUrl('fusion/lidar', { protocol: 'https:', host: 'maivin.local' }), 'wss://maivin.local/api/rt/fusion/lidar/?compress=false')
-    assert.equal(scanUrl('lidar/points', { protocol: 'http:', host: '127.0.0.1:8000' }), 'ws://127.0.0.1:8000/api/rt/lidar/points/?compress=false')
+test('the address is absolute and asks for packed scans', () => {
+    assert.equal(scanUrl('fusion/lidar', { protocol: 'https:', host: 'maivin.local' }), 'wss://maivin.local/api/rt/fusion/lidar/?format=packed')
+    assert.equal(scanUrl('lidar/points', { protocol: 'http:', host: '127.0.0.1:8000' }), 'ws://127.0.0.1:8000/api/rt/lidar/points/?format=packed')
+})
+
+test('no other file asks for packed scans', () => {
+    const folder = new URL('../../src/', import.meta.url)
+    const asking = readdirSync(folder, { recursive: true })
+        .filter((name) => /\.(js|html)$/.test(name) && readFileSync(new URL(name, folder), 'utf8').includes('format=packed'))
+    assert.deepEqual(asking, ['js/scanTopic.js'])
 })
 
 test('fusion/lidar is used at once and stays while it is published', async () => {
