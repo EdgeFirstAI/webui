@@ -24,6 +24,10 @@ const STAMP_END = 16
 const FRAME_AT = 26
 const POSITION_WIDTH = 6
 const INVALID_STEP = -32768
+/** The most points a message may have. */
+const MOST_POINTS = 1 << 20
+/** The most bytes its body may have once inflated. */
+const MOST_BYTES = 1 << 26
 /** The most bytes one byte of DEFLATE can inflate to. */
 const MOST_INFLATED = 1032
 /** Bytes given to the decompressor at a time. */
@@ -31,8 +35,11 @@ const INFLATE_STEP = 4096
 
 const rejected = (text, properties) => Object.assign(new RangeError(`packed point cloud: ${text}`), properties)
 
+/** Bytes of the mark a packed point cloud starts with. */
+export const MARK_BYTES = 4
+
 /** Whether a message starts with the mark of a packed point cloud. */
-export const isPacked = (buffer) => buffer.byteLength >= 4 && new DataView(buffer).getUint32(0) === MAGIC
+export const isPacked = (buffer) => buffer.byteLength >= MARK_BYTES && new DataView(buffer).getUint32(0) === MAGIC
 
 /** Whether the browser can inflate compressed bodies. */
 export function canInflate() {
@@ -50,8 +57,9 @@ export function canInflate() {
  *   bodyAt: number, bodySize: number, fields: {name: string, datatype: number, count: number, width: number}[]}|null}
  *   bodySize is the size of the body in bytes once inflated, and width that of a field in one point. null when the
  *   message does not start with the mark of a packed one.
- * @throws {RangeError} When the header is damaged, or of a version, encoding or field type that is not known. Its
- *   `stamp` is there when the message reaches that far.
+ * @throws {RangeError} When the header is damaged, of a version, encoding or field type that is not known, has points
+ *   with a step of 0, or gives more than MOST_POINTS or a body of more than MOST_BYTES. Its `stamp` is there when the
+ *   message reaches that far.
  */
 export function readPackedHeader(buffer) {
     if (!isPacked(buffer)) return null
@@ -75,6 +83,8 @@ export function readPackedHeader(buffer) {
     take(0)
     const count = view.getUint32(16, true)
     const stepUm = view.getUint32(20, true)
+    if (count > MOST_POINTS) throw rejected(`${count} points`, { stamp })
+    if (count > 0 && stepUm === 0) throw rejected('step of 0', { stamp })
     const frameId = text(view.getUint16(24, true))
     const fields = []
     let pointWidth = POSITION_WIDTH
@@ -89,7 +99,9 @@ export function readPackedHeader(buffer) {
         pointWidth += width
     }
     if (at !== bodyAt) throw rejected('header shorter than it says', { stamp })
-    return { stamp, frameId, count, stepUm, encoding, bodyAt, bodySize: count * pointWidth, fields }
+    const bodySize = count * pointWidth
+    if (bodySize > MOST_BYTES) throw rejected(`body of ${bodySize} bytes`, { stamp })
+    return { stamp, frameId, count, stepUm, encoding, bodyAt, bodySize, fields }
 }
 
 /** The bytes of a DEFLATE stream that must inflate to exactly `size` bytes. */

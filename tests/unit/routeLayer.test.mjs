@@ -134,6 +134,31 @@ test('remembered floor is marked at the points that are on it', () => {
     assert.deepEqual([...live(layer).geometry.attributes.remembered.array.slice(0, 9)], [0, 0, 0, 1, 1, 1, 1, 1, 1])
 })
 
+test('remembered floor is marked on both sides of the place where a path turns back on itself', () => {
+    const layer = createRouteLayer()
+    layer.update(route([{ x: 0, y: 0 }, { x: 5, y: 0 }, { x: 2, y: 0 }], { remembered: [false, true, false] }), 0)
+    assert.deepEqual([...live(layer).geometry.attributes.remembered.array.slice(0, 12)], [0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0])
+})
+
+test('a new strip for the same plan is drawn without comparing the routes', () => {
+    let reads = 0
+    const counted = () => line(0, 500).map(({ x, y }) => ({ get x() { reads++; return x }, y }))
+    const layer = createRouteLayer()
+    layer.update(route(line(0.25, 500)), 0)
+    const first = counted()
+    layer.update(route(first, { remembered: [false] }), 1)
+    const before = uniform(live(layer), 'pulseAt')
+    const mesh = live(layer)
+    const second = route(counted(), { remembered: [true] })
+    reads = 0
+    layer.update(second, 1)
+    assert.ok(reads <= 2 * first.length, `${reads} reads for ${first.length} points`)
+    assert.equal(drawn(layer).length, 1)
+    assert.ok(live(layer) === mesh)
+    assert.equal(uniform(mesh, 'pulseAt'), before)
+    assert.equal(mesh.geometry.attributes.remembered.array[0], 1)
+})
+
 test('every route goes at once in a state that draws no path', () => {
     for (const state of ['no_goal', 'planning', 'at_target', 'goal_refused', 'goal_blocked', 'no_path', 'stale', 'no_data']) {
         const layer = createRouteLayer()

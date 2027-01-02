@@ -96,11 +96,13 @@ function infoValues({ resolution, width, height, origin: { position: p, orientat
  *   frame (BASE_FRAME by default).
  * @returns {{ingest: function(string, ArrayBuffer): void, view: function((number|null), (string|null)=): object,
  *   controller: function(): {controllerStatus: (object|null), controllerState: string}, dropped: Object<string, number>,
- *   followTransforms: function({setStatic: function, push: function}): void, newestGridMs: (number|null)}}
+ *   followTransforms: function({setStatic: function, push: function}): void, newestGridMs: (number|null),
+ *   newestMapStampMs: (number|null)}}
  *   followTransforms gives a createTfTracks the transforms kept and each one received from then on. newestGridMs is
- *   the stamp in ms of the last grid received, null before one. ingest decodes the bytes of a key; bytes that do not decode, or a key outside
+ *   the stamp in ms of the last grid received, null before one. newestMapStampMs is the mapStampMs
+ *   of the last costmap status received that says one, null before one. ingest decodes the bytes of a key; bytes that do not decode, or a key outside
  *   STATE_KEYS, increment `dropped[key]` and change nothing else. view(displayStampMs, drawFrameId = null) returns
- *   `{grid, gridInfoFrame, floorZ, mapStale, age, shares, module, obstacles, points, labels, plan, corridor, goal, status,
+ *   `{grid, gridInfoFrame, floorZ, mapStale, age, shares, module, modulePoseMs, obstacles, points, labels, plan, corridor, goal, status,
  *   costmapStatus, mapStampMs, sensorObstructed, plannerState, planIncomplete, clearLength, controllerStatus, controllerState, frames, camera,
  *   missingFrames}`: stamped messages selected
  *   for the display stamp (the stamp of the last grid received when null), positions in metres in the drawing
@@ -122,7 +124,7 @@ function infoValues({ resolution, width, height, origin: { position: p, orientat
  *   (within 1e-6) and one value per cell. floorZ is the height of the grid's origin in the grid's frame, metres,
  *   0 without a grid. module `{x, y, yaw}` is the position and heading in the drawing frame, metres and radians,
  *   of the `costmap/pose` that has the grid's stamp and frame, without one or while mapStale of the base frame, or
- *   null; obstacle
+ *   null; modulePoseMs is that grid's stamp in ms when the pose was used, otherwise null; obstacle
  *   distances are measured from it, and are null without it. Each parent and child pair on `tf` takes its newest transform at or before the display stamp and is
  *   left out of the frame tree when that is more than TF_HOLD_MS older; `tf_static` transforms stay. Derived values (gridInfoFrame, shares, obstacles, points)
  *   are the same objects while their inputs are unchanged. missingFrames lists [drawing frame, other frame]
@@ -144,6 +146,7 @@ export function createNavState({ now, baseFrame = BASE_FRAME }) {
     let controllerArrivalMs = null
     let gridArrivalMs = null
     let gridStampMs = null
+    let newestMapStampMs = null
     let frameCache = null
     let sharesCache = null
     let obstacleCache = null
@@ -229,6 +232,7 @@ export function createNavState({ now, baseFrame = BASE_FRAME }) {
             if (key === 'planner/status') startEpoch(message)
             buffers[key].push(msOf(message.header), message)
             if (key === 'planner/status') statusArrivalMs = now()
+            if (key === 'costmap/status') newestMapStampMs = mapStampOf(message) ?? newestMapStampMs
             if (key === 'costmap/costmap') {
                 gridStampMs = msOf(message.header)
                 gridArrivalMs = now()
@@ -292,7 +296,9 @@ export function createNavState({ now, baseFrame = BASE_FRAME }) {
         const gridPose = grid && !mapStale ? buffers['costmap/pose'].exact(msOf(grid.header))?.value : null
         const poseMatrix = gridPose && gridPose.header.frameId === grid.header.frameId ? matrixTo(gridPose.header.frameId) : null
         let module = null
+        let modulePoseMs = null
         if (poseMatrix) {
+            modulePoseMs = msOf(grid.header)
             const { x, y } = apply(poseMatrix, gridPose.pose.position)
             module = { x, y, yaw: headingIn(poseMatrix, gridPose.pose.orientation) }
         } else if (baseMatrix) {
@@ -349,6 +355,7 @@ export function createNavState({ now, baseFrame = BASE_FRAME }) {
             age,
             shares,
             module,
+            modulePoseMs,
             obstacles,
             points,
             labels,
@@ -377,6 +384,9 @@ export function createNavState({ now, baseFrame = BASE_FRAME }) {
         followTransforms,
         get newestGridMs() {
             return gridStampMs
+        },
+        get newestMapStampMs() {
+            return newestMapStampMs
         },
     }
 }

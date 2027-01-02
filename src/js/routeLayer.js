@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import * as THREE from './three.js'
-import { advanceAlong, isNewRoute, solidLength } from './routeStrip.js'
+import { advanceAlong, isNewRoute, samePoints, solidLength } from './routeStrip.js'
 
 /** Speed of the pulses toward the goal, metres per second. */
 export const PULSE_SPEED_MPS = 1.6
@@ -159,7 +159,7 @@ function createSlot(dashColor) {
         replacedS: -Infinity,
         /** Metres of floor passed since the pulses' pattern began, modulo PULSE_SPACING_M. */
         passedM: 0,
-        fill({ positions, along }, remembered) {
+        fill({ positions, along, point }, remembered) {
             const count = along.length / 2
             if (count > capacity) allocate(Math.max(count, capacity * 2))
             const to = geometry.attributes
@@ -174,7 +174,7 @@ function createSlot(dashColor) {
                 }
                 to.side.array.set([1, 0, -1], i * 3)
                 to.along.array.fill(along[i * 2], i * 3, i * 3 + 3)
-                to.remembered.array.fill(remembered?.[i] ? 1 : 0, i * 3, i * 3 + 3)
+                to.remembered.array.fill(remembered?.[point[i]] ? 1 : 0, i * 3, i * 3 + 3)
             }
             for (const attribute of Object.values(to)) attribute.needsUpdate = true
             geometry.setDrawRange(0, (count - 1) * 12)
@@ -232,9 +232,12 @@ export function createRouteLayer() {
     }
 
     function accept({ points, strip, remembered }, seconds) {
-        const passedM = live ? wrapped(live.passedM + advanceAlong(live.points, points)) : 0
-        if (isNewRoute(live?.points ?? null, points)) startRoute(seconds)
-        Object.assign(live, { points, strip, passedM })
+        if (!live || !samePoints(live.points, points)) {
+            const passedM = live ? wrapped(live.passedM + advanceAlong(live.points, points)) : 0
+            if (isNewRoute(live?.points ?? null, points)) startRoute(seconds)
+            Object.assign(live, { points, passedM })
+        }
+        live.strip = strip
         live.fill(strip, remembered)
     }
 
@@ -291,10 +294,10 @@ export function createRouteLayer() {
      * @param {object} route
      * @param {{x: number, y: number}[]} route.points The plan, metres, in a frame fixed to the floor. Changes of
      *   route and the places of the pulses are taken from it.
-     * @param {{positions: Float32Array, along: Float32Array}} route.strip From buildStrip, `along` measured on
-     *   `points`. The same object means the same plan and `remembered`.
-     * @param {ArrayLike<boolean>} [route.remembered] For each point of the strip, whether its floor is remembered
-     *   and not seen; seen everywhere when absent.
+     * @param {{positions: Float32Array, along: Float32Array, point: Uint32Array}} route.strip From buildStrip,
+     *   `along` measured on `points`. The same object means the same plan and `remembered`.
+     * @param {ArrayLike<boolean>} [route.remembered] For each point buildStrip was given, whether its floor is
+     *   remembered and not seen; seen everywhere when absent.
      * @param {string} route.plannerState With planIncomplete and clearLength, as solidLength takes them. Pulses
      *   run while it is 'following'.
      * @param {boolean} [route.planIncomplete]

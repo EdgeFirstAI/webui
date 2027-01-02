@@ -67,6 +67,38 @@ test('nothing is read without a scan, for a scan too far away, or for a picture 
     assert.equal(reader.readMs, null)
 })
 
+test('a scan too far ahead of the picture waits for a nearer one, however slow the video', () => {
+    const { reader } = make()
+    const read = (ms) => reader.read(T0 + ms, () => CALIBRATION)
+    read(0)
+    reader.arrived(T0 + 280)
+    assert.ok(read(200) === null)
+    assert.equal(read(270)?.stampMs, T0 + 270)
+})
+
+for (const [name, fail] of [
+    ['no canvas can be made', (reads) => ({ createContext: () => { reads.count++; throw new Error('no canvas') } })],
+    ['the canvas cannot be read', (reads) => ({ createContext: () => ({ getImageData: () => { reads.count++; throw new Error('tainted') } }) })],
+]) {
+    test(`when ${name} there is no picture, and one message says so`, () => {
+        const { warn } = console
+        const messages = []
+        console.warn = (...text) => messages.push(text.join(' '))
+        try {
+            const reads = { count: 0 }
+            const reader = createPictureReader({ now: () => 0, ...fail(reads) })
+            for (const ms of [0, 100, 200]) {
+                reader.arrived(T0 + ms)
+                assert.equal(reader.read(T0 + ms, () => CALIBRATION), null)
+            }
+            assert.equal(reads.count, 3)
+            assert.equal(messages.length, 1)
+        } finally {
+            console.warn = warn
+        }
+    })
+}
+
 for (const [readMs, scansPerRead] of [[1, 1], [4, 1], [4.1, 2], [9, 3], [18, 5]]) {
     test(`readings of ${readMs} ms are made for one scan in ${scansPerRead}`, () => {
         const { reader, play } = make(readMs)
