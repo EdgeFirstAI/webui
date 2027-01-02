@@ -25,7 +25,7 @@ const LONGEST_PERIOD_MS = 200
  *   arrived takes the stamp of each scan received, ms. read(stampMs, draw) is called with the stamp of the picture on
  *   display, in every frame: when that is the picture nearest to a scan that has none, `draw(context, PICTURE_SIZE)`
  *   draws it, and the result is `{stampMs, width, height, pixels, calibration}` with its RGBA values and what draw
- *   returned; null otherwise, and when draw returns null. When reading takes longer than READ_BUDGET_MS, only every
+ *   returned; null otherwise, when draw returns null, and when the picture cannot be drawn or read. When reading takes longer than READ_BUDGET_MS, only every
  *   scansPerRead-th scan gets a picture, so that a scan costs no more than that on average. readMs is the average time
  *   of the last READS_AVERAGED readings, null before one. clear forgets the scans.
  */
@@ -36,6 +36,7 @@ export function createPictureReader({ createContext, now = () => performance.now
     let shownMs = null
     let periodMs = 0
     let scansSinceRead = Infinity
+    let warned = false
 
     const averageMs = () => (reads.length === 0 ? null : reads.reduce((sum, ms) => sum + ms, 0) / reads.length)
     const scansPerRead = () => Math.max(1, Math.ceil((averageMs() ?? 0) / READ_BUDGET_MS))
@@ -49,10 +50,25 @@ export function createPictureReader({ createContext, now = () => performance.now
 
     /** How many scans have no nearer picture than the one on display. */
     function takeDue() {
-        const untilMs = shownMs + periodMs / 2
+        const untilMs = shownMs + Math.min(periodMs / 2, PICTURE_REACH_MS)
         const due = scans.entries.filter(({ stampMs }) => stampMs <= untilMs)
         scans.entries.splice(0, due.length)
         return due.filter(({ stampMs }) => shownMs - stampMs <= PICTURE_REACH_MS).length
+    }
+
+    /** The pixels and calibration of the picture on display, null when it has no place or cannot be read. */
+    function readBack(draw) {
+        try {
+            context ??= createContext()
+            const calibration = draw(context, PICTURE_SIZE)
+            if (!calibration) return null
+            const { data: pixels } = context.getImageData(0, 0, PICTURE_SIZE.width, PICTURE_SIZE.height)
+            return { pixels, calibration }
+        } catch (error) {
+            if (!warned) console.warn('Navigation: the camera picture was not read:', error.message)
+            warned = true
+            return null
+        }
     }
 
     return {
@@ -65,16 +81,13 @@ export function createPictureReader({ createContext, now = () => performance.now
             if (due === 0) return null
             scansSinceRead += due
             if (scansSinceRead < scansPerRead()) return null
-            const { width, height } = PICTURE_SIZE
-            context ??= createContext()
             const startMs = now()
-            const calibration = draw(context, PICTURE_SIZE)
-            if (!calibration) return null
-            const { data: pixels } = context.getImageData(0, 0, width, height)
+            const taken = readBack(draw)
+            if (!taken) return null
             reads.push(now() - startMs)
             if (reads.length > READS_AVERAGED) reads.shift()
             scansSinceRead = 0
-            return { stampMs, width, height, pixels, calibration }
+            return { stampMs, ...PICTURE_SIZE, ...taken }
         },
         clear() {
             scans.clear()
