@@ -81,7 +81,7 @@ function make() {
         return opened.at(-1)
     }
     const view = (ms, extra = {}) => worker({
-        type: 'view', displayMs: MS + ms, frame: 'odom', floorZ: 0, mapStamp: null, poses: [{ stampMs: MS + ms, p: [0, 0, 0], q: [0, 0, 0, 1] }], ...extra,
+        type: 'view', displayMs: MS + ms, frame: 'odom', scanFrame: 'lidar', floorZ: 0, mapStamp: null, poses: [{ stampMs: MS + ms, p: [0, 0, 0], q: [0, 0, 0, 1] }], ...extra,
     })
     const of = (type) => sent.filter((m) => m.type === type)
     return { worker, opened, delays, sent, timers, open, view, of, reconnect: () => { waiting.pop()(); opened.at(-1).onopen(); return opened.at(-1) } }

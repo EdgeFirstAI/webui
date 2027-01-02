@@ -116,10 +116,12 @@ function working(quality = { settings: { density: 1, glow: true, roomShare: 1 } 
     canvas.getContext = () => gl
     const view = createNav3d(canvas, { quality })
     view.resize(800, 600)
-    const draw = ({ frameId = 'odom', displayMs = 1000, module = { x: 0, y: 0, yaw: 0 }, moved = [], seconds = 0, settings = {} } = {}) => view.draw({
+    const draw = ({
+        frameId = 'odom', displayMs = 1000, scanLive = true, module = { x: 0, y: 0, yaw: 0 }, moved = [], seconds = 0, settings = {},
+    } = {}) => view.draw({
         ...viewModel, grid: { header: { frameId }, info: INFO, data: new Int8Array(24) }, mapStale: false, goal: { x: 1, y: 0, yaw: 0 },
         plannerState: 'following', planIncomplete: false, clearLength: 10,
-    }, { module, heightM: 1, displayMs, moved }, { layers: LAYERS, footprintWidthM: 0.5, ...settings }, COLORS, seconds)
+    }, { module, heightM: 1, displayMs, scanLive, moved }, { layers: LAYERS, footprintWidthM: 0.5, ...settings }, COLORS, seconds)
     return { view, gl, draw }
 }
 
@@ -142,6 +144,10 @@ test('a scan is drawn for 500 ms on either side of its stamp', () => {
         draw({ displayMs })
         assert.equal(view.scanShown, shown, `${displayMs}`)
     }
+    draw({ scanLive: false })
+    assert.equal(view.scanShown, false)
+    const module = { x: 2, y: 1, yaw: 0.5 }
+    assert.equal(draw({ module }).module, module)
 })
 
 test('a change of frame drops the scan and moves the view at once', () => {
@@ -232,8 +238,9 @@ test('nothing of the room is drawn around the people shown, where they are now',
     view.updateRoom(roomOf(3))
     view.showScan({ ...SCAN, labels: new Uint8Array([1]) }, [0, 0, 1], { people: [{ id: 7, x: 1, y: 2, radius: 0.5, held: false }], surfaces: [] })
     const [{ material }] = roomDrawn(draw, { settings: WITH_ROOM, moved: [{ x: 0.25, y: -1 }] })
-    assert.deepEqual(material.uniforms.people.value[0].toArray(), [1.25, 1, 0.5])
-    assert.equal(material.uniforms.people.value[1].z, 0)
+    const { people, peopleCount } = material.uniforms
+    assert.deepEqual([...people.value.image.data.slice(0, 3)], [1.25, 1, 0.5])
+    assert.equal(peopleCount.value, 1)
     roomDrawn(draw, { settings: WITH_ROOM, displayMs: 9000 })
-    assert.equal(material.uniforms.people.value[0].z, 0)
+    assert.equal(peopleCount.value, 0)
 })

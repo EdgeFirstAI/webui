@@ -793,15 +793,26 @@ function poseMessage(ms, frameId, x, y, yaw, z = 0) {
     return { header: header(ms, frameId), pose: { position: { x, y, z }, orientation: { x: 0, y: 0, z: Math.sin(yaw / 2), w: Math.cos(yaw / 2) } } }
 }
 
+test('the start of the newest map is known without a view', () => {
+    const { state, feed } = setup()
+    assert.equal(state.newestMapStampMs, null)
+    const status = (ms, mapStamp) => ({ ...costmapStatusMessage(ms, 0), mapStamp })
+    feed('costmap/status', status(BASE_MS, { sec: 7, nanosec: 0 }))
+    assert.equal(state.newestMapStampMs, 7000)
+    feed('costmap/status', status(BASE_MS + 100, { sec: 0, nanosec: 0 }))
+    assert.equal(state.newestMapStampMs, 7000)
+})
+
 test('the pose sent with the grid places the module', () => {
     const { state, feed } = setup()
     feed('tf', staticTf(BASE_MS, 'odom', 'base_link', 5, 5))
     feed('costmap/pose', poseMessage(BASE_MS, 'odom', 2, 1, 0.5, -1.3))
     feed('costmap/costmap', gridMessage(BASE_MS))
-    const { module, missingFrames } = state.view(BASE_MS)
+    const { module, modulePoseMs, missingFrames } = state.view(BASE_MS)
     close(module.x, 2)
     close(module.y, 1)
     close(module.yaw, 0.5)
+    assert.equal(modulePoseMs, BASE_MS)
     assert.deepEqual(missingFrames, [])
 })
 
@@ -811,10 +822,11 @@ test('the pose of an earlier grid does not place the module of a later one', () 
     feed('costmap/pose', poseMessage(BASE_MS, 'odom', 2, 1, 0.5))
     feed('costmap/costmap', gridMessage(BASE_MS))
     feed('costmap/costmap', gridMessage(BASE_MS + 100))
-    const { module } = state.view(BASE_MS + 100)
+    const { module, modulePoseMs } = state.view(BASE_MS + 100)
     close(module.x, 5)
     close(module.y, 5)
     close(module.yaw, 0)
+    assert.equal(modulePoseMs, null)
 })
 
 test('a pose in another frame than the grid\'s does not place the module', () => {

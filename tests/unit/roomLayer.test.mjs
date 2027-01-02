@@ -39,6 +39,32 @@ test('points go to their slots, and only what changed is uploaded', () => {
     assert.equal(layer.count, 90005)
 })
 
+test('points that only change colour stay where they are, and their places are not uploaded', () => {
+    const layer = createRoomLayer({ capacity: 100000 })
+    layer.update(run(0, 4, 4))
+    layer.place(PLACE)
+    layer.object.onBeforeRender(renderer)
+    const { position, tint } = layer.object.geometry.attributes
+    const before = [position.version, tint.version]
+    layer.update({ ...run(2, 1, 4), positions: null, colors: Uint8Array.of(7, 7, 7, 7) })
+    layer.place(PLACE)
+    assert.deepEqual([...position.array.slice(6, 9)], [6, 7, 8])
+    assert.deepEqual([...tint.array.slice(8, 12)], [7, 7, 7, 7])
+    assert.deepEqual([position.version, tint.version], [before[0], before[1] + 1])
+    assert.deepEqual(tint.updateRanges, [{ start: 8, count: 4 }])
+})
+
+test('the surroundings of each person in a crowd are left empty', () => {
+    const layer = createRoomLayer({ capacity: 10 })
+    const people = Array.from({ length: 300 }, (_, i) => ({ x: i, y: -i, radius: 0.5 }))
+    const { uniforms } = layer.object.material
+    layer.place({ ...PLACE, people: people.slice(0, 9) })
+    assert.equal(uniforms.peopleCount.value, 9)
+    assert.deepEqual([...uniforms.people.value.image.data.slice(32, 35)], [8, -8, 0.5])
+    layer.place({ ...PLACE, people })
+    assert.equal(uniforms.peopleCount.value, 255)
+})
+
 test('changes stay to be uploaded until a frame is drawn', () => {
     const layer = createRoomLayer({ capacity: 100000 })
     layer.update(run(0, 4, 4))

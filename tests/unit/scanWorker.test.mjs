@@ -36,7 +36,7 @@ function make() {
             return socket
         },
     })
-    const view = (ms, extra = {}) => worker({ type: 'view', displayMs: MS + ms, frame: 'odom', floorZ: 0, mapStamp: null, poses: [], ...extra })
+    const view = (ms, extra = {}) => worker({ type: 'view', displayMs: MS + ms, frame: 'odom', scanFrame: 'lidar', floorZ: 0, mapStamp: null, poses: [], ...extra })
     const pose = (ms, x, q = LEVEL) => ({ stampMs: MS + ms, p: [x, 0, 1], q })
     const of = (type) => sent.filter((m) => m.type === type)
     return { worker, sockets, sent, transfers, view, pose, of }
@@ -51,6 +51,7 @@ test('a scan is reported as it arrives and shown when the display reaches it', (
     view(100)
     const [scan] = of('scan')
     assert.equal(scan.stampMs, MS + 100)
+    assert.equal(scan.frame, 'odom')
     assert.equal(scan.count, 1)
     assert.deepEqual([...scan.positions.subarray(0, 3)], [1.5, 2, 4])
     assert.deepEqual(transfers[sent.indexOf(scan)], [scan.positions.buffer, scan.labels.buffer])
@@ -121,6 +122,18 @@ test('a change of frame forgets the poses and sends the scan again', () => {
     view(120, { frame: 'map', poses: [pose(100, 7)] })
     assert.equal(of('scan').length, 2)
     assert.equal(of('scan')[1].positions[0], 8)
+})
+
+test('a scan from another sensor frame waits for poses of that frame', () => {
+    const { worker, view, pose, of } = make()
+    worker({ type: 'message', buffer: cloud(100) })
+    view(100, { poses: [pose(100, 0), pose(200, 0)] })
+    worker({ type: 'message', buffer: cloud(200, undefined, { frameId: 'tilted' }) })
+    view(200)
+    view(210, { scanFrame: 'tilted' })
+    assert.equal(of('scan').length, 1)
+    view(220, { scanFrame: 'tilted', poses: [pose(200, 5)] })
+    assert.deepEqual(of('scan').map((s) => s.positions[0]), [1, 6])
 })
 
 test('bytes that are no point cloud are dropped', () => {
@@ -315,7 +328,7 @@ test('people gone from the shown scan after a change are taken back though the n
     assert.deepEqual(of('people').map((m) => m.people.length), [1, 0])
     worker({ type: 'settings', personClass: 5 })
     view(110)
-    assert.deepEqual(of('people').at(-1), { type: 'people', stampMs: MS + 100, people: [], surfaces: [] })
+    assert.deepEqual(of('people').at(-1), { type: 'people', stampMs: MS + 100, frame: 'odom', people: [], surfaces: [] })
 })
 
 /** What the page has for each scan it was sent: the stamp, the people as `[radius, held]`, surfaces and labelled points. */
@@ -426,7 +439,65 @@ test('a track number that changes between two scans leaves one person with one r
     scan(100, standing(0))
     scan(200, standing(0.05, { vision_class: 0, instance_id: 1, track_id: 8 }))
     for (const ms of [100, 200]) view(ms, { poses })
-    assert.deepEqual(of('people').map((m) => m.people.map(({ id, radius, held }) => [id, radius, held])), [[[7, 0.5, false]], [[8, 0.5, false]]])
+    assert.deepEqual(of('people').map((m) => m.people.map(({ id, radius, held }) => [id, radius, held])), [[[7, 0.5, false]], [[7, 0.5, false]]])
+})
+
+test('a person without a track gets an id that nobody had before', () => {
+    const { scan, view, pose, of } = makePeople()
+    const untracked = (y) => standing(y, { vision_class: 0, instance_id: 1 })
+    scan(0, untracked(0))
+    view(0, { poses: Array.from({ length: 16 }, (_, i) => pose(i * 100, 0)) })
+    for (const [ms, points] of [[1400, NOBODY], [1500, untracked(2)]]) {
+        scan(ms, points)
+        view(ms)
+    }
+    assert.deepEqual(of('people').map((m) => m.people.map(({ id }) => id)), [[-1], [], [-2]])
+})
+
+test('people are followed through the scans that are not shown', () => {
+    const { scan, view, poses, of } = makePeople()
+    scan(0, standing(0))
+    scan(100, standing(0.05))
+    scan(200, unlabelled(0.1))
+    view(200, { poses })
+    assert.deepEqual(of('scan').map((m) => m.stampMs), [MS + 200])
+    assert.deepEqual(of('people').map((m) => m.people.map(({ id, held }) => [id, held])), [[[7, false]], [[7, false]], [[7, true]]])
+})
+
+test('scans from longer ago than people are remembered are not followed', () => {
+    const { scan, view, pose, of } = makePeople({ room: false })
+    for (const ms of [0, 200, 1300]) scan(ms, standing(0))
+    view(1300, { poses: Array.from({ length: 14 }, (_, i) => pose(i * 100, 0)) })
+    assert.deepEqual(of('people').map((m) => m.stampMs), [MS + 200, MS + 1300])
+})
+
+test('after a change of frame the page is told of a scan without people again', () => {
+    const { scan, view, poses, sent } = makePeople()
+    scan(100, standing(0))
+    scan(200, NOBODY)
+    view(100, { poses })
+    const before = sent.length
+    view(150, { frame: 'map', poses })
+    view(200, { frame: 'map' })
+    assert.deepEqual(shownBy(sent.slice(before)), [[100, [[0.5, false]], 1, true], [200, [], 0, false]])
+})
+
+test('a scan without people right after a change of frame is told when the page had people', () => {
+    const { scan, view, poses, of } = makePeople()
+    scan(100, standing(0))
+    view(100, { poses })
+    scan(200, NOBODY)
+    scan(300, NOBODY)
+    view(200, { frame: 'map', poses: poses.slice(2) })
+    view(300, { frame: 'map' })
+    assert.deepEqual(of('people').map((m) => [m.stampMs - MS, m.people.length]), [[100, 1], [200, 0]])
+})
+
+test('each close is answered', () => {
+    const { worker, of } = make()
+    worker({ type: 'close' })
+    worker({ type: 'close' })
+    assert.equal(of('closed').length, 2)
 })
 
 const WALL = { x: 3, y: 1.5, z: 0.21, vision_class: 255 }
@@ -460,6 +531,7 @@ test('the room is sent after the third scan that hits it, behind the scan and wi
     assert.deepEqual({ first: room.first, count: room.count, total: room.total }, { first: 0, count: 1, total: 1 })
     assert.deepEqual([...room.positions], [...Float32Array.from([3, 1.5, 1.21])])
     assert.deepEqual([...room.colors], [0, 0, 0, 255])
+    assert.deepEqual([room.frame, room.mapStamp], ['odom', null])
     assert.ok(sent.indexOf(room) > sent.findLastIndex((m) => m.type === 'scan'))
     assert.deepEqual(transfers[sent.indexOf(room)], [room.positions.buffer, room.colors.buffer])
     drive(3)
@@ -713,6 +785,30 @@ test('a scan that comes after a later one was added is not added', () => {
     assert.equal(late.of('room').length, 0)
 })
 
+test('a scan that comes before its own display time is added, though a later one was prepared', () => {
+    const { worker, view, poses, of } = makePeople()
+    const scan = (ms) => worker({ type: 'message', buffer: cloud(ms, [WALL]) })
+    scan(100)
+    scan(300)
+    view(100, { poses })
+    scan(200)
+    view(200)
+    view(300)
+    assert.equal(of('room').at(-1)?.total, 1)
+})
+
+test('scans from before a jump are not added however far the display is behind it', () => {
+    const { worker, view, pose, of } = makePeople()
+    const at = (ms, points) => worker({ type: 'message', buffer: cloud(ms, points) })
+    const poses = Array.from({ length: 41 }, (_, i) => pose(i * 100, 0))
+    for (let ms = 100; ms <= 4000; ms += 100) at(ms, [WALL])
+    view(100, { poses })
+    view(200, { poses: [pose(4050, 5)] })
+    for (const ms of [1000, 1100, 1200, 1300]) view(ms)
+    assert.equal(of('scan').at(-1).stampMs, MS + 1300)
+    assert.equal(of('room').length, 0)
+})
+
 for (const [name, change] of [['', {}], [' and a new map before it', { mapStamp: 2 }]]) {
     test(`the room grows on after a step back of the clock${name}`, () => {
         const { worker, view, pose, of } = makePeople()
@@ -731,6 +827,20 @@ for (const [name, change] of [['', {}], [' and a new map before it', { mapStamp:
         assert.equal(of('room').length, before + 2)
     })
 }
+
+test('a new map seen while the display is still before a step back of the clock does not hold back the room', () => {
+    const { worker, view, pose, of } = makePeople()
+    const scan = (ms) => worker({ type: 'message', buffer: cloud(ms, [WALL]) })
+    scan(3900)
+    view(3900, { poses: [pose(3900, 0)], mapStamp: 1 })
+    scan(100)
+    view(3950, { mapStamp: 2 })
+    for (const ms of [200, 300, 400]) {
+        scan(ms)
+        view(ms, { poses: [pose(ms, 0)], mapStamp: 2 })
+    }
+    assert.equal(of('room').at(-1)?.total, 1)
+})
 
 test('without memory for the room the scans are shown and one message says so', () => {
     const { error } = console
@@ -821,7 +931,7 @@ function visit(storage, { place = {}, base = 0, clock = { ms: NOW }, open = true
                 clock.ms += 100
                 worker({ type: 'message', buffer: cloud(ms, repeated(points)), ...message })
                 const pose = { stampMs: MS + ms, p: [visited.base, 0, 1], q: visited.facing }
-                worker({ type: 'view', displayMs: MS + ms, frame: 'odom', floorZ: 0, mapStamp: 1, poses: [pose], ...place, ...extra })
+                worker({ type: 'view', displayMs: MS + ms, frame: 'odom', scanFrame: 'lidar', floorZ: 0, mapStamp: 1, poses: [pose], ...place, ...extra })
                 await settled()
             }
         },
@@ -860,7 +970,7 @@ test('after a reload the whole room is sent once three scans have matched it', a
 test('a saved room comes without a clear when the page has no points', async () => {
     const storage = await leftRoom()
     const { worker, drive, of } = visit(storage)
-    worker({ type: 'view', displayMs: MS, frame: 'odom', floorZ: 0, mapStamp: 1, poses: [] })
+    worker({ type: 'view', displayMs: MS, frame: 'odom', scanFrame: 'lidar', floorZ: 0, mapStamp: 1, poses: [] })
     await settled()
     await drive(3)
     assert.equal(of('room').at(-1).total, 80)
@@ -986,7 +1096,7 @@ for (const [name, place] of [['map stamp', { mapStamp: 2 }], ['frame', { frame: 
         for (const scans of [0, 1, 2]) {
             const storage = await leftRoom()
             const { worker, drive, of } = visit(storage)
-            worker({ type: 'view', displayMs: MS, frame: 'odom', floorZ: 0, mapStamp: 1, poses: [] })
+            worker({ type: 'view', displayMs: MS, frame: 'odom', scanFrame: 'lidar', floorZ: 0, mapStamp: 1, poses: [] })
             if (scans > 0) await settled()
             await drive(scans)
             await drive(6, WALLS, place)
@@ -1027,6 +1137,16 @@ test('Clear room clears the saved room, also before the page has points', async 
         await next.drive(3, row(7, 5))
         assert.equal(next.of('room').at(-1).total, 5)
     }
+})
+
+test('Clear room deletes the saved room of a device whose room was never switched on', async () => {
+    const storage = await leftRoom()
+    const page = visit(storage)
+    page.worker({ type: 'settings', room: false })
+    await page.drive(2)
+    page.worker({ type: 'clearRoom' })
+    await settled()
+    assert.deepEqual(keptRooms(storage), [])
 })
 
 test('the room is saved every 10 s while it is hit, and as the page is hidden', async () => {

@@ -148,7 +148,7 @@ test('only changed points are given, once, and those far apart separately', () =
     assert.deepEqual(room.takeRuns().map(({ first, count }) => [first, count]), [[0, 300]])
     assert.deepEqual(room.takeRuns(), [])
     room.add(scanOf([row[0], row[10], row[25]]), picture([90, 90, 90]))
-    assert.deepEqual(room.takeRuns().map(({ first, count, positions, colors }) => [first, count, positions.length, colors.length]), [[0, 26, 78, 104]])
+    assert.deepEqual(room.takeRuns().map(({ first, count, positions, colors }) => [first, count, positions, colors.length]), [[0, 26, null, 104]])
     addTimes(room, 1, [row[2]], {}, picture([10, 200, 10]))
     const [{ first, count }] = room.takeRuns()
     assert.deepEqual([first, count], [2, 1])
@@ -161,6 +161,17 @@ test('slots up to 64 apart are given in one run, and slots 65 apart in two', () 
     room.takeRuns()
     room.add(scanOf([row[0], row[64], row[129]]), picture([90, 90, 90]))
     assert.deepEqual(room.takeRuns().map(({ first, count }) => [first, count]), [[0, 65], [129, 1]])
+})
+
+test('a run has the places of its points when one of them is new', () => {
+    const room = createRoomMap({ capacity: 400, waiting: 400 })
+    addTimes(room, 3, [WALL, [3.01, 0.05, 1.01]])
+    room.takeRuns()
+    addTimes(room, 2, [[3.01, 0.11, 1.01]])
+    addTimes(room, 1, [WALL, [3.01, 0.11, 1.01]], {}, picture([90, 90, 90]))
+    const [{ first, count, positions }, ...others] = room.takeRuns()
+    assert.deepEqual([first, count, others.length], [0, 3, 0])
+    assert.deepEqual([...positions.slice(6)], [...Float32Array.from([3.01, 0.11, 1.01])])
 })
 
 test('a room holds 1.2 million points', () => {
@@ -246,6 +257,14 @@ test('another frame, another map stamp and a jump of the pose each end a room', 
     assert.deepEqual(start()({ ...VIEW, mapStamp: 6, displayMs: 1100 }), { reason: 'mapStamp', fromMs: 1100 })
     assert.deepEqual(start()({ ...VIEW, displayMs: 1100, poses: [sample(1050, 0.1), sample(1100, 1.2)] }), { reason: 'poseJump', fromMs: 1100 })
     assert.equal(start()({ ...VIEW, displayMs: 1100, poses: [sample(1100, 0.99)] }), null)
+})
+
+test('a new map and a jump in one view end the room at the later of the two', () => {
+    for (const [jumpMs, fromMs] of [[1100, 2000], [2100, 2100]]) {
+        const watch = createRoomWatch()
+        watch({ ...VIEW, poses: [sample(1000, 0)] })
+        assert.deepEqual(watch({ ...VIEW, mapStamp: 6, displayMs: 2000, poses: [sample(jumpMs, 2)] }), { reason: 'mapStamp', fromMs })
+    }
 })
 
 test('a map stamp that differs from the last one known ends a room, also after a time without one', () => {
@@ -389,7 +408,7 @@ test('a point matches within 6 cm of a point of the room, in every direction', (
     }
 })
 
-test('every eighth point of a scan is compared at each place it is moved to', () => {
+test('every eighth of the compared points of a scan is compared at each place it is moved to', () => {
     const room = createRoomMap({ capacity: 40, waiting: 40 })
     const wall = Array.from({ length: 24 }, (_, i) => [3.01, i * 0.09 + 0.01, 1.01])
     for (let i = 0; i < 3; i++) room.add(scanOf(wall))
@@ -397,7 +416,11 @@ test('every eighth point of a scan is compared at each place it is moved to', ()
     const moves = [[0, 0], [0.05, 0], [0.1, 0], [-0.1, 0], [0, -0.18], [0, 0.18]]
     assert.deepEqual(room.compareMoved(scanOf(wall), moves), [3, 3, 0, 0, 2, 3])
     assert.deepEqual(room.compareMoved(scanOf(wall.map(([x, y, z]) => [x - 0.1, y, z])), moves), [0, 3, 3, 0, 0, 0])
-    assert.deepEqual(room.compareMoved(scanOf(wall, { people: [8] }), [[0, 0]]), [2])
+    assert.deepEqual(room.compareMoved(scanOf(wall, { people: [8] }), [[0, 0]]), [3])
+    assert.deepEqual(room.compareMoved(scanOf(wall, { people: [0, 1, 2, 3, 4, 5, 6, 7, 8] }), [[0, 0]]), [2])
+    const low = [3.01, 0.01, 0.1]
+    const between = wall.flatMap((point) => [low, point, low, low, low, low, low, low])
+    assert.deepEqual(room.compareMoved(scanOf(between), moves), [3, 3, 0, 0, 2, 3])
     assert.deepEqual(room.compareMoved(scanOf(wall, { floorZ: 0.8 }), [[0, 0]]), [0])
     assert.deepEqual(room.save(), before)
 })
