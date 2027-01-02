@@ -248,6 +248,14 @@ test('a refused click is answered at once and sends nothing', async () => {
     assert.deepEqual(source.calls.map((c) => c.method), ['DELETE'])
 })
 
+test('a click in the 3D view is checked from the pose the module was drawn at', () => {
+    const viewModel = { grid: { header: { frameId: 'odom' } }, gridInfoFrame: FRAME, module: { x: 0, y: 0, yaw: 0 } }
+    const click = (module) => goalFromClick({ view: 'scene', x: 1, y: 2, drawn: { floorAt: () => ({ x: 2, y: 0 }), module } }, { viewModel, settings: SETTINGS })
+    assert.equal(click({ x: 0, y: 0, yaw: 0 }).ok, true)
+    assert.equal(click({ x: 0, y: 0, yaw: Math.PI }).reason, 'outside_view')
+    assert.equal(click(null).reason, 'no_pose')
+})
+
 test('a click in the 3D view is checked like one on the map, at the floor point under it', () => {
     const viewModel = { grid: { header: { frameId: 'odom' } }, gridInfoFrame: FRAME, module: { x: 0, y: 0, yaw: 0 } }
     const click = (point) => goalFromClick({ view: 'scene', x: 1, y: 2, drawn: { floorAt: () => point } }, { viewModel, settings: SETTINGS })

@@ -61,12 +61,12 @@ function placed({ positions, count }, pose) {
  *   ignored. Times are header stamps in ms, lengths metres.
  *   `open` {url} connects to a point cloud topic in place of any connection before it.
  *   `message` {buffer} is one point cloud message, as from the connection.
- *   `view` {displayMs, frame, poses} asks for the scan at a time in the grid's frame; poses are new samples
- *   `{stampMs, p, q}` of the scan's frame in the grid's frame.
+ *   `view` {displayMs, frame, scanFrame, poses} asks for the scan at a time in the grid's frame, of those in scanFrame;
+ *   poses are new samples `{stampMs, p, q}` of scanFrame in the grid's frame, and every one after either frame changed.
  *   `settings` keeps the fields it carries.
  *   `close` ends the connection and drops the scans.
- *   The page is sent `arrived` {stampMs, frameId} for each scan received, `scan` {stampMs, positions, count} when
- *   the scan to show changes, x, y and z of each point in the grid's frame, and `state` {connected, packed,
+ *   The page is sent `arrived` {stampMs, frameId} for each scan received, `scan` {stampMs, frame, positions, count}
+ *   when the scan to show changes, x, y and z of each point in the grid's frame `frame`, and `state` {connected, packed,
  *   topicHasReflect} on each change of the connection. The scan to show is the newest at or before the display
  *   time that has a pose no more than CARRY_MS from a sample; in a frame that moves with the robot any pose will
  *   do.
@@ -80,6 +80,7 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
     let warned = false
     let socket = null
     let frame = null
+    let scanFrame = null
     let shown = null
 
     function setState(change) {
@@ -95,7 +96,7 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
             const { stampMs, frameId } = readHeader(buffer)
             post({ type: 'arrived', stampMs, frameId })
             const cloud = parsePointCloud2(buffer)
-            scans.push(stampMs, decodePoints(cloud))
+            scans.push(stampMs, { ...decodePoints(cloud), frameId })
             setState({ topicHasReflect: 'reflect' in cloud.fieldMap })
             warned = false
         } catch (error) {
@@ -121,14 +122,14 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
         const { entries } = scans
         for (let i = entries.length - 1; i >= 0; i--) {
             const { stampMs, value } = entries[i]
-            if (stampMs > displayMs) continue
+            if (stampMs > displayMs || value.frameId !== scanFrame) continue
             if (stampMs === shown) return
             const pose = poseOf(stampMs)
             if (!pose) continue
             const positions = placed(value, pose)
             shown = stampMs
             scans.dropBefore(stampMs)
-            post({ type: 'scan', stampMs, positions, count: value.count }, [positions.buffer])
+            post({ type: 'scan', stampMs, frame, positions, count: value.count }, [positions.buffer])
             return
         }
     }
@@ -151,8 +152,9 @@ export function createScanWorker(post, { openSocket = createReconnectingSocket }
             receive(buffer)
         },
         view(view) {
-            if (view.frame !== frame) {
+            if (view.frame !== frame || view.scanFrame !== scanFrame) {
                 frame = view.frame
+                scanFrame = view.scanFrame
                 poses.clear()
                 shown = null
             }

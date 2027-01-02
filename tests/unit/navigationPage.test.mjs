@@ -134,10 +134,67 @@ test('the notes that can show with the 3D layout are the ones listed', async () 
 const FAILURES = [
     ['the canvas throws', { webgl: 'throws' }, () => {}],
     ['the worker cannot be made', { workerThrows: true }, () => {}],
+    ['the worker does not load', { workerMissing: true }, () => {}],
     ['drawing throws', {}, (page) => {
         page.debug.layout3d.nav3d.trail.update = () => { throw new Error('no trail') }
     }],
 ]
+
+test('the transforms are not followed after the 3D view failed', () => quietly(async () => {
+    const page = await open3d({ query: '&scene=robot' })
+    await page.run(500)
+    const { trail } = page.debug.layout3d.nav3d
+    let calls = 0
+    trail.update = () => {
+        calls++
+        throw new Error('no trail')
+    }
+    await page.run(1000)
+    assert.equal(calls, 1)
+}))
+
+test('without new grids the poses waiting for the trail stay within bounds', async () => {
+    const page = await openPage()
+    const { source, transport } = page.debug
+    const state = createNavState({ now: source.now })
+    let tracks = null
+    const { followTransforms } = state
+    state.followTransforms = (next) => followTransforms(tracks = next)
+    const layout = createLayout3d({
+        canvas: page.get('navigation-canvas-3d'), viewpointButtons: [], transport, source, state, quality: null, still: () => true,
+        video: null, onWorking() {}, onFailed() {}, onGoal() {},
+    })
+    const viewModel = { grid: { header: { frameId: 'odom' } }, mapStampMs: null, floorZ: 0, module: null, modulePoseMs: null }
+    layout.nav3d.draw = () => null
+    const extended = []
+    layout.nav3d.trail.update = ({ module }) => extended.push(module)
+    layout.show()
+    layout.draw(viewModel, 1000, 0, {}, {})
+    for (let i = 1; i <= 3000; i++) {
+        tracks.push('odom', 'base_link', 1000 + i, { x: i, y: 0, z: 0 }, { x: 0, y: 0, z: 0, w: 1 })
+        layout.draw(viewModel, 1000, i, {}, {})
+    }
+    extended.length = 0
+    layout.draw(viewModel, 4000, 3001, {}, {})
+    assert.ok(extended.length > 1000 && extended.length < 1100, String(extended.length))
+})
+
+test('a scan is not shown once scans stop arriving, though the display time stands still', async () => {
+    const page = await open3d()
+    await page.run(1500)
+    assert.equal(page.debug.layout3d.scanShown, true)
+    const { layout3d, source } = page.debug
+    const { displayStampMs } = layout3d
+    const heldMs = displayStampMs(0)
+    layout3d.displayStampMs = () => heldMs
+    page.debug.transport.castScans(null)
+    await page.run(500)
+    assert.equal(layout3d.scanShown, true)
+    assert.ok(source.now() > 0)
+    await page.run(1000)
+    assert.equal(layout3d.scanShown, false)
+    assert.equal(page.shown(page.get('navigation-note-scan')), true)
+})
 
 for (const [name, options, breakIt] of FAILURES) {
     test(`when ${name} the page goes on side by side with working controls`, () => quietly(async () => {
@@ -145,6 +202,7 @@ for (const [name, options, breakIt] of FAILURES) {
         breakIt(page)
         await page.run(1500)
         assert.equal(page.debug.layout3d, null)
+        assert.ok(page.workers.every((worker) => worker.terminated))
         assert.equal(root(page).dataset.layout, 'split')
         const note = page.get('navigation-note-3d')
         assert.equal(page.shown(note), true)
@@ -234,7 +292,7 @@ test('the clock of the video gets the stamps of the scans, until the layout is l
     const layout = createLayout3d({
         canvas, viewpointButtons: [], transport, source, state, quality: null, still: () => true,
         video: { observe: (topic, stampMs) => observed.push([topic, stampMs]), forget: (topic) => forgotten.push(topic), displayStampMs: () => null },
-        onWorking() {}, onGoal() {},
+        onWorking() {}, onFailed() {}, onGoal() {},
     })
     layout.show()
     await page.run(500)

@@ -32,7 +32,7 @@ function make() {
             return socket
         },
     })
-    const view = (ms, extra = {}) => worker({ type: 'view', displayMs: MS + ms, frame: 'odom', floorZ: 0, mapStamp: null, poses: [], ...extra })
+    const view = (ms, extra = {}) => worker({ type: 'view', displayMs: MS + ms, frame: 'odom', scanFrame: 'lidar', floorZ: 0, mapStamp: null, poses: [], ...extra })
     const pose = (ms, x, q = LEVEL) => ({ stampMs: MS + ms, p: [x, 0, 1], q })
     const of = (type) => sent.filter((m) => m.type === type)
     return { worker, sockets, sent, transfers, view, pose, of }
@@ -47,6 +47,7 @@ test('a scan is reported as it arrives and shown when the display reaches it', (
     view(100)
     const [scan] = of('scan')
     assert.equal(scan.stampMs, MS + 100)
+    assert.equal(scan.frame, 'odom')
     assert.equal(scan.count, 1)
     assert.deepEqual([...scan.positions.subarray(0, 3)], [1.5, 2, 4])
     assert.deepEqual(transfers[sent.indexOf(scan)], [scan.positions.buffer])
@@ -117,6 +118,18 @@ test('a change of frame forgets the poses and sends the scan again', () => {
     view(120, { frame: 'map', poses: [pose(100, 7)] })
     assert.equal(of('scan').length, 2)
     assert.equal(of('scan')[1].positions[0], 8)
+})
+
+test('a scan from another sensor frame waits for poses of that frame', () => {
+    const { worker, view, pose, of } = make()
+    worker({ type: 'message', buffer: cloud(100) })
+    view(100, { poses: [pose(100, 0), pose(200, 0)] })
+    worker({ type: 'message', buffer: cloud(200, undefined, { frameId: 'tilted' }) })
+    view(200)
+    view(210, { scanFrame: 'tilted' })
+    assert.equal(of('scan').length, 1)
+    view(220, { scanFrame: 'tilted', poses: [pose(200, 5)] })
+    assert.deepEqual(of('scan').map((s) => s.positions[0]), [1, 6])
 })
 
 test('bytes that are no point cloud are dropped', () => {

@@ -116,10 +116,10 @@ function working() {
     canvas.getContext = () => gl
     const view = createNav3d(canvas, { quality: { settings: { density: 1, glow: true } } })
     view.resize(800, 600)
-    const draw = ({ frameId = 'odom', displayMs = 1000, module = { x: 0, y: 0, yaw: 0 }, seconds = 0, settings = {} } = {}) => view.draw({
+    const draw = ({ frameId = 'odom', displayMs = 1000, scanLive = true, module = { x: 0, y: 0, yaw: 0 }, seconds = 0, settings = {} } = {}) => view.draw({
         ...viewModel, grid: { header: { frameId }, info: INFO, data: new Int8Array(24) }, mapStale: false, goal: null,
         plannerState: 'following', planIncomplete: false, clearLength: 10,
-    }, { module, heightM: 1, displayMs }, { layers: LAYERS, footprintWidthM: 0.5, ...settings }, COLORS, seconds)
+    }, { module, heightM: 1, displayMs, scanLive }, { layers: LAYERS, footprintWidthM: 0.5, ...settings }, COLORS, seconds)
     return { view, gl, draw }
 }
 
@@ -141,6 +141,10 @@ test('a scan is drawn for 500 ms on either side of its stamp', () => {
         draw({ displayMs })
         assert.equal(view.scanShown, shown, `${displayMs}`)
     }
+    draw({ scanLive: false })
+    assert.equal(view.scanShown, false)
+    const module = { x: 2, y: 1, yaw: 0.5 }
+    assert.equal(draw({ module }).module, module)
 })
 
 test('a change of frame drops the scan and moves the view at once', () => {
