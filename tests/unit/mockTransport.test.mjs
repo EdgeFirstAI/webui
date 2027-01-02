@@ -325,3 +325,19 @@ test('the stop route holds and releases the stop of the simulated controller', a
     timer.tick(2)
     assert.deepEqual(owners, [CONTROLLER_OWNER.NONE, CONTROLLER_OWNER.OPERATOR_STOP, CONTROLLER_OWNER.NONE])
 })
+
+test('a scan is cast only while something listens for it', () => {
+    const { timer, mock, listen } = setup()
+    let casts = 0
+    mock.castScans(() => {
+        casts++
+        return []
+    })
+    const close = listen('fusion/lidar')
+    listen('tf')
+    timer.tick(4)
+    assert.equal(casts, 2)
+    close()
+    timer.tick(4)
+    assert.equal(casts, 2)
+})
